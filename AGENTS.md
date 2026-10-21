@@ -29,6 +29,86 @@ contracts (`src/knowledge/egks/contracts.py`: `EvidenceRecord`, `TrustBreakdown`
 - **Cite the source path in a comment** wherever a design element is borrowed, e.g.
   `# Shape borrowed from UT-DOM src/knowledge/egks/contracts.py (EvidenceRecord).`
 
+## Code-intelligence tools: GitNexus and ast-grep
+
+Both are installed globally through npm (`gitnexus` 1.6.9, `ast-grep` 0.44.1, also callable as
+`sg`). Use them before editing existing code and for structural search. Plain text search is
+fine for prose and config files.
+
+### GitNexus (knowledge graph: callers, impact, execution flows)
+
+- **Skills.** Six project skills in `.claude/skills/gitnexus-*/` hold the workflows:
+  `gitnexus-guide` (start here), `gitnexus-impact-analysis`, `gitnexus-exploring`,
+  `gitnexus-debugging`, `gitnexus-refactoring` and `gitnexus-cli`. They were adapted on
+  2026-10-21 from the standard skills in `C:\Education-app\.claude\skills\`. Agents without
+  skill support should read the `SKILL.md` files directly.
+- **This repo is not indexed yet** (`gitnexus status` → "Repository not indexed"). Once
+  `src/unwrapathon/` has real code, index it from the repo root and re-run after large changes:
+
+  ```bash
+  gitnexus analyze --index-only --name Unwrapathon
+  ```
+
+  **Always pass `--index-only`.** A plain `analyze` injects a generated block into this file
+  and `CLAUDE.md` and installs duplicate skills under `.claude/skills/gitnexus/`. The index
+  lives in `.gitnexus/`, which is gitignored.
+- **Always pass `-r Unwrapathon`.** About 70 repositories are registered globally, so never rely
+  on a default repo.
+- **Impact check before editing an existing symbol.** Every plan's §4 calls for one:
+  `gitnexus impact <symbol> -r Unwrapathon` (upstream dependants by default; add `-f <path>`
+  or `--kind Function|Class|Method` to disambiguate).
+  - Warn the user before editing on HIGH or CRITICAL risk.
+  - Treat zero callers as **UNKNOWN**, not safe. Python decorators, FastAPI routes and dynamic
+    dispatch hide callers from the graph, so confirm with ast-grep.
+  - Run `gitnexus detect-changes -r Unwrapathon --scope all` before committing code.
+  - Record anything surprising in the plan's §6. Creating a brand-new file needs no impact
+    check.
+- **Other useful commands:** `gitnexus context <symbol>` (callers, callees, processes),
+  `gitnexus query "<concept>"` (execution flows related to a concept),
+  `gitnexus trace <from> <to>`. Each takes `-r Unwrapathon`.
+- **No CLI `rename`.** In GitNexus 1.6.9, `rename` is MCP-only and MCP is not configured here.
+  Rename with ast-grep instead, following `gitnexus-refactoring`.
+- **Read-only reference repo.** UT-DOM is already indexed as `UT-DOM`. To check a borrowed
+  shape, query it with `-r UT-DOM` (e.g. `gitnexus context EvidenceRecord -r UT-DOM`)
+  instead of opening its files. GitNexus only reads the index, so the read-only rules above
+  still hold. Never run `analyze`, `clean` or `remove` against it from this project.
+- **Generated plans.** The `docs-plans` skill expects `gitnexus-plan` to write plans to
+  `docs/plans/YYYY-MM-DD-gitnexus-plan-<slug>.md` and `gitnexus-work` to execute them. Those
+  skills are not installed in this environment as of 2026-10-20. If they are added, never
+  edit or rename a generated plan; register it with `/docs-plans register`.
+
+### ast-grep (syntax-aware search and rewrite)
+
+Use ast-grep instead of regex for any search or refactor that depends on code structure.
+Always pass `-l python` (or `-l ts` / `-l tsx` for `web/`). Exit code 1 means no match.
+
+**Skill:** `.claude/skills/ast-grep/` was installed on 2026-10-21 from Hermes Agent's official
+optional skill (MIT). Read its `SKILL.md` repo notes first; they are the
+Unwrapathon-specific rules. The skill has:
+
+- **Pattern syntax and pitfalls:** `references/patterns.md`, `pitfalls.md` and `recipes.md`.
+- **YAML rules:** `references/yaml-rules.md` and `sgconfig.md`.
+- **A helper script:** `py -I .claude/skills/ast-grep/scripts/ast_grep_helper.py`. Its
+  `validate` subcommand checks a pattern offline. Its `replace` previews by default and applies
+  only with `--apply`.
+
+Do not run the skill's `install` scripts: ast-grep is already installed, and they download a
+binary.
+
+- **Search:** `ast-grep run -l python -p '<pattern>' src/`, where `$X` matches one node and
+  `$$$` matches any sequence, e.g. `-p 'def $F($$$): $$$'` or `-p '$C.messages.create($$$)'`.
+- **Rewrite:** add `-r '<replacement>'` to preview, then `-U` to apply. Review the diff
+  afterwards and run the tests. To rename something, rewrite the **bare identifier**
+  (`-p 'old' -r 'new'`) in the files that impact analysis named. Never rewrite whole
+  statements: `from $M import old` → `from $M import new` silently drops the other names in a
+  multi-name import.
+- **Rule checks that back up this file:**
+  - `ast-grep run -l python -p 'sys.path.$M($$$)' src/ scripts/` must find nothing.
+  - `ast-grep run -l python -p 'import anthropic' src/unwrapathon/verify/` must find nothing:
+    the verifier is model-free.
+  - Imports of anything from the UT-DOM tree must not exist.
+- **Machine-readable output** for scripts: `--json`.
+
 ## Planning documents
 
 Specs and implementation plans live under `PLANNING/`, managed by the `/docs-plans` skill; other

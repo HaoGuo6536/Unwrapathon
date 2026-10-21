@@ -17,67 +17,90 @@ archived: none
 
 # PLAN-008 — Themes get LLM labels that pass verification after one retry
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S7, D4 and the S8 retry loop; evaluation bar E5. Direction linkage n/a. See [../index.md](../index.md).
+> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S7, the S8 retry loop, the LLM row of §3.2, and populates D4 (type from PLAN-001); evaluation bar E5. Direction linkage n/a. See [../index.md](../index.md).
 
 ## 1. Objective
 
-Every strong theme is labelled by an LLM (large language model) through the Anthropic SDK
-with a structured `ThemeLabel` (label, summary, 3–5 verbatim citations), each label is run
-through the PLAN-007 verifier, failures trigger exactly one retry with the failure list, both
-attempts are stored, and ≥ 80% of 20 real themes end `VERIFIED`.
+`python -m unwrapathon.label --dataset <slug>` labels every strong theme through the Anthropic
+SDK (software development kit) with a structured `ThemeLabel` (label, summary, 3–5 verbatim
+citations, confidence), runs each answer through the PLAN-007 verifier, retries exactly once
+with the failure list on `PARTIAL`/`REJECTED`, stores both attempts, and reaches ≥ 80%
+`VERIFIED` on 20 real themes (E5). It also provides the one LLM (large language model) call
+helper that PLAN-010's `/ask` reuses.
 
 ## 2. Starting point
 
-- Themes from PLAN-005 and the verifier from PLAN-007 `[assumed]`.
-- `anthropic` is in `pyproject.toml`; API key from PLAN-002 change 1 `[assumed]`.
+- `themes.jsonl` (PLAN-005); `block_embeddings.npy`, `block_ids.txt` and `records.jsonl` with
+  `is_countable` (PLAN-004); optional `temporal.json` for the bucket histogram (PLAN-006);
+  `verify_theme` (PLAN-007); `ANTHROPIC_API_KEY` in `.env` (PLAN-002). An uncommitted
+  working-tree change points labelling at Gemini instead (§6).
+- `anthropic` is in `pyproject.toml`. API (application programming interface) facts below were checked against the `claude-api`
+  skill (model table cached 2026-10-06) on 2026-10-20; re-check before writing change 3.
 
 ## 3. Changes
 
 | # | Change | Files / symbols | Depends on |
 |---|--------|-----------------|------------|
-| 1 | Prompt builder: top-25 member records by centroid proximity (~6k tokens), each prefixed by `record_id`, bucket histogram, parent label; copy-exactly rules (one record, ≥ 25 characters, never paraphrase) | `src/unwrapathon/label/prompt.py` | PLAN-005 |
-| 2 | Client: `claude-opus-5-5` default, `claude-haiku-5-5` option; adaptive thinking; explicit `output_config.effort = "medium"`; structured output via `output_config.format` from the D4 schema; `fallbacks: "default"` with the server-side-fallback beta header; no forced `tool_choice` | `src/unwrapathon/label/client.py` | PLAN-001 |
-| 3 | Prompt caching: static system prompt + schema first with `cache_control`; theme content after the breakpoint | `src/unwrapathon/label/client.py` | 2 |
-| 4 | Concurrency: semaphore of 4–8 over all themes | `src/unwrapathon/label/run.py` | 2 |
-| 5 | Verify-retry loop: call PLAN-007 `verify`; on PARTIAL/REJECTED retry once with the failure list appended; store both attempts | `src/unwrapathon/label/run.py` | 4, PLAN-007 |
-| 6 | Optional: API `citations` document blocks as a quoting aid (never sets the badge) | `src/unwrapathon/label/client.py` | 2 |
-| 7 | Tests with a stubbed client (no network): schema parsing, retry fires once, both attempts stored | `tests/test_label.py` | 1–5 |
+| 1 | `THEME_LABEL_SCHEMA`: hand-written JSON (JavaScript Object Notation) Schema for D4 — `label`, `summary` (strings), `citations` (array of `{record_id, quote}`), `confidence` (number); every property required, `additionalProperties: false` on every object. Structured outputs cannot express length, numeric-range or array-size limits, so `check_label_limits(label) -> list[str]` checks ≤ 8 words, ≤ 60 words, 3–5 citations and confidence in [0, 1] after parsing; violations are logged and stored, never a gate `[assumed]` | `src/unwrapathon/label/schema.py` | PLAN-001 |
+| 2 | `SYSTEM_PROMPT` (static: no dates, ids or counts) with the S7 rules: each quote copied character-for-character from one listed record, never paraphrased, never spanning two records, ≥ 25 characters, 3–5 citations. `build_theme_prompt(theme, records, block_emb, block_index, parent_label, bucket_counts) -> str`: the 25 distinct countable member records with the highest max block-to-centroid cosine `[assumed ranking]`, each as `<record id="…">content_raw</record>` (raw text, because the verifier matches `content_raw`); budget ~6k tokens ≈ 24,000 characters `[assumed 4 chars/token]`, whole records dropped from the tail, each capped at 2,000 characters `[assumed]`; one line of bucket counts if `temporal.json` exists; the parent label for child themes | `src/unwrapathon/label/prompt.py` | PLAN-005 |
+| 3 | `call_structured(client, *, model, system, user, schema, effort="medium", max_tokens=16000) -> CallResult(parsed, stop_reason, refusal_category, model_served, fell_back, usage, error)`. Opus: `client.beta.messages.create(model="claude-opus-5-5", max_tokens=16000, betas=["server-side-fallback-2026-07-01"], fallbacks="default", thinking={"type": "adaptive"}, output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}}, system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}], messages=[{"role": "user", "content": user}])`. Haiku (`claude-haiku-5-5`): same through `client.messages.create` **without** `betas`/`fallbacks` (Haiku 5.5 has no server-side fallback). Never `tool_choice`, `temperature` or an assistant prefill. Read `stop_reason` first: `refusal` → `refusal_category = stop_details.category`; `max_tokens` → unparseable; else `json.loads` the first block of type `text` (skip `thinking`/`fallback` blocks by type) and `ThemeLabel.model_validate`. `fell_back` = any `usage.iterations` entry of type `fallback_message`; `model_served = response.model` | `src/unwrapathon/label/client.py` | 1, PLAN-002 |
+| 4 | Response cache `data/cache/labels/<sha256>.json`, key = sha256 of model + `SYSTEM_PROMPT` + schema JSON + effort + user prompt: a hit makes no API call; `--no-label-cache` bypasses it; `--offline` uses it only (a miss → `error="offline"`) | `src/unwrapathon/label/cache.py` | 3 |
+| 5 | `label_themes(dataset, settings, model) -> list[LabelAttempt]`: `AsyncAnthropic` + `asyncio.Semaphore(4)`; phase 1 top-level themes, phase 2 children; the first call of each phase runs alone so the cached system prefix exists before fan-out `[assumed]`. Each attempt is verified with `verify_theme`; on `PARTIAL`, `REJECTED` or unparseable output, exactly one retry = a fresh single-turn request with the original prompt + the failure list (`record_id`, `quote`, `reason`) + "these quotes were not verbatim; copy exactly" `[assumed: no multi-turn replay]`. A refusal of the whole fallback chain is not retried `[assumed]`. Refusals, unparseable output and API errors are stored as `REJECTED` with `checked = 0` and the reason in `explanation`, never dropped. The theme's final label = its last attempt `[assumed]` | `src/unwrapathon/label/run.py` | 2–4, PLAN-007 |
+| 6 | Stage + entry point (`--model`, `--limit N`, `--offline`, `--no-label-cache`): `labels.jsonl`, one `LabelAttempt` per line (`theme_id`, `attempt` 1\|2, `model_requested`, `model_served`, `fell_back`, `stop_reason`, `refusal_category`, `label`, `verification`, `limit_warnings`, `usage` incl. `cache_read_input_tokens`, `cache_hit`, `error`); `label_stats.json` (verdict counts after attempt 1 and final, E5 rate, retries, refusals, fallbacks, models served, token totals, API calls, cache hits) | `src/unwrapathon/label/stage.py`, `src/unwrapathon/label/__main__.py` | 5 |
+| 7 | Stub-client tests (a fake object exposing `beta.messages.create` / `messages.create` that records kwargs and returns canned responses; no network) and one `live` smoke test | `tests/test_label.py`, `tests/test_label_live.py`, `tests/fixtures/label_themes.json` | 1–6 |
 
 ## 4. Sequence
 
-1. Read the `claude-api` skill before writing change 2 (model ids, effort, structured
-   outputs, fallback header); do not work from memory.
-2. Changes 1–3; label 3 themes by hand-run script; inspect; commit.
-3. Changes 4–5 + 7; commit.
-4. Run on 20 real themes; record the E5 rate per model in §9 (resolves SPEC-001 §5 label-model question).
-5. Change 6 only if E5 < 80%.
+1. Re-read the `claude-api` skill (model ids, effort, structured outputs, fallback beta) before change 3.
+2. Changes 1–2 + prompt tests; commit.
+3. Changes 3–4 + stub tests; then `RUN_LIVE_TESTS=1 .venv/Scripts/python -m pytest -m live tests/test_label_live.py`
+   (3 hand-written themes in `tests/fixtures/label_themes.json`, cost well under US$1 `[assumed]`); check `usage.cache_read_input_tokens > 0`
+   on calls 2–3; commit.
+4. Changes 5–6 + tests; commit.
+5. E5: `python -m unwrapathon.label --dataset <slug> --limit 20` on Opus, then
+   `--model claude-haiku-5-5 --no-label-cache`; write `docs/records/YYYY-MM-DD-eval-e5-labelling.md`
+   with per-model `VERIFIED` rate, tokens and wall time; record the SPEC-001 §5 label-model
+   decision in §9.
 
 GitNexus impact check: not needed — new files only.
 
 ## 5. Verification
 
-- E5: ≥ 80% of 20 real themes `VERIFIED` after one retry.
-- Stub tests prove the retry is called at most once and the badge comes only from `verify`.
-- Fallback signal: log when the server-side fallback model answered instead of the requested
-  model, and when a theme is REJECTED twice; neither may be silently dropped.
+- `.venv/Scripts/python -m pytest tests/test_label.py`:
+  - `test_schema_forbids_extra`; `test_prompt_uses_content_raw_and_ids`; `test_prompt_budget` (≤ 25 records, ≤ 24,000 characters).
+  - `test_opus_request_shape`: kwargs carry `fallbacks == "default"`, the `server-side-fallback-2026-07-01` beta, `output_config.effort == "medium"`, `output_config.format`, `cache_control` on the system block; no `tool_choice` or `temperature`.
+  - `test_haiku_request_has_no_fallbacks`.
+  - `test_retry_once_on_partial`, `test_no_retry_on_verified`, `test_both_attempts_stored`.
+  - `test_refusal_recorded_not_dropped`; `test_fallback_served_logged` (stubbed `fallback_message` iteration → `fell_back` and a `FALLBACK:` log line).
+  - `test_cache_hit_no_call`, `test_offline_no_call`, `test_children_get_parent_label`.
+  - `test_badge_only_from_verify`: with `verify_theme` monkeypatched, the stored verdict is exactly its return value; `confidence` never changes it.
+- E5: ≥ 80% of 20 strong top-level themes `VERIFIED` after one retry (if fewer than 20 exist, all of them, noted in the record) `[assumed denominator]`.
+- Fallback signals: `label_stats.json` `fallbacks`, `refusals`, `models_served`; `FALLBACK:` log
+  lines; PLAN-009 copies them into `run.json` meta.
 
 ## 6. Risks and open questions
 
 | Item | Type | Impact | Mitigation / owner |
 |------|------|--------|--------------------|
-| Model paraphrases instead of quoting | model | Low E5 | Explicit copy rule, retry, optional API citations |
-| Cost / latency on Opus | budget | Slow runs | Haiku for bulk, Opus for the final 20 (SPEC-001 §5) |
-| Refusal on one theme kills batch | API | Missing cards | `fallbacks: "default"`; per-theme error capture |
+| Model paraphrases instead of quoting | model | Low E5 | Copy rule, one retry with the failure list, `content_raw` in the prompt |
+| Cost / latency on Opus | budget | Slow runs | Haiku for bulk, Opus for the final 20 (SPEC-001 §5); response cache |
+| A refusal on one theme kills the batch | API | Missing cards | `fallbacks: "default"` on Opus; per-theme capture; refusals shown greyed |
+| S7 allows API `citations` alongside structured outputs, but `citations` with `output_config.format` returns HTTP (Hypertext Transfer Protocol) 400 | spec contradiction | The S7 citations aid cannot be used as specified | Removed from this plan (§7); SPEC-001 S7 to be amended (Hao Guo) |
+| S7's `fallbacks: "default"` does not apply to Haiku 5.5 and is rejected by the Message Batches API | spec gap | Haiku/batch requests must omit it | Change 3 omits it on Haiku; noted in §7 for Batches |
+| System prompt under the 512-token cache minimum, or concurrent first calls | technical | Caching silently does nothing | Check `cache_read_input_tokens`; first call of each phase runs alone |
+| Retry prompt shape and final-attempt choice are not fixed by S8 | spec gap | Behaviour chosen here | `[assumed]` choices in change 5 |
+| The working tree on 2026-10-21 (uncommitted) names Gemini as the labelling provider "for now" (`GEMINI_API_KEY` in `.env.example`, `google-genai` in `pyproject.toml`) | open question | Contradicts SPEC-001 S7 / §3.2 and this plan | This plan follows SPEC-001 until it is amended; if the provider changes, amend SPEC-001 first, then supersede this plan (Hao Guo) |
 
 ## 7. Deferred follow-ups
 
-- Message Batches API for overnight multi-dataset runs (half cost) — not needed for the demo.
+- Message Batches API for overnight multi-dataset runs (half price) — not needed for the demo; must omit `fallbacks`.
+- API `citations` document blocks as a quoting aid — only via a separate request without `output_config.format`, after a SPEC-001 S7 amendment.
 
 ## 8. Definition of done
 
-- [ ] Every strong theme on the primary dataset has a stored label and `VerificationResult`.
-- [ ] E5 measured and ≥ 80%, recorded in `docs/records/`.
-- [ ] Stub tests pass with no network access.
+- [ ] `tests/test_label.py` passes with no network; the live smoke test passed once (date in §9).
+- [ ] `data/processed/<primary dataset>/labels.jsonl` and `label_stats.json` cover every strong theme.
+- [ ] `docs/records/YYYY-MM-DD-eval-e5-labelling.md` shows ≥ 80% `VERIFIED` with commit hash and the model used.
 
 ## 9. Execution log
 

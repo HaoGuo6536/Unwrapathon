@@ -17,71 +17,89 @@ archived: none
 
 # PLAN-010 — Judges browse verified insight cards and ask questions
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S10 frontend and `/ask`, the S8 UI rule, and the §2.1 demo story. Direction linkage n/a. See [../index.md](../index.md).
+> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S10 frontend and `/ask`, the S8 UI (user interface) rule, the frontend row of §3.2, and the UI side of the §2.1 demo story. Direction linkage n/a. See [../index.md](../index.md).
 
 ## 1. Objective
 
-A React + TypeScript (Vite) app shows the ranked insight cards, an Emerging tab, drill-down
-to child themes, trust breakdown on hover and a question box backed by `/ask`, with every
-verification outcome visible (✓ only on VERIFIED quotes, PARTIAL failures listed, REJECTED
-cards greyed with the reason). If the frontend eats more than 4 hours at the event, a
-Streamlit fallback replaces it, decided by event hour 22.
+A React + TypeScript (Vite) app in `web/` shows the ranked insight cards, an Emerging tab,
+drill-down to child themes, the trust breakdown on hover, and a question box backed by `/ask`,
+with every verification outcome visible: ✓ only in `VERIFIED` cards, `PARTIAL` failures listed,
+`REJECTED` and unlabelled cards greyed with the reason. `/ask` answers only from verified
+evidence and is itself verified. If the frontend eats more than 4 hours at the event, a
+Streamlit fallback over the same API (application programming interface) replaces it, decided by event hour 22.
 
 ## 2. Starting point
 
-- FastAPI read endpoints and `run.json` from PLAN-009 `[assumed]`.
-- No `web/` directory yet; SPEC-001 §3.3 says it is added at the event.
-- Frontend choice is an open question (SPEC-001 §5).
+- FastAPI read endpoints, the `POST /ask` 501 stub, `scripts/serve.py` and
+  `tests/fixtures/run_fixture.json` from PLAN-009; `call_structured` and `THEME_LABEL_SCHEMA`
+  from PLAN-008; `verify` from PLAN-007; `Embedder` from PLAN-004.
+- No `web/` directory; SPEC-001 §3.3 adds it at the event. Node.js 20 LTS (long-term support)
+  or newer is needed `[assumed: not yet verified on the laptop]`.
+- React vs Streamlit first is open (SPEC-001 §5).
 
 ## 3. Changes
 
 | # | Change | Files / symbols | Depends on |
 |---|--------|-----------------|------------|
-| 1 | Vite React + TypeScript scaffold, typed API client | `web/` | PLAN-009 |
-| 2 | Insight card: label, summary, record count, sparkline of `s_{i,t}`, emerging badge, 3–5 quotes with ✓ and source links | `web/src/components/InsightCard.tsx` | 1 |
-| 3 | Verification states per the S8 UI rule; nothing silently dropped | `web/src/components/InsightCard.tsx` | 2 |
-| 4 | Trust breakdown hover with formula text and "hand-set weights" label | `web/src/components/TrustHover.tsx` | 2 |
-| 5 | Ranked list (softmax readout), Emerging tab (sorted by `e`), child-theme drill-down | `web/src/pages/` | 2 |
-| 6 | `/ask` backend: embed question, top-k themes by centroid cosine (+ time window if named), LLM over *verified* evidence only with the S7 quoting rules, run the PLAN-007 verifier, return a card | `src/unwrapathon/report/ask.py`, `src/unwrapathon/report/api.py` | PLAN-007, PLAN-008, PLAN-009 |
-| 7 | Question box rendering the `/ask` answer as a card | `web/src/components/AskBox.tsx` | 6 |
-| 8 | Streamlit fallback app over the same API | `scripts/streamlit_app.py` | PLAN-009 |
+| 1 | Scaffold: `npm create vite@latest web -- --template react-ts`; dev-server proxy `/api` → `http://127.0.0.1:8000` with the prefix stripped, so no CORS (cross-origin resource sharing) setup is needed `[assumed]`; hand-written types mirroring PLAN-009's `run.json` shape; typed `fetch` wrappers | `web/vite.config.ts`, `web/src/api/types.ts`, `web/src/api/client.ts` | PLAN-009 |
+| 2 | `InsightCard`: label, summary, `record_count`, `Sparkline` of `state.s` (inline SVG (scalable vector graphics), no chart library `[assumed]`), Emerging badge "`(e + 1)`× baseline" from `state.emerging_score` `[assumed: x / s]`, Fading tag, 3–5 quotes with source links (`source_uri`, new tab) and "show record" (`GET /records/{id}`), `confidence` shown as "model self-report" | `web/src/components/InsightCard.tsx`, `Sparkline.tsx` | 1 |
+| 3 | S8 UI rule in `QuoteList`: `VERIFIED` → every quote with ✓; `PARTIAL` → passing quotes (citations not in `failures`, matched on `record_id` + `quote`) with a neutral "passed" mark and **no** ✓ `[assumed reading of "only VERIFIED quotes get the ✓"]`, then each failure with its reason; `REJECTED` → card greyed with `explanation` and failures; no label → greyed with the last attempt's error. Nothing is filtered out | `web/src/components/QuoteList.tsx`, `InsightCard.tsx` | 2 |
+| 4 | `TrustHover`: six dimensions, their formula strings from `meta.trust_formulas`, total, and the label "heuristic trust (hand-set weights)" | `web/src/components/TrustHover.tsx` | 2 |
+| 5 | Pages: ranked list (`GET /themes`, already sorted by the softmax readout), Emerging tab (`GET /emerging`, sorted by `e`; empty state says no theme met the rule), theme detail with child drill-down (`GET /themes/{id}`). Header shows `dataset`; footer shows "UI: React", the models used and `meta.fallbacks` | `web/src/pages/{Themes,Emerging,ThemeDetail}.tsx`, `web/src/App.tsx` | 2–4 |
+| 6 | `answer_question(question, run, embedder, client, settings, k=3) -> AskAnswer` `[assumed k]`: embed the question with `meta.embedding_model`; top-k top-level themes by centroid cosine; optional window from "today", "yesterday", "this week", "last week", "this month", "last N days", relative to the dataset's latest timestamp `[assumed]`; evidence = only the records cited by **passing** citations of those themes' final verification (inside the window), rendered as in PLAN-008; no evidence → no model call. One `call_structured` with an `ASK_SYSTEM_PROMPT` carrying the S7 quoting rules and `THEME_LABEL_SCHEMA` (label = headline, summary = answer) `[assumed reuse of D4]`; `verify(label, evidence_ids, raw_texts)`; no retry `[assumed]`. Returns `{question, theme_ids, window, label, verification, source: "cache" \| "live", error}` | `src/unwrapathon/report/ask.py` | PLAN-004, PLAN-007, PLAN-008, PLAN-009 |
+| 7 | `POST /ask {question}` replaces the 501 stub: answers from `ask_cache.json` (key = case-folded, whitespace-collapsed question) first, else a live call with a 30 s timeout `[assumed]`; offline or failed → HTTP (Hypertext Transfer Protocol) 503 with `error`. The embedder loads at API start with `HF_HUB_OFFLINE=1`. `create_app` gains optional `embedder`, `client` and `ask_cache_path` arguments so tests inject stubs. `scripts/prerun_ask.py --dataset SLUG --question "…"` fills the cache | `src/unwrapathon/report/api.py`, `scripts/prerun_ask.py` | 6, PLAN-009 |
+| 8 | `AskBox` rendering the answer with `InsightCard` (same S8 rule); a 503 shows "live questions need the network; try a rehearsed question" | `web/src/components/AskBox.tsx` | 3, 7 |
+| 9 | Streamlit fallback over the same API, footer "UI: Streamlit"; optional extra `ui-fallback = ["streamlit"]`; run with `streamlit run scripts/streamlit_app.py` | `scripts/streamlit_app.py`, `pyproject.toml` | PLAN-009 |
+| 10 | Tests | `tests/test_ask.py` | 6, 7 |
 
 ## 4. Sequence
 
-1. Changes 1–3; demo one card end-to-end; commit.
+1. Changes 1–3 against the fixture (`.venv/Scripts/python scripts/serve.py --run tests/fixtures/run_fixture.json`, then `npm run dev` in `web/`); commit.
 2. Changes 4–5; commit.
-3. Change 6 with a stubbed-client test, then 7; commit.
-4. At event hour 22: if 1–5 are not working, switch to change 8.
+3. Changes 6–7 + `tests/test_ask.py`; pre-run 2–3 demo questions; then change 8; commit.
+4. At event hour 22: if changes 1–5 do not render the real `run.json`, switch to change 9;
+   record the decision in `docs/records/YYYY-MM-DD-frontend-go-no-go.md` and §9.
 
-GitNexus impact check: `src/unwrapathon/report/api.py` exists after PLAN-009 — check its
-callers before replacing the `/ask` stub. All other files are new.
+GitNexus impact check: `src/unwrapathon/report/api.py` exists after PLAN-009 — run
+`gitnexus impact create_app -r Unwrapathon` before replacing the `/ask` stub; FastAPI routes
+hide callers from the graph, so treat zero callers as unknown and confirm with ast-grep
+(`AGENTS.md`). All other files are new.
 
 ## 5. Verification
 
-- Manual walk-through of the five-step demo in SPEC-001 §2.1, under 3 minutes.
-- Fixture `run.json` containing one VERIFIED, one PARTIAL and one REJECTED theme renders all
-  three states correctly.
-- `/ask` test: answer citations all come from the verified set; an unverifiable answer is
-  shown as such, not hidden.
-- Fallback signal: page footer shows "React" or "Streamlit" so it is clear which UI is live.
+- `.venv/Scripts/python -m pytest tests/test_ask.py`:
+  - `test_evidence_only_verified_set`: the prompt holds only records cited by passing citations of the top-k themes.
+  - `test_answer_is_verified`; `test_unverifiable_answer_shown` (a stubbed bad answer returns HTTP 200 with `REJECTED`, not an empty body).
+  - `test_cache_hit_no_client_call`, `test_offline_returns_503`, `test_window_filter`, `test_no_evidence_no_call`.
+- `npm run build` in `web/` (type-check + bundle) exits 0.
+- Fixture walk-through: the `VERIFIED`, `PARTIAL`, `REJECTED` and unlabelled fixture themes
+  render per change 3 (checked by hand, noted in §9).
+- Demo: the five steps of SPEC-001 §2.1 on the real `run.json`, Wi-Fi off, under 3 minutes
+  (step 1 = the dataset chosen at `serve.py` start and shown in the header `[assumed]`).
+- Fallback signals: footer "UI: React" vs "UI: Streamlit"; footer lists `meta.fallbacks`;
+  `/ask` answers carry `source: "cache"` or `"live"`.
 
 ## 6. Risks and open questions
 
 | Item | Type | Impact | Mitigation / owner |
 |------|------|--------|--------------------|
-| Frontend eats the schedule | schedule | No demo | Streamlit fallback at hour 22 (change 8) |
-| `/ask` stalls on a live model call | demo | Dead air | Pre-run 2–3 demo questions into `run.json`; live call is a bonus |
+| Frontend eats the schedule | schedule | No demo | Streamlit fallback at hour 22 (change 9) |
+| `/ask` stalls on a live model call | demo | Dead air | Rehearsed questions in `ask_cache.json`; 30 s timeout; live call is a bonus |
 | React vs Streamlit first | open question | SPEC-001 §5 | Decide 2026-10-23 (Hao Guo) |
+| S8 "only VERIFIED quotes get the ✓" is ambiguous for passing quotes in `PARTIAL` cards; S6.2 "n× its baseline" could mean `e` or `e + 1` | spec ambiguity | Badge and multiplier wording | `[assumed]` readings in changes 2–3; flag for SPEC-001 S8 / S6.2 |
+| §2.1 step 1 "pick a dataset" has no matching S10 endpoint | spec gap | Step 1 is narrated, not clicked | Dataset picker deferred (PLAN-009 §7) |
 
 ## 7. Deferred follow-ups
 
 - Matched-span highlighting inside the source record (needs verifier offsets, PLAN-007 §7).
+- Dataset picker across several `run.json` files.
 
 ## 8. Definition of done
 
-- [ ] All five demo steps of SPEC-001 §2.1 work offline (except live `/ask`).
-- [ ] All three verification states render per the S8 UI rule.
-- [ ] `/ask` answers only from verified evidence and is itself verified.
+- [ ] `tests/test_ask.py` passes; `npm run build` exits 0.
+- [ ] All four card states render from `tests/fixtures/run_fixture.json` (§9 note).
+- [ ] The five SPEC-001 §2.1 demo steps work on the real `run.json` with the network off, `/ask` answering from `ask_cache.json`.
+- [ ] The hour-22 frontend decision is recorded in `docs/records/`.
 
 ## 9. Execution log
 

@@ -17,71 +17,90 @@ archived: none
 
 # PLAN-006 — Per-theme gated memory flags emerging and fading themes
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4); evaluation bar E3. Direction linkage n/a. See [../index.md](../index.md).
+> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4, the optional real-FGDN run deferred), the temporal-gate row of §3.2, and populates D3 `bucket_counts` and `state`; evaluation bar E3. Direction linkage n/a. See [../index.md](../index.md).
 
 ## 1. Objective
 
-Each theme carries a gated exponential-decay state over time buckets whose gate is trained on
-synthetic series in minutes on a CPU; it produces the emerging score, Emerging/Fading flags
-and the softmax-ranked theme list, and it beats a plain EMA (exponential moving average,
-α = 0.12) and a z-score detector on E3. This is the FGDN-inspired (fine-grained gated decay
-network) novelty of the project.
+Each theme carries a gated exponential-decay state over fixed time buckets. The gate
+`a = sigmoid(w · f + b)` is trained in minutes on a CPU (central processing unit) on synthetic
+series, and yields the emerging score, Emerging/Fading flags and the softmax-ranked theme list.
+On held-out synthetic series it meets E3 (recall ≥ 0.9 on persistent spikes, FPR (false
+positive rate) ≤ 0.1 on blips, delay ≤ 1 bucket) and beats a plain EMA (exponential moving
+average, α = 0.12) baseline; a z-score detector is reported alongside. This is the
+FGDN-inspired (fine-grained gated decay network) part of the project.
 
 ## 2. Starting point
 
-- Themes with `bucket_counts` from PLAN-005 `[assumed]`. The synthetic trainer (changes 1–4)
-  needs only `numpy` and can start before PLAN-005 lands.
-- Bucket size per source is an open question (SPEC-001 §5).
+- `themes.jsonl` (PLAN-005), `records.jsonl` with `near_duplicate_of` and `is_countable`
+  (PLAN-004), `dataset.json.source_type` (PLAN-003), `TemporalState` and `Settings` (PLAN-001).
+- The synthetic half (changes 1–5) needs only `numpy` and `scipy` and can start right after
+  PLAN-001.
+- Bucket size per source is open (SPEC-001 §5); defaults are 1 day for Reddit/YouTube, 1 week
+  for app reviews, 1 day for support tweets `[assumed]`.
 
 ## 3. Changes
 
 | # | Change | Files / symbols | Depends on |
 |---|--------|-----------------|------------|
-| 1 | Synthetic series generator: piecewise-constant base rates, step / ramp / one-bucket blip spikes, traffic swings in `N_t`, Poisson sampling, ground-truth `emerging` labels | `src/unwrapathon/temporal/synthetic.py` | — |
-| 2 | Gate + state update: features `[x, s_prev, x − s_prev, log(1+N_t), gap]`, `a = sigmoid(w·f + b)`, `b` init 2.0; comment citing UT-DOM `src/memory/fgdn/fgdn_config.py:137` and `fgdn_core.py:181–196` (idea only) | `src/unwrapathon/temporal/gate.py` | PLAN-001 |
-| 3 | Emerging score `e`, Emerging rule (e ≥ 2 and n ≥ 5 for two consecutive buckets), Fading rule (s < 0.25 · running max) | `src/unwrapathon/temporal/signals.py` | 2 |
-| 4 | Trainer: logistic loss for `w, b`; baselines EMA α = 0.12 and z-score; report precision, recall, detection delay | `scripts/train_gate.py`, `src/unwrapathon/temporal/train.py` | 1–3 |
-| 5 | Bucketing of real themes by `timestamp_source` (default 1 day Reddit/YouTube, 1 week reviews); share `x = n / N_t` | `src/unwrapathon/temporal/buckets.py` | PLAN-005 |
-| 6 | Readout: `softmax(log(1+s) + λ·max(0, e))`, λ = 0.5; Emerging tab sorted by `e` | `src/unwrapathon/temporal/readout.py` | 3, 5 |
-| 7 | Tests | `tests/test_temporal.py` | 1–6 |
+| 1 | `make_series(K=50, T=120, seed) -> SyntheticSet(n, N, labels, events)` `[assumed sizes]`: piecewise-constant base shares; injected step, ramp and one-bucket blip spikes (each ≥ 2× base); traffic swings in `N_t`; Poisson counts `n ~ Poisson(share · N_t)`. `labels[i, t] = 1` where the true rate is ≥ 2× base and stays so ≥ 2 buckets (SPEC-001 S6.4). Train seed 1, held-out seed 2 `[assumed]` | `src/unwrapathon/temporal/synthetic.py` | — |
+| 2 | `run_gate(n, N, params, settings) -> TemporalSeries(x, s, a, e)`, vectorised over themes: `x = n / N` (0 when `N = 0`); `f = [x_t, s_{t−1}, x_t − s_{t−1}, log(1 + N_t), gap_t]` with `gap_t` = buckets since the theme's last non-zero bucket before t `[assumed]`; `a = sigmoid(w · f + b)`, `s_t = a · s_{t−1} + (1 − a) · x_t`, `s_{−1} = x_0` `[assumed]`; `GateParams(w=zeros(5), b=2.0)` default. Comment: `# Idea borrowed from UT-DOM src/memory/fgdn/fgdn_config.py:137 (decay_bias_init = 2.0) and fgdn_core.py:181–196 (retention-biased sigmoid decay).` | `src/unwrapathon/temporal/gate.py` | PLAN-001 |
+| 3 | `emerging_score(x, s) = (x_t − s_{t−1}) / (s_{t−1} + ε)`, ε = 1e-3 `[assumed]`; Emerging at t when `e ≥ 2` and `n ≥ 5` at both t − 1 and t; Fading when `s_t < 0.25 · max_{τ≤t} s_τ`; display multiple = `e + 1` (= x / s) for PLAN-010 | `src/unwrapathon/temporal/signals.py` | 2 |
+| 4 | Baselines with the same flag rules: EMA `s_t = 0.88 · s_{t−1} + 0.12 · x_t`; z-score `z_t = (x_t − mean(x_{t−7..t−1})) / (std + ε) ≥ 2` with `n ≥ 5` for two consecutive buckets `[assumed window 7]` | `src/unwrapathon/temporal/baselines.py` | 3 |
+| 5 | Trainer: minimise binary cross-entropy of `sigmoid(e_t − 2)` against `labels` over `(w, b)` with `scipy.optimize.minimize(method="Nelder-Mead")` from `w = 0, b = 2.0` `[assumed optimiser; numpy-only, no autograd]`. Held-out metrics per method: event-level recall on persistent spikes (step + ramp), event-level FPR on blips, mean and max detection delay, bucket-level F1 (harmonic mean of precision and recall). "Beats EMA" = higher held-out F1 `[assumed]`. `scripts/train_gate.py` writes `data/cache/gate/gate_params.json` (`w`, `b`, seeds, `trained_at`, commit, metrics for gate/EMA/z-score) and prints the table | `src/unwrapathon/temporal/train.py`, `scripts/train_gate.py` | 1–4 |
+| 6 | `bucketise(themes, records, source_type, settings, bucket=None)`: `bucket_seconds` from `Settings.bucket_days` (or `--bucket day\|week`); origin = UTC (Coordinated Universal Time) midnight (day) or Monday 00:00 UTC (week) on or before the earliest countable record `[assumed]`; `n_{i,t}` = distinct countable records of theme i in bucket t; `N_t` = all countable records in bucket t; the current bucket is the one holding the latest record `[assumed]`. Fills `Theme.bucket_counts` | `src/unwrapathon/temporal/buckets.py` | PLAN-005 |
+| 7 | Readout over top-level themes: `rank_score = softmax(log(1 + s_T) + 0.5 · max(0, e_T))`; Emerging list = themes with `emerging` set, sorted by `e_T` | `src/unwrapathon/temporal/readout.py` | 3, 6 |
+| 8 | Stage + entry point: loads `gate_params.json` — if absent uses `w = 0, b = 2.0` and calls `log_fallback("temporal gate", "untrained, EMA-equivalent")`; computes a `TemporalState` for every theme (children too); writes `temporal.json` = `{meta: {bucket_seconds, origin, n_buckets, latest_bucket, N, gate_source: "trained" \| "untrained_default", gate_params}, themes: {theme_id: {bucket_counts, state}}}`; `--at YYYY-MM-DD` prints the top 3 Emerging themes for that bucket | `src/unwrapathon/temporal/stage.py`, `src/unwrapathon/temporal/__main__.py` | 5–7 |
+| 9 | Tests | `tests/test_temporal.py` | 1–8 |
 
 ## 4. Sequence
 
-1. Changes 1–3 with unit tests (w = 0 equals EMA α ≈ 0.12); commit.
-2. Change 4; record E3 numbers for gate vs. both baselines in §9; commit.
-3. Changes 5–6 on real themes; decide bucket size from volume; commit.
-4. Optional real FGDN run (SPEC-001 S6.4) only if the event rules allow it — default no.
+1. Changes 1–4 + unit tests; commit.
+2. Change 5; run `.venv/Scripts/python scripts/train_gate.py`; copy the gate/EMA/z-score table
+   into §9 and `docs/records/YYYY-MM-DD-eval-e3-temporal-gate.md`; commit (code only).
+3. Changes 6–8 on real themes; choose the bucket size from per-bucket volume (median `N_t` and
+   share of theme-buckets with `n ≥ 5`), record the choice and why in §9 (closes the SPEC-001 §5
+   bucket question); commit.
+4. Real-data check: `python -m unwrapathon.temporal --dataset <slug> --at <known week>`.
 
 GitNexus impact check: not needed — new files only.
 
 ## 5. Verification
 
-- E3 on held-out synthetic series: recall ≥ 0.9 on persistent spikes, FPR (false positive
-  rate) ≤ 0.1 on blips, delay ≤ 1 bucket, and better than the EMA baseline.
-- With `w = 0`, the state equals an EMA with α = 1 − sigmoid(2.0) to 1e-9.
-- Real data: top-3 Emerging themes for a known week make sense to a human.
-- Fallback signal: if the trained `w` is ~0, the "learned gate" is just the EMA — report it
-  as such rather than claiming a learned win.
+- `.venv/Scripts/python -m pytest tests/test_temporal.py`:
+  - `test_w0_identity`: with `w = 0, b = 2.0`, `s` equals an EMA with α = 1 − sigmoid(2.0) ≈ 0.1192 to 1e-9 (the E3 baseline itself uses SPEC-001's α = 0.12).
+  - `test_emerging_needs_two_buckets`, `test_emerging_needs_min_n`, `test_fading_rule`.
+  - `test_share_cancels_traffic`: scaling `n` and `N` by 2 leaves `x`, `s` and flags unchanged.
+  - `test_readout_sums_to_one`, `test_synthetic_labels_definition`, `test_bucket_origin_utc`, `test_near_duplicates_not_counted`.
+  - `test_untrained_fallback_logged`: no params file → `gate_source == "untrained_default"` and a `FALLBACK:` record.
+  - `test_fgdn_citation_comment`: `gate.py` cites both FGDN paths.
+- E3 on held-out series: gate recall ≥ 0.9 (persistent), blip FPR ≤ 0.1, max delay ≤ 1
+  bucket, F1 > EMA F1; numbers in the E3 record.
+- Real data: the top-3 Emerging themes for a known week make sense to a human (named in §9).
+- Fallback signals: `temporal.json.meta.gate_source`; and if the trained `w` is near zero the
+  E3 record must say the gate reduced to the EMA rather than claim a learned win.
 
 ## 6. Risks and open questions
 
 | Item | Type | Impact | Mitigation / owner |
 |------|------|--------|--------------------|
-| Detector fires on traffic swings | technical | False emerging alarms | Share-based input, `log N_t` feature, two-bucket rule |
+| Detector fires on traffic swings | technical | False Emerging alarms | Share input, `log N_t` feature, two-bucket rule |
 | Gate does not beat EMA | result | Weaker pitch | Report honestly; EMA remains a valid detector |
-| Real data too sparse per bucket | data | Noisy `e` | Larger buckets (week) |
-| Optional FGDN run | open question | Only path executing reference-repo code | SPEC-001 §5; decide 2026-10-23 |
+| The two-bucket rule alone may hold blip FPR near 0 for every method | result | Gate vs EMA not separated on blips | Report F1 and delay too; say so in the E3 record |
+| Real data too sparse per bucket | data | Noisy `e` | Week buckets (`--bucket week`) |
+| ε, `s` initialisation, `gap` definition and the "beats EMA" metric are not fixed by SPEC-001 | spec gap | Results depend on choices | Values marked `[assumed]` above; flag for SPEC-001 S6 / E3 |
+| Optional real FGDN run (S6.4) | open question | Only path executing reference-repo code | SPEC-001 §5; decided 2026-10-23 under PLAN-011 |
 
 ## 7. Deferred follow-ups
 
-- Vector state tracking centroid drift (mentioned as optional in S6.2).
-- The real FGDN layer experiment (S6.4 optional path).
+- Vector state tracking centroid drift (optional in S6.2).
+- The real FGDN layer experiment (S6.4): off by default; only if the event rules allow it, run
+  from a separate checkout of the reference repo, never vendored here.
 
 ## 8. Definition of done
 
-- [ ] E3 passes and the comparison table (gate, EMA, z-score) is in §9 and `docs/records/`.
-- [ ] Real themes carry `TemporalState`, emerging score, flags and rank.
 - [ ] `tests/test_temporal.py` passes.
+- [ ] `docs/records/YYYY-MM-DD-eval-e3-temporal-gate.md` holds the gate/EMA/z-score table with E3 passed and commit hash.
+- [ ] `data/processed/<primary dataset>/temporal.json` exists with `gate_source == "trained"`; bucket size and the known-week top 3 recorded in §9.
 
 ## 9. Execution log
 

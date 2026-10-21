@@ -35,5 +35,11 @@ models/
 .DS_Store
 Thumbs.db
 
+# ast-grep skill binary cache (never populated: do not run its installer)
+.claude/skills/ast-grep/bin/
+
+# GitNexus index (rebuild with `gitnexus analyze`)
+.gitnexus/
+
 # Claude Code local settings
 .claude/settings.local.json
