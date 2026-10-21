@@ -28,7 +28,7 @@ def test_settings_match_spec() -> None:
         "labelprop_sample_frac": 0.20, "tau_merge": 0.85, "tau_adopt": 0.6,
         "consolidation_space": "centered", "centered_tau_merge": 0.6,
         "max_rounds": 5, "churn_stop": 0.01, "min_records": 10,
-        "bucket_days": {"reddit": 1, "youtube": 1, "app_store": 7, "twitter_support": 1},
+        "bucket_days": {"reddit": 1, "youtube": 1, "app_store": 1, "twitter_support": 1},
         "gate_bias_init": 2.0, "ema_alpha": 0.12, "emerging_ratio": 2.0,
         "emerging_min_n": 5, "emerging_persist": 2, "fading_frac": 0.25,
         "readout_lambda": 0.5, "eps": 1e-3,

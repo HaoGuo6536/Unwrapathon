@@ -596,7 +596,7 @@ def test_bucket_arg_validation() -> None:
 
     records = [_temporal_record("one", "2026-10-18T12:00:00+00:00")]
     themes = [_temporal_theme("one", ["one"])]
-    assert bucketise(themes, records, "app_store", Settings()).bucket_seconds == 604800
+    assert bucketise(themes, records, "app_store", Settings()).bucket_seconds == 86400
     assert bucketise(themes, records, "unknown", Settings(), "day").bucket_seconds == 86400
     for bucket in ("month", "", 1):
         with pytest.raises(ValueError, match="bucket"):

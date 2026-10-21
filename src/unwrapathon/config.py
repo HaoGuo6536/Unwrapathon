@@ -39,8 +39,10 @@ class Settings:
     max_rounds: int = 5
     churn_stop: float = 0.01
     min_records: int = 10
+    # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
+    # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {
-        "reddit": 1, "youtube": 1, "app_store": 7, "twitter_support": 1,
+        "reddit": 1, "youtube": 1, "app_store": 1, "twitter_support": 1,
     })
     gate_bias_init: float = 2.0
     ema_alpha: float = 0.12
