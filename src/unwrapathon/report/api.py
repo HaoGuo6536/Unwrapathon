@@ -46,7 +46,7 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
                      "that failed or no longer match this run")
     app = FastAPI(title="Attributable Theme Tracker")
     payload = run.model_dump(mode="json")
-    meta = payload["meta"]
+    meta = {**payload["meta"], "dataset": run.dataset}
     full = {theme["theme_id"]: theme for theme in payload["themes"]}
     summaries = {}
     for key, theme in full.items():

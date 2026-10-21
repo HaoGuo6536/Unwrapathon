@@ -1,0 +1,80 @@
+// Hand-written mirrors of report/run_artifact.py, contracts.py and label/models.py.
+export type SourceType = 'reddit' | 'app_store' | 'youtube' | 'twitter_support' | 'steam'
+export type Verdict = 'VERIFIED' | 'PARTIAL' | 'REJECTED'
+export type FailureReason = 'ID_NOT_IN_THEME' | 'ID_UNKNOWN' | 'QUOTE_NOT_VERBATIM' | 'QUOTE_TOO_SHORT'
+  | 'OUTSIDE_MEMBER_SPAN' // Future: PLAN-012 change 11.
+export interface Citation { record_id: string; quote: string }
+export interface CitationFailure extends Citation { reason: FailureReason }
+export interface ThemeLabel { label: string; summary: string; citations: Citation[]; confidence: number }
+// Shape borrowed from UT-DOM src/knowledge/egks/contracts.py (VerificationResult).
+export interface VerificationResult {
+  verdict: Verdict; checked: number; passed: number; failures: CitationFailure[]; explanation: string
+}
+// Dimension names borrowed from UT-DOM src/knowledge/egks/contracts.py (TrustBreakdown).
+export interface TrustBreakdown {
+  source_reliability: number; temporal_freshness: number; corroboration: number
+  citation_quality: number; internal_consistency: number; provenance_integrity: number; total: number
+}
+export interface TemporalState {
+  bucket_seconds: number; origin: number; s: number[]
+  // Stripped by list endpoints; theme detail retains the full series.
+  n?: number[]; x?: number[]; a?: number[]; e?: number[]
+  emerging: boolean; fading: boolean; emerging_score: number; rank_score: number | null
+}
+export interface LabelAttempt {
+  theme_id: string; attempt: number; model_requested: string; model_served: string | null
+  fell_back: boolean; stop_reason: string | null; refusal_category: string | null
+  label: ThemeLabel | null; verification: VerificationResult; limit_warnings: string[]
+  usage: Record<string, unknown>; cache_hit: boolean; error: string | null
+  api_calls: number; skipped_small_child: boolean
+}
+export interface Theme {
+  theme_id: string; member_record_ids: string[]; parent_theme_id: string | null
+  // Stripped by /themes and /emerging.
+  member_block_ids?: string[]; centroid?: number[]; label_attempts?: LabelAttempt[]
+  bucket_counts: Record<string, number>; state: TemporalState | null
+  label: ThemeLabel | null; verification: VerificationResult | null
+  child_theme_ids: string[]; record_count: number; trust: TrustBreakdown
+  // Future: PLAN-013 change 9; absent on current runs.
+  drift?: { delta: number; p: number; shifting: boolean }
+}
+export type RunTheme = Theme
+export interface ThemeDetail extends Theme { children: Theme[] }
+// PLAN-012 change 7: prospective contract, not yet served by the current API.
+export interface Topic {
+  topic_id: string; label: ThemeLabel | null; verification: VerificationResult | null
+  theme_ids: string[]; bucket_counts: Record<string, number>; state: TemporalState | null
+  trust: TrustBreakdown
+}
+export interface RunRecord { source_type: SourceType; source_uri: string; content_raw: string; timestamp_source: number }
+export interface RecordDetail extends RunRecord { record_id: string }
+export interface Counts {
+  raw_items: number | null; records: number | null; exact_duplicates: number | null
+  near_duplicates: number | null; blocks: number | null; noise_blocks: number | null; themes: number
+}
+export interface Timings {
+  ingest?: number | null; embed?: number | null; themes?: number | null
+  temporal?: number | null; label?: number | null; report?: number | null
+}
+export interface RunMeta {
+  // Added by API list endpoints; optional for compatibility with older servers.
+  dataset?: string
+  commit: string; commit_dirty: boolean | null; embedding_model: string | null
+  embedding_sha256?: string | null
+  round0_path: string | null; hdbscan_impl: string | null; gate_source: string | null
+  label_models_served: string[] | null; bucket_seconds: number | null
+  bucket_origin: number | null; latest_bucket: number | null
+  counts: Counts; timings_s: Timings; fallbacks: string[]; trust_label: string
+  trust_formulas: Record<string, string>; trust_weights: Record<string, number>
+}
+export interface RunArtifact {
+  schema_version: 1; dataset: string; source_type: SourceType; generated_at: string
+  meta: RunMeta; themes: Theme[]; records: Record<string, RunRecord>; topics?: Topic[]
+}
+export interface ThemeListResponse { meta: RunMeta; themes: Theme[] }
+export interface TopicListResponse { meta: RunMeta; topics: Topic[] }
+export interface AskAnswer {
+  question: string; theme_ids: string[]; window: Record<string, unknown> | null
+  label: ThemeLabel | null; verification: VerificationResult | null
+  source: 'cache' | 'live'; error: string | null; evidence_ids: string[]
+}

@@ -31,6 +31,16 @@ def test_themes_sorted_by_rank(client):
     assert {t["verification"]["verdict"] for t in payload["themes"]} == {"VERIFIED", "PARTIAL", "REJECTED"}
 
 
+@pytest.mark.parametrize("url", ["/themes", "/emerging", "/emerging?all=true"])
+def test_list_meta_carries_served_dataset(client, url):
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    response = client.get(url)
+    assert response.status_code == 200
+    meta = response.json()["meta"]
+    assert meta["dataset"] == fixture["dataset"]
+    assert {key: meta[key] for key in fixture["meta"]} == fixture["meta"]
+
+
 def test_theme_detail_and_404(client):
     theme = client.get("/themes/verified").json()
     assert theme["centroid"] == [1, 0] and theme["member_block_ids"]
