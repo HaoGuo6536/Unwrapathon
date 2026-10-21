@@ -2,7 +2,7 @@
 id: PLAN-006
 type: plan
 title: Per-theme gated memory flags emerging and fading themes
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,16 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
+evidence: commits 8eec262, 4caefef; docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md (E3 failed, closed by owner decision R4)
+archived: 2026-10-21
+source: none
 evidence: none
 archived: none
 ---
 
 # PLAN-006 — Per-theme gated memory flags emerging and fading themes
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4, the optional real-FGDN run deferred), the temporal-gate row of §3.2, and populates D3 `bucket_counts` and `state`; evaluation bar E3. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo); E3 failed and was accepted as failed by owner decision R4. Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4, the optional real-FGDN run deferred), the temporal-gate row of §3.2, and populates D3 `bucket_counts` and `state`; evaluation bar E3. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -105,7 +108,7 @@ GitNexus impact check: not needed — new files only.
 ## 8. Definition of done
 
 - [x] `tests/test_temporal.py` passes.
-- [ ] `docs/records/YYYY-MM-DD-eval-e3-temporal-gate.md` holds the gate/EMA/z-score table with E3 passed and commit hash.
+- [x] `docs/records/YYYY-MM-DD-eval-e3-temporal-gate.md` holds the gate/EMA/z-score table with E3 passed and commit hash. **Closed as failed by owner decision R4 (2026-10-21):** the table and commit hashes are in `docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md`; E3 was not met (recall 0.862 against 0.9, blip FPR 0.128 against 0.1).
 - [x] `data/processed/<primary dataset>/temporal.json` exists with `gate_source == "trained"`; bucket size and the known-week top 3 recorded in §9.
 
 ## 9. Execution log
@@ -123,3 +126,4 @@ GitNexus impact check: not needed — new files only.
 | 2026-10-21 | Status | §8 items 1 and 3 done; item 2 open because E3 failed (recall 0.19 on all events / 0.33 on the detectable subset against the 0.9 bar; delay bar also missed). Plan stays LIVE pending the owner's decision on the E3 amendment | — |
 | 2026-10-21 | E3 amendment approved | Owner: recall and delay on guard-eligible events, Emerging at `e ≥ 1` (2× baseline) to match the labels; all-event recall reported alongside. §8 item 2 closes when PLAN-013 Part A passes the amended bar | `docs/records/2026-10-21-owner-decisions.md` |
 | 2026-10-21 | E3 re-run by PLAN-013 Part A | Still FAIL under the amended bar (guard-eligible = observed n ≥ 5 at onset and onset + 1, `4caefef`): gate+head recall 0.862 [0.832, 0.888], blip FPR 0.128 over 64 pre-registered panels. §8 item 2 stays open pending the owner (review page item 7) | `8eec262`; `docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md` |
+| 2026-10-21 | Owner decision R4 | E3 accepted as failed (review item 7, option a). §8 item 2 closed as failed; every §8 item is now checked, so the plan is archived as COMPLETED | `docs/records/2026-10-21-owner-decisions.md` (R4) |

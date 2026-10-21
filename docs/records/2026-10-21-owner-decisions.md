@@ -50,3 +50,16 @@ records that it is now switched on.
   free tier with a quota check, commit per plan and archiving once §8 is fully ticked (all
   from the first loop's decisions).
 - Never push; children never commit; secrets stay in `.env`.
+
+## Owner review answers, first batch (2026-10-21)
+
+From the batched review page (`docs/records/2026-10-21-owner-review.md`), answered in-session on 2026-10-21.
+
+| # | Decision | Effect |
+|---|---|---|
+| R1 | E3 guard eligibility uses **observed** counts (review item 1) | Keeps `4caefef`; expected-count recall stays reported |
+| R2 | The 30 teacher annotations are **approved** (item 3) | PLAN-012's teacher set stands |
+| R3 | S5.1 round 0 = **exact kNN into UMAP + a 10% HDBSCAN size cap** (item 6) | E9 gates on same-machine cold/warm sameness. The perturbation ARI becomes a reported figure, and a collapse guard is the perturbation bar (every seed: largest share ≤ 0.2, theme count within ±25% of the control). S5.1 and E9 are amended, E2 re-runs, then the rebuild and relabel |
+| R4 | E3 is **accepted as failed** (item 7, option a) | Documented. PLAN-006 §8 item 2 and PLAN-013 §8 item 1 close as failed, and PLAN-006 is archived |
+| R5 | E8: **new boundary features or a stronger model** (item 8, option 3) | A new PLAN-012 change (16) with its own pre-registered CV round. The 0.7 bar is unchanged; the one-time test scoring follows the rebuild and retrain |
+

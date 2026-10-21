@@ -583,7 +583,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-003 — COMPLETED 2026-10-21 — [archive/plans/PLAN-003-ingest-dedupe-segment.md](../archive/plans/PLAN-003-ingest-dedupe-segment.md)
 - PLAN-004 — COMPLETED 2026-10-21 — [archive/plans/PLAN-004-embeddings-and-knn-graph.md](../archive/plans/PLAN-004-embeddings-and-knn-graph.md)
 - PLAN-005 — COMPLETED 2026-10-21 — [archive/plans/PLAN-005-theme-consolidation.md](../archive/plans/PLAN-005-theme-consolidation.md)
-- PLAN-006 — LIVE — [plans/PLAN-006-temporal-gated-memory.md](../plans/PLAN-006-temporal-gated-memory.md)
+- PLAN-006 — COMPLETED 2026-10-21 (E3 failed, accepted by the owner) — [archive/plans/PLAN-006-temporal-gated-memory.md](../archive/plans/PLAN-006-temporal-gated-memory.md)
 - PLAN-007 — COMPLETED 2026-10-21 — [archive/plans/PLAN-007-citation-verifier.md](../archive/plans/PLAN-007-citation-verifier.md)
 - PLAN-008 — COMPLETED 2026-10-21 — [archive/plans/PLAN-008-llm-theme-labelling.md](../archive/plans/PLAN-008-llm-theme-labelling.md)
 - PLAN-009 — COMPLETED 2026-10-21 — [archive/plans/PLAN-009-trust-run-artifact-api.md](../archive/plans/PLAN-009-trust-run-artifact-api.md)
