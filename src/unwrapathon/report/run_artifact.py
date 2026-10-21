@@ -72,11 +72,30 @@ class RunMeta(BaseModel):
     trust_weights: dict[str, float]
 
 
+class DriftQuote(BaseModel):
+    record_id: str
+    block_id: str
+    quote: str = Field(max_length=240)
+    score: float = Field(allow_inf_nan=False)
+
+
+class ThemeDrift(BaseModel):
+    delta: float = Field(ge=0, le=2, allow_inf_nan=False)
+    p: float = Field(ge=0, le=1, allow_inf_nan=False)
+    shifting: bool
+    shifting_buckets: list[int] = Field(default_factory=list)
+    bucket: int = Field(ge=0)
+    model_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    threshold_source: Literal["synthetic_e10"]
+    quotes: list[DriftQuote] = Field(default_factory=list, max_length=3)
+
+
 class RunTheme(Theme):
     child_theme_ids: list[str] = Field(default_factory=list)
     record_count: int
     trust: TrustBreakdown
     label_attempts: list[LabelAttempt] = Field(default_factory=list)
+    drift: ThemeDrift | None = None
 
 
 class RunRecord(BaseModel):
@@ -244,6 +263,7 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
             **updated.model_dump(), child_theme_ids=children.get(theme.theme_id, []),
             record_count=sum(is_countable(records[rid]) for rid in set(theme.member_record_ids)),
             label_attempts=history,
+            drift=state.get("drift") if state is not None else None,
             trust=trust_breakdown(updated, records, updated.verification, source, latest,
                                   block_embeddings=embeddings),
         ))

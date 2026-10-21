@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, getTheme, isAbortError } from '../api/client'
-import type { LabelAttempt, RunMeta, TemporalState, ThemeLabel, TrustBreakdown, VerificationResult } from '../api/types'
+import { shiftingText } from '../api/drift'
+import type { LabelAttempt, RunMeta, TemporalState, Theme, ThemeLabel, TrustBreakdown, VerificationResult } from '../api/types'
 import { QuoteList } from './QuoteList'
 import { Sparkline } from './Sparkline'
 import { TrustHover } from './TrustHover'
@@ -10,8 +11,7 @@ export interface Insight {
   theme_id?: string; state?: TemporalState | null; trust?: TrustBreakdown
   topic_id?: string; theme_ids?: string[]; bucket_counts?: Record<string, number>
   record_count?: number; label_attempts?: LabelAttempt[]; child_theme_ids?: string[]
-  // Future: PLAN-013 change 9.
-  drift?: { delta: number; p: number; shifting: boolean }; error?: string | null
+  drift?: Theme['drift']; error?: string | null
 }
 export function InsightCard({ insight, meta, detail = false, kind }: { insight: Insight; meta: RunMeta | null; detail?: boolean; kind?: 'Topic' }) {
   const [history, setHistory] = useState<LabelAttempt[] | undefined>(insight.label_attempts)
@@ -53,7 +53,7 @@ export function InsightCard({ insight, meta, detail = false, kind }: { insight: 
       {insight.record_count !== undefined && <span><strong>{insight.record_count.toLocaleString()}</strong> records</span>}
       {state?.emerging && <span className="tag emerging">Emerging · {(state.emerging_score + 1).toFixed(1)}× baseline</span>}
       {state?.fading && <span className="tag">Fading</span>}
-      {insight.drift?.shifting && <span className="tag">Shifting</span>}
+      {insight.drift?.shifting && <span className="tag">{shiftingText(insight.drift, meta)}</span>}
     </div>
     {state && <div className="history"><span className="muted">Strength over time</span><Sparkline values={state.s} /></div>}
     {counts && <div className="history"><span className="muted">{countsLabel}</span><Sparkline values={counts} label={countsLabel} /></div>}

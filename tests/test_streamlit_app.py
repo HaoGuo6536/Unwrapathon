@@ -312,6 +312,43 @@ def test_topics_members_and_metadata(ui, run):
     assert member_calls == ["/themes/partial", "/themes/verified"]
 
 
+@pytest.mark.parametrize("mode", ["fixture", "literal", "quiet", "empty", "legacy"])
+def test_why_shifting_detail_quotes_are_literal(ui, run, mode):
+    page, _ = ui
+    run.pop("topics")
+    theme = run["themes"][0]
+    quote = theme["drift"]["quotes"][0]["quote"]
+    if mode == "literal":
+        quote = "<script>alert(1)</script> **literal** [link](javascript:alert(1))\nNext line."
+        theme["drift"]["quotes"][0]["quote"] = quote
+    elif mode == "quiet":
+        theme["drift"]["shifting"] = False
+    elif mode == "empty":
+        theme["drift"]["quotes"] = []
+    elif mode == "legacy":
+        theme.pop("drift")
+    page.run()
+    assert not page.exception
+    assert not any(item.value == "Why Shifting" for item in page.subheader)
+    next(item for item in page.button if item.key == "topics:theme:0:open").click().run()
+    assert not page.exception
+    visible = mode in {"fixture", "literal"}
+    assert any(item.value == "Why Shifting" for item in page.subheader) is visible
+    if visible:
+        assert quote in [item.value for item in page.text]
+        assert any("Block: b1" in item.value for item in page.text)
+        # Readout bucket 1 on the fixture's daily grid from origin 0.
+        assert "Shifting · as of 1970-01-02" in [item.value for item in page.text]
+        assert not any(quote in item.value for item in page.markdown)
+
+
+def test_shifting_text_names_the_readout_date():
+    meta = {"bucket_origin": 86400.0, "bucket_seconds": 86400}
+    assert app.shifting_text({"shifting": True, "bucket": 3}, meta) == "Shifting · as of 1970-01-05"
+    assert app.shifting_text({"shifting": True}, meta) == "Shifting"
+    assert app.shifting_text({"shifting": True, "bucket": 3}, {}) == "Shifting"
+
+
 def test_fixture_topics_render_in_api_order(ui, run):
     page, calls = ui
     page.run()

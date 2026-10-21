@@ -51,6 +51,28 @@ def test_theme_detail_and_404(client):
     assert client.get("/themes/unknown").status_code == 404
 
 
+def test_drift_is_unchanged_on_every_theme_endpoint(client, tmp_path):
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    expected = payload["themes"][0]["drift"]
+    assert expected["shifting"] and expected["quotes"]
+    assert client.get("/themes/verified").json()["drift"] == expected
+    for url in ("/themes", "/emerging?all=true"):
+        rows = client.get(url).json()["themes"]
+        assert next(row for row in rows if row["theme_id"] == "verified")["drift"] == expected
+    payload["themes"][0]["state"]["emerging"] = True
+    target = tmp_path / "run.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as active:
+        assert next(row for row in active.get("/emerging").json()["themes"]
+                    if row["theme_id"] == "verified")["drift"] == expected
+    for theme in payload["themes"]:
+        del theme["drift"]
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as legacy:
+        assert legacy.get("/themes/verified").json()["drift"] is None
+        assert all(row["drift"] is None for row in legacy.get("/themes").json()["themes"])
+
+
 def test_emerging_filter(client):
     assert [t["theme_id"] for t in client.get("/emerging").json()["themes"]] == ["partial"]
     assert [t["theme_id"] for t in client.get("/emerging?all=true").json()["themes"]] == [

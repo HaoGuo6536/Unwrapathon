@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 import { getTheme } from '../api/client'
+import { shiftingText } from '../api/drift'
 import type { RunMeta } from '../api/types'
 import { useResource } from '../hooks/useResource'
 import { InsightCard } from '../components/InsightCard'
@@ -14,6 +15,14 @@ export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) 
     {result.data && <>
       {result.data.parent_theme_id && <p><a href={`#/themes/${encodeURIComponent(result.data.parent_theme_id)}`}>↑ Parent theme</a></p>}
       <InsightCard insight={result.data} meta={meta} detail />
+      {result.data.drift?.shifting && !!result.data.drift.quotes?.length && <section aria-label="Why Shifting">
+        <h2 className="section-title">Why Shifting</h2>
+        <p>{shiftingText(result.data.drift, meta)}. Synthetic-calibrated threshold; exploratory signal, not verified semantic change.</p>
+        {result.data.drift.quotes.map((item) => <figure key={item.block_id}>
+          <blockquote className="raw-text">{item.quote}</blockquote>
+          <figcaption>Record: {item.record_id} · Block: {item.block_id}</figcaption>
+        </figure>)}
+      </section>}
       <h2 className="section-title">Child themes · {result.data.children.length}</h2>
       {!result.data.children.length && <p className="empty-state">No child themes.</p>}
       <div className="card-list">{result.data.children.map((theme) => <InsightCard key={theme.theme_id} insight={theme} meta={meta} />)}</div>

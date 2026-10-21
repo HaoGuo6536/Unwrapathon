@@ -23,6 +23,7 @@ from unwrapathon.temporal.detector import (
     features_for_params,
     load_detector_params,
 )
+from unwrapathon.temporal.drift_readout import load_readout
 from unwrapathon.temporal.gate import GateParams, run_gate
 from unwrapathon.temporal.readout import emerging_list, rank_scores
 
@@ -204,6 +205,11 @@ def run_stage(
         meta["at"] = _at_readout(at, at_bucket, themes, records, buckets, out, top)
     meta["seconds"] = perf_counter() - started
     fallbacks = drain_fallbacks()
+    # Additive diagnostics only: preserve scalar states, timings and deployment.
+    drifts, meta["drift"] = load_readout(directory, themes, records, buckets)
+    for theme_id, row in states.items():
+        row["drift"] = drifts[theme_id]
+    fallbacks.extend(drain_fallbacks())
     if write:
         io.write_json_atomic(directory / "temporal.json", {"meta": meta, "themes": states,
                                                            "fallbacks": fallbacks})

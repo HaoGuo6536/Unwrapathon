@@ -35,8 +35,12 @@ export interface Theme {
   bucket_counts: Record<string, number>; state: TemporalState | null
   label: ThemeLabel | null; verification: VerificationResult | null
   child_theme_ids: string[]; record_count: number; trust: TrustBreakdown
-  // Future: PLAN-013 change 9; absent on current runs.
-  drift?: { delta: number; p: number; shifting: boolean }
+  drift?: {
+    delta: number; p: number; shifting: boolean
+    shifting_buckets?: number[]; bucket?: number; model_sha256?: string
+    threshold_source?: 'synthetic_e10'
+    quotes?: { record_id: string; block_id: string; quote: string; score: number }[]
+  } | null
 }
 export type RunTheme = Theme
 export interface ThemeDetail extends Theme { children: Theme[] }

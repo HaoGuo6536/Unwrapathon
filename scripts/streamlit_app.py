@@ -207,6 +207,14 @@ def render_quote(item: dict, api: ApiClient, key: str, muted: bool):
         plain(record.get("content_raw", ""), muted)
 
 
+def shifting_text(drift: dict, meta: dict) -> str:
+    """Each theme is read out at its own latest scored bucket, so name that bucket's date."""
+    bucket, origin, seconds = drift.get("bucket"), meta.get("bucket_origin"), meta.get("bucket_seconds")
+    if not isinstance(bucket, int) or origin is None or not seconds:
+        return "Shifting"
+    return "Shifting · as of " + datetime.fromtimestamp(origin + bucket * seconds, UTC).date().isoformat()
+
+
 def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=False):
     history_error = None
     if not card.get("label") and "label_attempts" not in card and card.get("theme_id"):
@@ -244,7 +252,7 @@ def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=Fals
         for badge in badge_text(state):
             plain(badge, muted)
         if (card.get("drift") or {}).get("shifting"):
-            plain("Shifting", muted)
+            plain(shifting_text(card["drift"], meta), muted)
         if state.get("s"):
             plain("Strength over time", muted)
             st.line_chart(state["s"])
@@ -307,6 +315,14 @@ def render_detail(meta: dict, api: ApiClient):
     try:
         theme = api.theme(theme_id)
         render_card(theme, meta, api, "detail:" + theme_id, detail=True)
+        drift = theme.get("drift") or {}
+        if drift.get("shifting") and drift.get("quotes"):
+            st.subheader("Why Shifting")
+            plain(shifting_text(drift, meta) + ". Synthetic-calibrated threshold; exploratory signal, "
+                  "not verified semantic change.")
+            for item in drift["quotes"]:
+                plain(item["quote"])
+                plain(f"Record: {item['record_id']} · Block: {item['block_id']}")
         if theme.get("parent_theme_id"):
             theme_button(theme["parent_theme_id"], "detail:parent")
         st.subheader("Child themes")

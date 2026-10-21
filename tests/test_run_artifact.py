@@ -79,6 +79,13 @@ def make_dataset(tmp_path, monkeypatch):
                               s=[.01, .03], a=[.88, .88], e=[1, 3 - i], emerging=i == 1,
                               emerging_score=3 - i, rank_score=[.2, .7, .1, None][i])
         temporal[theme.theme_id] = {"bucket_counts": {0: 1, 1: 2}, "state": state.model_dump(), "p_latest": .9}
+    # Illustrative schema/UI payload: this tiny fixture cannot satisfy E10 burn-in/n>=5.
+    temporal["verified"]["drift"] = {
+        "delta": .2, "p": .8, "shifting": True, "shifting_buckets": [1], "bucket": 1,
+        "model_sha256": "0" * 64, "threshold_source": "synthetic_e10",
+        "quotes": [{"record_id": records[1].record_id, "block_id": "b1",
+                    "quote": records[1].content_raw, "score": .3}],
+    }
     stats = {
         "ingest_stats.json": {"raw_items": 8, "records": 6, "exact_duplicates": 2, "fallbacks": ["shared", "ingest"]},
         "embed_stats.json": {"model_used": "actual-embed", "near_duplicates": 1, "n_blocks": 6, "fallbacks": ["shared", "embed"]},
@@ -105,6 +112,21 @@ def test_fixture_validates():
     assert len(roots) == 3
     assert {t.verification.verdict.value for t in roots} == {"VERIFIED", "PARTIAL", "REJECTED"}
     assert len(run.themes) == 4 and run.themes[-1].label is None
+
+
+def test_drift_round_trip_and_legacy_null(dataset):
+    temporal = json.loads((dataset / "temporal.json").read_text(encoding="utf-8"))
+    run = artifact.build_run("fixture")
+    assert run.themes[0].drift.model_dump() == temporal["themes"]["verified"]["drift"]
+    assert all(theme.drift is None for theme in run.themes[1:])
+    assert artifact.RunArtifact.model_validate_json(run.model_dump_json()) == run
+    del temporal["themes"]["verified"]["drift"]
+    write_json_atomic(dataset / "temporal.json", temporal)
+    assert all(theme.drift is None for theme in artifact.build_run("fixture").themes)
+    legacy = run.model_dump(mode="json")
+    for theme in legacy["themes"]:
+        del theme["drift"]
+    assert all(theme.drift is None for theme in artifact.RunArtifact.model_validate(legacy).themes)
 
 
 def test_fixture_regenerates_identically(dataset, tmp_path):
