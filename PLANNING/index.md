@@ -13,7 +13,6 @@ PLAN-011 sequences the whole build around the event.
 | ID | Type | Title | Status | Created | Updated | Direction | Specs | Supersedes | Path |
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-21 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
-| PLAN-005 | plan | Blocks consolidate into stable, hierarchical themes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-005-theme-consolidation.md |
 | PLAN-006 | plan | Per-theme gated memory flags emerging and fading themes | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-006-temporal-gated-memory.md |
 | PLAN-008 | plan | Themes get LLM labels that pass verification after one retry | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-008-llm-theme-labelling.md |
 | PLAN-009 | plan | One pipeline run writes run.json and FastAPI serves it offline | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-009-trust-run-artifact-api.md |
@@ -29,3 +28,4 @@ PLAN-011 sequences the whole build around the event.
 | PLAN-003 | plan | Cached raw items become deduplicated, segmented evidence records | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `88d39a4` (code), `e2ea228` (real ingest log); re-ingest adds 0 | archive/plans/PLAN-003-ingest-dedupe-segment.md |
 | PLAN-007 | plan | A pure-function verifier catches every bad citation | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `60bd037` (code), `a7bca2f`; E4 PASS ([record](../docs/records/2026-10-21-eval-e4-verifier.md)) | archive/plans/PLAN-007-citation-verifier.md |
 | PLAN-004 | plan | Blocks are embedded, near-duplicates marked, and a kNN graph built | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `9bc8308` (code), `fe2ffad`; E1 PASS ([record](../docs/records/2026-10-21-eval-e1-dedupe.md)) | archive/plans/PLAN-004-embeddings-and-knn-graph.md |
+| PLAN-005 | plan | Blocks consolidate into stable, hierarchical themes | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `149b029` (code), `fbc2e82`; E2 PASS with a post-hoc centred threshold ([record](../docs/records/2026-10-21-eval-e2-clustering.md)) | archive/plans/PLAN-005-theme-consolidation.md |

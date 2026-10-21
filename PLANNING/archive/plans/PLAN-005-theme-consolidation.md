@@ -2,22 +2,22 @@
 id: PLAN-005
 type: plan
 title: Blocks consolidate into stable, hierarchical themes
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 149b029, fbc2e82; docs/records/2026-10-21-eval-e2-clustering.md
+archived: 2026-10-21
 ---
 
 # PLAN-005 — Blocks consolidate into stable, hierarchical themes
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S5 (S5.1–S5.3), the clustering row of §3.2, and populates D3 membership, centroid and hierarchy (type from PLAN-001; `bucket_counts` and `state` are PLAN-006's); evaluation bar E2. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S5 (S5.1–S5.3), the clustering row of §3.2, and populates D3 membership, centroid and hierarchy (type from PLAN-001; `bucket_counts` and `state` are PLAN-006's); evaluation bar E2. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 

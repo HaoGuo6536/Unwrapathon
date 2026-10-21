@@ -552,7 +552,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-002 — COMPLETED 2026-10-21 — [archive/plans/PLAN-002-source-adapters-and-cache.md](../archive/plans/PLAN-002-source-adapters-and-cache.md)
 - PLAN-003 — COMPLETED 2026-10-21 — [archive/plans/PLAN-003-ingest-dedupe-segment.md](../archive/plans/PLAN-003-ingest-dedupe-segment.md)
 - PLAN-004 — COMPLETED 2026-10-21 — [archive/plans/PLAN-004-embeddings-and-knn-graph.md](../archive/plans/PLAN-004-embeddings-and-knn-graph.md)
-- PLAN-005 — LIVE — [plans/PLAN-005-theme-consolidation.md](../plans/PLAN-005-theme-consolidation.md)
+- PLAN-005 — COMPLETED 2026-10-21 — [archive/plans/PLAN-005-theme-consolidation.md](../archive/plans/PLAN-005-theme-consolidation.md)
 - PLAN-006 — LIVE — [plans/PLAN-006-temporal-gated-memory.md](../plans/PLAN-006-temporal-gated-memory.md)
 - PLAN-007 — COMPLETED 2026-10-21 — [archive/plans/PLAN-007-citation-verifier.md](../archive/plans/PLAN-007-citation-verifier.md)
 - PLAN-008 — LIVE — [plans/PLAN-008-llm-theme-labelling.md](../plans/PLAN-008-llm-theme-labelling.md)
