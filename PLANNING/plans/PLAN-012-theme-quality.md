@@ -146,6 +146,7 @@ All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless not
 | Embeddings barely register negation | model | Positive spans join complaint themes | Polarity student plus star rating (changes 9c, 10), measured on the test split |
 | Pass-2 themes depend on pass-1 labels | cost | A cold label cache changes the themes; a full cold rebuild costs about 2 × 70 calls | E9 is defined with a warm label cache; cache everything |
 | The mostly non-English theme `th_9c51ea59a7f91e91` has an ads label | model | One wrong group member | Report per-theme language share; a multilingual model is deferred |
+| Round 0 is chaotic under tiny input changes (E9 record): σ = 3e-7 drops ARI to 0.02–0.76, and 6 of 10 seeds collapse `spotify_90d` to 3 themes through one HDBSCAN mega-cluster | design | Themes may not survive another machine's BLAS; the perturbation half of E9 cannot pass with UMAP in round 0 | Rounding kept as a hash-stability aid only. In-plan: exact kNN into UMAP, label-propagation diagnostic. S5.1 options (size cap, label-propagation default, consensus, or a reported-only perturbation figure) on the owner's batched review |
 | One-text-per-call encoding is slower | performance | Cold embed perhaps 3–5× 86 s | Owner: slow is fine; step 1 measures it |
 
 ## 7. Deferred follow-ups
@@ -167,3 +168,5 @@ All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless not
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
 | 2026-10-21 | Approval | DRAFT → LIVE (Hao Guo); Opus plan review CHANGES REQUIRED, fixed in place the same day | `index.md`; `docs/records/2026-10-21-owner-decisions.md` |
+| 2026-10-21 | Step 1, changes 1–3 and 14 (Sol) | `single_text_v1` encoding (batch size 1; bitwise equal to one-text calls, 13.2 s vs 17.1 s for one-text calls on 2,000 texts; length-bucketed batches were not bitwise equal), `encoding_scheme` cache key, source rounding to 1e-4 with `embedding_sha256` through themes and `run.json`, kNN and near-duplicate normalisation of rounded rows, non-Latin near-duplicate rule, `scripts/measure_e9.py`. **E9: cold/warm identical `themes.jsonl` on both datasets (PASS); perturbation FAIL on all 10 seeds of both** | `unwrap2-p012s1-sol-1`; `docs/records/2026-10-21-eval-e9-reproducibility.md` |
+| 2026-10-21 | Opus review | Code PASS; measurement sound; collapses are real HDBSCAN mega-clusters. Minor fixes by the orchestrator: kNN test reference normalised like production, `--scratch-root` for `measure_e9.py`, the stage passes `encoding_scheme`. `detect-changes` CRITICAL through the embed stage's downstream flows; full suite 684 passed. Robustness options recorded; S5.1 changes go to the owner (review page item 6). Real caches not rebuilt yet | commit `ec54f7c` |
