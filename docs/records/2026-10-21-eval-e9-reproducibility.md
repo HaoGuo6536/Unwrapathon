@@ -168,3 +168,213 @@ No commit or push was made. Real-cache rebuild and live relabelling remain with 
 - **SPEC follow-up (PLAN-012 change 15):** S3 still says the vectors are L2-normalised and
   encoded at > 500 blocks/s batched. Stored rows are now rounded, and encoding runs at about
   150 blocks/s (2,000 texts in 13.2 s).
+
+## Second attempt (in-plan robustness)
+
+> **Orchestrator note (2026-10-21, after review): the default was reverted.** Production
+> `round0()` keeps `precomputed_exact=False`, the committed internal-kNN algorithm, and
+> `themes_meta` records `umap_knn="internal"`. Exact kNN alone collapsed the unperturbed 90d
+> control to 3 themes, with 94.3% of blocks in the largest. Exact kNN stays a measurement option
+> (`--variant precomputed_knn`). Where the text below says "default", read "the child's proposed
+> default". The size-cap ARI ranges are 0.624–0.750 on 6w and 0.669–0.805 on 90d. The S5.1
+> choice is on the owner review page, item 6.
+
+**Verdict: the new `precomputed_knn` default passes E2 but FAILS the unchanged E9
+perturbation gate on both datasets.** It remains the default as requested because E2 passes;
+this is not a theme-quality or overall E9 acceptance claim. In particular, its unperturbed
+90d result is 3 themes, with 94.2952% of blocks in the largest theme. The first attempt's
+cold/warm PASS belongs to the previous default; cold/warm pipelines were not remeasured here.
+
+### Implementation, protocol and custody
+
+- `round0(..., precomputed_exact=True)` constructs S4's exact cosine-neighbour view from
+  unit-normalized rounded rows, before S4's similarity pruning and symmetrization. The stored
+  `knn.npz` cannot supply missing distances or directed neighbour ranks, so it is not reused
+  as a distance matrix. Chunked dot products and canonical row-index cutoff ties match S4's
+  exact-search rule. No graph-module or config edit was needed.
+- Installed `umap-learn` is 0.5.12. Its `umap/umap_.py:1648-1662` documents `(indices,
+  distances, search_index)` and self-first neighbours; lines 2044-2054 and 2630-2649 confirm
+  that supplied neighbours bypass internal search, including on small inputs. UMAP counts
+  self within `n_neighbors=15`, so its arrays contain self at distance zero plus the 14
+  highest-ranked non-self neighbours from the exact k=15 candidate view. The other S5.1
+  settings remain 10 components, cosine, seed 42, min_samples 5, and the existing cluster
+  floor/fraction. Metadata records `umap_knn="precomputed_exact"`.
+- `baseline` explicitly disables the new keyword and retains the committed clustering
+  algorithm. `precomputed_knn+size_cap` uses `max_cluster_size=n_blocks//10` only in the
+  measurement script. `labelprop` rebuilds S4's graph for each perturbed matrix and uses the
+  existing sampled-HDBSCAN propagation. `consensus5` uses exact-kNN UMAP seeds 42-46, ordinary
+  HDBSCAN per layout, distance `1 - fraction co-clustered`, then HDBSCAN with precomputed
+  distances. Noise is never co-associated; the diagonal is zero. Consolidation is unchanged.
+- Each variant has its own unperturbed reference and the same Gaussian noise seeds 0-9,
+  sigma 3e-7, added to canonical unrounded vectors before the fixed 1e-4 rounding. ARI includes
+  noise; matching remains one-to-one maximum-Jaccard assignment over all reference parents.
+  Every seed must meet ARI >= 0.95 AND matched share >= 0.90; averages do not substitute.
+- All writes are under `data/cache/e9/second-attempt/`. Read-only source inputs are the first
+  attempt's `C:/Users/Hao Guo/.claude/delegations/unwrap2-p012s1-sol-1/scratch/e9-<dataset>/`.
+  `--perturbation-input` copies records, ids, rounded vectors, stats and reference themes into
+  each fresh output and reads the saved sorted unrounded matrix. No real processed output or
+  embedding-cache writes, network, `.env` reads, reference-repository imports, or delegation.
+  HF offline and dotenv-disabled flags were set; numerical thread limits were 2, UMAP and
+  HDBSCAN workers 1, with at most three task Python processes concurrent. Shared CPU timings.
+- The 6w consensus control took 59.695 s (complete 11-run evaluation 567.826 s), below the
+  30-minute gate, so both datasets were measured. Dense co-association needs quadratic storage;
+  its temporary float64 matrix is deleted after each successful clustering.
+- Baseline was rerun, not copied from the old table: 6w reproduces all prior metrics exactly;
+  90d seeds 1, 2 and 3 differ in the current thread-limited environment (seed 3 now has 18
+  themes instead of 3). Both baseline unperturbed controls reproduce the old exported
+  memberships exactly. The cause of the three changed trials was not isolated.
+- Independent readback of all 110 saved theme snapshots reproduced every ARI, Jaccard share,
+  theme count, largest share and per-seed verdict; input hashes agree across variants.
+  Evidence: `data/cache/e9/second-attempt/independent-metrics-check.log`.
+
+Commands (from the root, `PYTHONPATH` cleared; all runs also set `HF_HUB_OFFLINE=1` and
+`PYTHON_DOTENV_DISABLED=1`):
+
+```text
+.venv/Scripts/python -u scripts/measure_e9.py --dataset <dataset> --variant <variant> --perturbation-input C:/Users/Hao\ Guo/.claude/delegations/unwrap2-p012s1-sol-1/scratch/e9-<dataset> --output data/cache/e9/second-attempt/<dataset>-<variant>
+# 90d consensus also takes:
+--consensus-cost-result data/cache/e9/second-attempt/spotify_6w-consensus5/results.json
+.venv/Scripts/python -m pytest -q -s tests/test_measure_e9.py
+```
+
+### Variants table
+
+Mean/minimum columns exclude the unperturbed control. Theme counts are control / seed range;
+largest shares are control / maximum across control and seeds. Seconds cover control plus
+ten trials and input/output, excluding initial copies. Every seed's full metrics and runtime
+are in `<dataset>-<variant>.log` and `<dataset>-<variant>/results.json` under the scratch root.
+The cap is a round-0 selection cap, not a post-consolidation size invariant.
+
+| Dataset | Variant | ARI mean / min | Jaccard >=0.8 share mean / min | Themes control / range | Largest share control / max | Seconds | Seeds passing both bars |
+|---|---|---|---|---|---|---:|---:|
+| 6w | baseline | 0.494347 / 0.023629 | 0.541176 / 0.058824 | 17 / 2-20 | 0.120765 / 0.948150 | 110.390 | 0/10 |
+| 6w | precomputed_knn | 0.429611 / 0.021368 | 0.410526 / 0.052632 | 19 / 2-19 | 0.083672 / 0.948100 | 107.117 | 0/10 |
+| 6w | precomputed_knn+size_cap | 0.682583 / 0.623725 | 0.636842 / 0.578947 | 19 / 17-19 | 0.083672 / 0.114993 | 110.166 | 0/10 |
+| 6w | labelprop | 0.999771 / 0.999428 | 1.000000 / 1.000000 | 2 / 2-2 | 0.948753 / 0.948803 | 57.626 | 10/10 |
+| 6w | consensus5 | 0.689063 / 0.542831 | 0.727778 / 0.611111 | 18 / 17-21 | 0.080962 / 0.177483 | 567.826 | 0/10 |
+| 90d | baseline | 0.287511 / 0.017811 | 0.336842 / 0.105263 | 19 / 3-20 | 0.094368 / 0.942834 | 230.314 | 0/10 |
+| 90d | precomputed_knn | 0.692648 / 0.021293 | 0.900000 / 0.666667 | 3 / 3-19 | 0.942952 / 0.942952 | 259.838 | 7/10 |
+| 90d | precomputed_knn+size_cap | 0.715545 / 0.668918 | 0.715789 / 0.578947 | 19 / 18-21 | 0.095237 / 0.120743 | 273.576 | 0/10 |
+| 90d | labelprop | 0.999085 / 0.998837 | 1.000000 / 1.000000 | 3 / 3-3 | 0.728686 / 0.728827 | 252.424 | 10/10 |
+| 90d | consensus5 | 0.505809 / 0.022261 | 0.555556 / 0.111111 | 18 / 3-21 | 0.112899 / 0.940861 | 1779.952 | 0/10 |
+
+ARI by noise seed 0 through 9:
+
+| Dataset / variant | ARI sequence |
+|---|---|
+| 6w baseline | 0.632490, 0.725890, 0.714985, 0.618877, 0.237532, 0.023629, 0.760405, 0.024520, 0.609389, 0.595754 |
+| 6w precomputed_knn | 0.705418, 0.720956, 0.702197, 0.022528, 0.022659, 0.750033, 0.021368, 0.022617, 0.656622, 0.671716 |
+| 6w precomputed_knn+size_cap | 0.705418, 0.720956, 0.702197, 0.665574, 0.636785, 0.750033, 0.623725, 0.692810, 0.656622, 0.671716 |
+| 6w labelprop | 1.000000, 0.999428, 1.000000, 1.000000, 1.000000, 0.999428, 1.000000, 0.999428, 1.000000, 0.999428 |
+| 6w consensus5 | 0.782836, 0.727071, 0.775964, 0.673758, 0.577169, 0.743742, 0.542831, 0.658944, 0.737095, 0.671225 |
+| 90d baseline | 0.018612, 0.018642, 0.020264, 0.661418, 0.684387, 0.017811, 0.019469, 0.687447, 0.728309, 0.018751 |
+| 90d precomputed_knn | 0.982441, 0.977850, 0.989711, 0.978042, 0.021293, 0.972769, 0.022470, 0.978921, 0.026714, 0.976268 |
+| 90d precomputed_knn+size_cap | 0.760642, 0.732714, 0.670443, 0.709858, 0.732413, 0.668918, 0.804613, 0.688512, 0.707903, 0.679434 |
+| 90d labelprop | 0.999021, 0.999047, 0.999134, 0.999318, 0.999117, 0.999099, 0.999222, 0.999030, 0.998837, 0.999030 |
+| 90d consensus5 | 0.681982, 0.648239, 0.023816, 0.729668, 0.781415, 0.022261, 0.749639, 0.695051, 0.703280, 0.022744 |
+
+### E2 diagnostics and adoption costs
+
+The unchanged 2,000-text fixture and original E2 scoring are used: final top-level themes,
+purity >=0.9 and coverage >=0.5. Each variant was clustered twice; complete theme payloads,
+including stable ids, matched. The fixture is not a real-data theme-quality endorsement.
+
+| Variant | Recovered | Minimum topic purity | Stable ids |
+|---|---:|---:|---|
+| baseline | 8/8 | 1.000000 | yes |
+| precomputed_knn | 8/8 | 1.000000 | yes |
+| precomputed_knn+size_cap | 8/8 | 1.000000 | yes |
+| labelprop | 8/8 | 0.990099 | yes |
+| consensus5 | 8/8 | 1.000000 | yes |
+
+- baseline: retaining it costs no algorithm change but retains approximate-search and layout
+  instability, with no passing perturbation seeds here.
+- precomputed_knn: adopting the in-plan default adds exact quadratic neighbour-search work
+  and new metadata, but does not eliminate layout chaos or mega-clusters.
+- precomputed_knn+size_cap: adoption needs owner approval and an S5.1 amendment for the 10%
+  HDBSCAN selection rule; measured extra cost is small, but E9 still fails and later merges
+  may exceed the cap.
+- labelprop: default adoption needs owner approval and an S5.1 amendment; it removes UMAP
+  and passes perturbation bars, but collapses these datasets to 2/3 themes with largest shares
+  about 95%/73%, so the stability result alone does not justify adoption.
+- consensus5: adoption needs owner approval, an S5.1 amendment, five layouts and quadratic
+  co-association storage; it is slower, fails E9, and still collapses on some 90d seeds.
+
+Recommendation: do not treat labelprop or consensus5 as a demonstrated quality fix; the size
+cap is a measured collapse mitigation only, not an E9 pass. No optional variant became a
+production default, no spec/bar/threshold was changed, and no real caches were rebuilt.
+
+### Verification and impact
+
+- GitNexus `impact round0 -r Unwrapathon`: LOW, 3 upstream dependants; `_hdbscan`: LOW,
+  4 (inspected, not changed). Measurement-script `main`, `perturbations`, and `measure` were
+  absent from the index: UNKNOWN, not safe; ast-grep confirmed script call sites. The graph
+  omits direct test/script round0 callers, also confirmed with ast-grep. No HIGH/CRITICAL edit.
+- Fast tests inspect the actual UMAP constructor arguments, compare exact neighbours and
+  distances, check normalization/input preservation/ties, and verify measurement-only cap
+  isolation and protected scratch paths.
+- Required theme command: `32 passed, 4 warnings in 40.34s`; earlier attempt also passed 32.
+- All owned tests: `47 passed, 18 warnings in 92.43s` (`targeted-final.log`). E2 diagnostic
+  payloads are in `e2-variants.log`; the warning is expected because a transform search index
+  is unnecessary for fit-only clustering.
+- Required full suite, final snapshot: `765 passed, 1 skipped, 18 warnings in 127.22s`
+  (`full-suite-post-record.log`). Earlier snapshots were 1 failed/714 passed (concurrent ask),
+  4 failed/740 passed, and 4 failed/760 passed (Streamlit topic-group/fixture expectations:
+  `test_render_walkthrough_and_ask`, `test_stripped_unlabelled_history_and_empty_emerging`,
+  and both `test_greyed_quotes_and_records_are_verbatim` parameterizations). Those failures
+  were resolved externally; all failed logs remain preserved and foreign files were not
+  repaired by this task. The final green suite is a point-in-time shared-checkout result.
+- Required Ruff command: `All checks passed!`; owned-file Ruff and `git diff --check` also
+  pass. A transient Ruff failure in concurrent `themes/groups.py` was observed and left to
+  its writer; the later required check passed.
+- Shared checkout/HEAD advanced externally during execution. No commits, pushes, branches,
+  stashes, resets, checkouts or worktrees were made by this task; PLANNING and other agents'
+  files were not edited.
+
+### Review notes, second attempt (Opus, 2026-10-21)
+
+PASS with minors.
+
+**Code.**
+- `exact_umap_knn` matches UMAP 0.5.12's `precomputed_knn` contract: self first at distance 0,
+  then 14 non-self neighbours, tie order independent of chunk size, distances 1 − cos in float32.
+- The variant code matches this record.
+- `themes/stage.py` is unchanged.
+
+**Measurement.**
+- All ten variant rows were recomputed from `results.json`.
+- Each seed's verdict is ARI ≥ 0.95 AND share ≥ 0.90; averages never substitute for that rule.
+
+**Baseline drift between attempts.** Three 90d baseline seeds changed under the thread-limited
+environment:
+- Seed 3 went from a collapse (3 themes) to 18 themes.
+- Both unperturbed controls still reproduce the old memberships exactly, and every variant ran
+  in the same environment, so the comparison stands.
+- So the first attempt's cold/warm PASS means "same machine and thread settings".
+
+**Fixed by the orchestrator.**
+- The default E9 command broke after the default flip:
+  - `perturbations()` and `measure()` still asked for exact kNN;
+  - `main()` rejected the new default variant.
+
+  It now runs the baseline cold/warm path, with a CLI test.
+- The labelprop variant builds S4's graph with `knn_k` instead of `umap_n_neighbors` (both are
+  15).
+
+**S5.1 recommendation for the owner (review page item 6):**
+- Exact kNN plus a 10% HDBSCAN size cap. This is the measured combination only; never exact kNN
+  without the cap.
+- Keep same-machine cold/warm sameness as the E9 gate.
+- Report the perturbation ARI as a figure (about 0.7: UMAP's layout is chaotic) and add a
+  collapse guard as the perturbation bar: on every seed, largest share ≤ 0.2 and a theme count
+  within ±25% of the control.
+
+| Option | Themes (6w / 90d control) | Largest share, worst seed | Runtime vs baseline |
+|---|---|---|---|
+| exact kNN + size cap | 19 / 19 (seeds 17–21) | 11.5% / 12.1% | about the same |
+| label propagation | 2 / 3 | 95% / 73% | faster |
+| consensus of 5 | 18 / 18 | collapses on 3 of 10 90d seeds | 5–8× slower; a dense n × n matrix (about 14.5 GB for 90d) |
+| keep baseline | 17 / 19 | 95% / 94% | baseline |
+
+Label propagation passes the bars only by producing 2–3 themes. Adopting the size cap changes the
+real `themes.jsonl`, so it needs a relabel (about 70 calls) and an S5.1 amendment.
