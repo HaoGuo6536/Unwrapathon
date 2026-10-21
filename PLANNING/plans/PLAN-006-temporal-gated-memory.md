@@ -89,6 +89,8 @@ GitNexus impact check: not needed — new files only.
 | The two-bucket rule alone may hold blip FPR near 0 for every method | result | Gate vs EMA not separated on blips | Report F1 and delay too; say so in the E3 record |
 | Real data too sparse per bucket | data | Noisy `e` | Week buckets (`--bucket week`) |
 | ε, `s` initialisation, `gap` definition and the "beats EMA" metric are not fixed by SPEC-001 | spec gap | Results depend on choices | Values marked `[assumed]` above; flag for SPEC-001 S6 / E3 |
+| E3 unattainable under S6.2 as written (threshold ≈ 3× vs 2× labels; `n ≥ 5` guard) | spec gap | E3 FAIL regardless of the memory | Recorded 2026-10-21 in the E3 record; amendment to scope recall/delay to guard-eligible events proposed to the owner |
+| Synthetic scaling may not transfer to real volumes (reviewer probe: memory froze in 63% of buckets at K = 12, N ≈ 80/week) | technical | Stale memory, arbitrary flags on real data | Stage checks feature z-scores against the artifact's `mu`/`sigma` and logs a fallback; retrain at measured N_t and K before the event |
 | Optional real FGDN run (S6.4) | open question | Only path executing reference-repo code | SPEC-001 §5; decided 2026-10-23 under PLAN-011 |
 
 ## 7. Deferred follow-ups
@@ -107,3 +109,7 @@ GitNexus impact check: not needed — new files only.
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | Changes 1–5, pass 1 (Astra) | Literal S6.2 gate trained by Nelder–Mead; held-out recall 0.115, gate saturated (a > 0.99 in 98% of buckets). E3 FAIL | superseded by pass 2 |
+| 2026-10-21 | Changes 1–5, pass 2 (Astra) | Added the S6.4 learned head (gate + head, EMA + head control), a pre-registered detectable subset and `detect()`. Held-out gate + head: recall 0.19 all / 0.33 detectable, blip FPR 0, F1 0.317 vs EMA 0.031 and EMA + head 0.041. E3 FAIL on recall and delay | `scripts/train_gate.py` output |
+| 2026-10-21 | Opus review | PASS. Independent recompute matches every row; retraining reproduces the saved parameters bit for bit; recurrence, gaps and head features are causal. Minor fixes applied: shared `persist_flags`, frozen-memory disclosure printed, artifact pin test | commit `7db9204` |
+| 2026-10-21 | E3 record | Spec inconsistency diagnosed: `e ≥ 2` needs ≈ 3× base while labels use 2×; the `n ≥ 5` two-bucket guard caps any detector at recall 0.54 on all events (oracle 0.92 on the detectable subset). Amendment to SPEC-001 E3 recommended to the owner | `docs/records/2026-10-21-eval-e3-temporal-gate.md` |
