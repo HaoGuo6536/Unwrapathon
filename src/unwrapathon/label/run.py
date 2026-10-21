@@ -2,10 +2,8 @@
 
 import asyncio
 import json
-from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, Field
 
 from unwrapathon.config import Settings
 from unwrapathon.contracts import (
@@ -19,6 +17,7 @@ from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.io import read_jsonl
 from unwrapathon.label.cache import cache_key, read_cached, write_cached
 from unwrapathon.label.client import CallResult, acall_structured, make_client
+from unwrapathon.label.models import LabelAttempt
 from unwrapathon.label.prompt import SYSTEM_PROMPT, build_theme_prompt
 from unwrapathon.label.schema import THEME_LABEL_SCHEMA, check_label_limits
 from unwrapathon.log import get_logger, log_fallback
@@ -26,24 +25,6 @@ from unwrapathon.paths import processed_dir
 from unwrapathon.verify.verifier import verify
 
 logger = get_logger(__name__)
-
-
-class LabelAttempt(BaseModel):
-    theme_id: str
-    attempt: int
-    model_requested: str
-    model_served: str | None = None
-    fell_back: bool = False
-    stop_reason: str | None = None
-    refusal_category: str | None = None
-    label: ThemeLabel | None = None
-    verification: VerificationResult
-    limit_warnings: list[str] = Field(default_factory=list)
-    usage: dict[str, Any] = Field(default_factory=dict)
-    cache_hit: bool = False
-    error: str | None = None
-    api_calls: int = 0
-    skipped_small_child: bool = False
 
 
 def resolve_model(settings: Settings, provider: str, model: str | None) -> str:

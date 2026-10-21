@@ -1,0 +1,133 @@
+"""API reads use only the validated fixture snapshot, including failures and children."""
+
+import builtins
+import io
+import json
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from unwrapathon.report.api import create_app
+
+FIXTURE = Path(__file__).parent / "fixtures/run_fixture.json"
+
+
+@pytest.fixture
+def client():
+    with TestClient(create_app(FIXTURE)) as client:
+        yield client
+
+
+def test_themes_sorted_by_rank(client):
+    payload = client.get("/themes").json()
+    assert [t["theme_id"] for t in payload["themes"]] == ["partial", "verified", "rejected"]
+    assert payload["meta"]["embedding_model"] == "actual-embed"
+    assert all("centroid" not in t and "member_block_ids" not in t for t in payload["themes"])
+    assert {t["verification"]["verdict"] for t in payload["themes"]} == {"VERIFIED", "PARTIAL", "REJECTED"}
+
+
+def test_theme_detail_and_404(client):
+    theme = client.get("/themes/verified").json()
+    assert theme["centroid"] == [1, 0] and theme["member_block_ids"]
+    assert [child["theme_id"] for child in theme["children"]] == ["unlabelled"]
+    assert "centroid" not in theme["children"][0]
+    child = client.get("/themes/unlabelled").json()
+    assert child["label"] is None and child["verification"] is None and child["children"] == []
+    assert client.get("/themes/unknown").status_code == 404
+
+
+def test_emerging_filter(client):
+    assert [t["theme_id"] for t in client.get("/emerging").json()["themes"]] == ["partial"]
+    assert [t["theme_id"] for t in client.get("/emerging?all=true").json()["themes"]] == [
+        "verified", "partial", "rejected"]
+    assert client.get("/emerging?all=false").json() == client.get("/emerging").json()
+
+
+def test_emerging_excludes_flagged_high_score_children_and_breaks_ties(tmp_path):
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    for theme in payload["themes"]:
+        theme["state"].update(emerging=True, emerging_score=100 if theme["parent_theme_id"] else 2)
+    target = tmp_path / "run.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as client:
+        for url in ("/emerging", "/emerging?all=true"):
+            assert [t["theme_id"] for t in client.get(url).json()["themes"]] == [
+                "partial", "rejected", "verified"]
+        assert client.get("/themes/unlabelled").json()["state"]["emerging_score"] == 100
+
+
+def test_list_and_child_summaries_are_light_but_details_remain_full(client):
+    snapshot = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    full = {t["theme_id"]: t for t in snapshot["themes"]}
+    parent = client.get("/themes/verified").json()
+    summaries = list(parent["children"])
+    for url in ("/themes", "/emerging", "/emerging?all=true"):
+        summaries.extend(client.get(url).json()["themes"])
+    for theme in summaries:
+        original = full[theme["theme_id"]]
+        assert not {"centroid", "member_block_ids", "label_attempts"} & theme.keys()
+        assert theme["state"] == {k: v for k, v in original["state"].items() if k not in {"n", "x", "a", "e"}}
+        assert theme["state"]["s"] == original["state"]["s"]
+    for theme_id, original in full.items():
+        detail = client.get(f"/themes/{theme_id}").json()
+        assert {k: v for k, v in detail.items() if k != "children"} == original
+
+
+def test_api_import_does_not_load_model_or_llm_libraries():
+    code = "import sys, json; import unwrapathon.report.api; print(json.dumps(sorted(sys.modules)))"
+    result = subprocess.run([sys.executable, "-c", code], cwd=FIXTURE.resolve().parents[2],
+                            capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    loaded = json.loads(result.stdout)
+    forbidden = ("google.genai", "anthropic", "sentence_transformers", "umap")
+    assert not any(n == prefix or n.startswith(prefix + ".") for n in loaded for prefix in forbidden)
+
+
+def test_records_by_id_and_404(client):
+    record_id = "00000000-0000-0000-0000-000000000001"
+    response = client.get(f"/records/{record_id}")
+    assert response.status_code == 200
+    assert response.json() == {
+        "record_id": record_id, "source_type": "app_store", "source_uri": "https://example.org/reviews/0",
+        "content_raw": "Review 0: downloads stop playing when the phone screen locks.", "timestamp_source": 0,
+    }
+    assert client.get("/records/unknown").status_code == 404
+
+
+def test_ask_is_501(client):
+    response = client.post("/ask", json={"question": "What changed?"})
+    assert response.status_code == 501
+    assert response.json() == {"detail": "not implemented until PLAN-010"}
+
+
+def test_api_does_no_io_after_start(tmp_path, monkeypatch):
+    target = tmp_path / "run.json"
+    target.write_bytes(FIXTURE.read_bytes())
+    app = create_app(target)
+    target.unlink()  # Requests cannot quietly reload the artifact.
+    with TestClient(app) as client:
+        def forbidden(*args, **kwargs):
+            raise AssertionError("Request-time I/O")
+        monkeypatch.setattr(builtins, "open", forbidden)
+        monkeypatch.setattr(io, "open", forbidden)
+        monkeypatch.setattr(socket.socket, "connect", forbidden)
+        for url in ("/themes", "/themes/verified", "/themes/unlabelled", "/emerging", "/emerging?all=true",
+                    "/records/00000000-0000-0000-0000-000000000001"):
+            assert client.get(url).status_code == 200
+        assert client.get("/themes/unknown").status_code == 404
+        assert client.get("/records/unknown").status_code == 404
+        assert client.post("/ask").status_code == 501
+
+
+def test_api_validates_at_creation(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        create_app(tmp_path / "absent.json")
+    target = tmp_path / "bad.json"
+    target.write_text('{"schema_version": 99}', encoding="utf-8")
+    with pytest.raises(ValidationError):
+        create_app(target)
