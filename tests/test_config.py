@@ -26,6 +26,7 @@ def test_settings_match_spec() -> None:
         "umap_n_components": 10, "umap_n_neighbors": 15, "umap_metric": "cosine",
         "min_cluster_floor": 8, "min_cluster_frac": 0.005, "min_samples": 5,
         "labelprop_sample_frac": 0.20, "tau_merge": 0.85, "tau_adopt": 0.6,
+        "consolidation_space": "centered", "centered_tau_merge": 0.6,
         "max_rounds": 5, "churn_stop": 0.01, "min_records": 10,
         "bucket_days": {"reddit": 1, "youtube": 1, "app_store": 7, "twitter_support": 1},
         "gate_bias_init": 2.0, "ema_alpha": 0.12, "emerging_ratio": 2.0,

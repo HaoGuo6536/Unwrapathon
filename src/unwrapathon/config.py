@@ -29,6 +29,13 @@ class Settings:
     labelprop_sample_frac: float = 0.20
     tau_merge: float = 0.85
     tau_adopt: float = 0.6
+    # Proposed SPEC-001 S5.2 amendment (2026-10-21): merge and adopt in the mean-centred space
+    # (bge-small is anisotropic), with one similarity bar for both: centred τ_merge = τ_adopt.
+    # The pre-registered 1/√2 failed E2 (3/8); 0.6 is the single post-hoc alternative tried
+    # (8/8 on the E2 corpus and on a second seed, which shares its topic sentences) — see
+    # docs/records/2026-10-21-eval-e2-clustering.md.
+    consolidation_space: str = "centered"
+    centered_tau_merge: float = 0.6
     max_rounds: int = 5
     churn_stop: float = 0.01
     min_records: int = 10
