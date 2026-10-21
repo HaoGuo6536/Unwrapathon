@@ -93,10 +93,14 @@ GitNexus impact check: not needed — new files only.
 
 ## 8. Definition of done
 
-- [ ] The three test files pass, including `test_exact_duplicate_dropped_with_pointer` and `test_reingest_adds_zero`.
-- [ ] `data/processed/<primary dataset>/records.jsonl`, `duplicates.jsonl`, `dataset.json` and `ingest_stats.json` exist; counts copied into §9.
+- [x] The three test files pass, including `test_exact_duplicate_dropped_with_pointer` and `test_reingest_adds_zero`.
+- [x] `data/processed/<primary dataset>/records.jsonl`, `duplicates.jsonl`, `dataset.json` and `ingest_stats.json` exist; counts copied into §9.
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | Changes 1–8 | Implemented by gpt-6.1-sol in two passes after an Opus review (CHANGES REQUIRED, then PASS on re-review). Additions beyond §3, `[assumed]`: `--window-days N` (keeps items within N days of the newest raw item, counted as `outside_window`, recorded in `dataset.json`; a different window on an existing dataset raises); repeated `(source_type, external_id)` across overlapping raw files dropped before ingest and counted as `repeated_external_id`; the accounting identity raises `RuntimeError` instead of `assert`; whitespace collapse covers all non-newline whitespace (`[^\S\n]+`); a short last block merges into the previous one when it fits; hard cuts never leave a block shorter than 40 characters at the start (orchestrator fix). One commit for the plan (owner's choice) | commit 88d39a4; 64 tests pass |
+| 2026-10-21 | §4 step 4, primary dataset `spotify_90d` | `python -m unwrapathon.ingest --dataset spotify_90d --raw "data/raw/app_store/*.jsonl"` on the 2026-10-21 Spotify pull: raw_items 63,596; too_short 24,660 (38.8%: short reviews); exact_duplicates 308 (dupe_rate 0.48%); records 38,628; blocks 42,578; blocks per record 1: 34,961, 2: 3,384, 3: 283, >3: 0 (inside the S2 1–6 target); block length median 74, max 300. 329 blocks (0.8%) are under 40 characters, all tails of 301–306-character reviews that cannot merge without exceeding 300 | `data/processed/spotify_90d/ingest_stats.json` (2.1 s) |
+| 2026-10-21 | Re-ingest (E1 half) | Second identical run: `new_records = 0`, `skipped_existing = 38,628` | same file |
+| 2026-10-21 | E6 dataset `spotify_6w` | `--window-days 42`: records 18,106, blocks 19,923 (≈ the 20k-block E6 target); outside_window 33,101 | `data/processed/spotify_6w/ingest_stats.json` |
