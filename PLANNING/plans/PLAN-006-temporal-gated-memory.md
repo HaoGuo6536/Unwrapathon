@@ -92,6 +92,7 @@ GitNexus impact check: not needed — new files only.
 | E3 unattainable under S6.2 as written (threshold ≈ 3× vs 2× labels; `n ≥ 5` guard) | spec gap | E3 FAIL regardless of the memory | Recorded 2026-10-21 in the E3 record; amendment to scope recall/delay to guard-eligible events proposed to the owner |
 | Synthetic scaling may not transfer to real volumes (reviewer probe: memory froze in 63% of buckets at K = 12, N ≈ 80/week) | technical | Stale memory, arbitrary flags on real data | Stage checks feature z-scores against the artifact's `mu`/`sigma` and logs a fallback; retrain at measured N_t and K before the event |
 | Optional real FGDN run (S6.4) | open question | Only path executing reference-repo code | SPEC-001 §5; decided 2026-10-23 under PLAN-011 |
+| Real-data false alarms from frozen memory: on daily `spotify_90d` the memory is frozen in 56.1% of theme-buckets, so a steady theme ("Excessive and Annoying Advertisements", `th_0fd25c1635a510f4`) keeps a stale low `s` and flags on 24 days | result | Emerging list shows a steady theme as new | Fallback lines in `temporal.json` and `run.json`; retrain the gate at the measured N_t ≈ 409/day and K = 32 before the event (PLAN-011) |
 
 ## 7. Deferred follow-ups
 
@@ -101,9 +102,9 @@ GitNexus impact check: not needed — new files only.
 
 ## 8. Definition of done
 
-- [ ] `tests/test_temporal.py` passes.
+- [x] `tests/test_temporal.py` passes.
 - [ ] `docs/records/YYYY-MM-DD-eval-e3-temporal-gate.md` holds the gate/EMA/z-score table with E3 passed and commit hash.
-- [ ] `data/processed/<primary dataset>/temporal.json` exists with `gate_source == "trained"`; bucket size and the known-week top 3 recorded in §9.
+- [x] `data/processed/<primary dataset>/temporal.json` exists with `gate_source == "trained"`; bucket size and the known-week top 3 recorded in §9.
 
 ## 9. Execution log
 
@@ -113,3 +114,8 @@ GitNexus impact check: not needed — new files only.
 | 2026-10-21 | Changes 1–5, pass 2 (Astra) | Added the S6.4 learned head (gate + head, EMA + head control), a pre-registered detectable subset and `detect()`. Held-out gate + head: recall 0.19 all / 0.33 detectable, blip FPR 0, F1 0.317 vs EMA 0.031 and EMA + head 0.041. E3 FAIL on recall and delay | `scripts/train_gate.py` output |
 | 2026-10-21 | Opus review | PASS. Independent recompute matches every row; retraining reproduces the saved parameters bit for bit; recurrence, gaps and head features are causal. Minor fixes applied: shared `persist_flags`, frozen-memory disclosure printed, artifact pin test | commit `7db9204` |
 | 2026-10-21 | E3 record | Spec inconsistency diagnosed: `e ≥ 2` needs ≈ 3× base while labels use 2×; the `n ≥ 5` two-bucket guard caps any detector at recall 0.54 on all events (oracle 0.92 on the detectable subset). Amendment to SPEC-001 E3 recommended to the owner | `docs/records/2026-10-21-eval-e3-temporal-gate.md` |
+| 2026-10-21 | Changes 6–9 (Sol) | Bucketing, top-level readout, stage and CLI (`--bucket`, `--at`), `temporal.json`, tests | `unwrap-p006-sol-1` |
+| 2026-10-21 | Opus review | FAIL on one MAJOR: `--at` crashed on real review text when piped on Windows (cp1252). Bucketing, causality, readout and schema matched the brief. The orchestrator fixed it (UTF-8 stdout) and committed with integer day origins, Monday week alignment, an error on duplicate record ids, the `is_countable` filter in `--at`, and training-bucket and coverage disclosure in `temporal.json` meta | commit `875e522` |
+| 2026-10-21 | Bucket size decision | **Day** for Google Play reviews (`Settings.bucket_days["app_store"] = 1`, was 7): median 409 countable records a day, 74.6% of theme-days reach n ≥ 5, and daily buckets match the gate's daily training series. Weekly gives only 14 buckets, with traffic far outside the training range. SPEC-001 S6.1 and §5 updated | commit `157ee02` |
+| 2026-10-21 | Real data, `spotify_90d` (daily, 90 buckets, `gate_source = trained`) | Latest bucket (Oct 20, 0.34 days of data): no Emerging theme. Known week (widget redesign, replay `--at 2026-10-16`): top 3 by `e` were "Dissatisfaction With the New App Widget" (`th_309d47d382a1c38d`, n = 27, e = 13.1, **flagged**; e = 8.5 on Oct 15), "Enjoyment of Music and Favorite Songs" (n = 28, e = 1.8) and `th_c9213b46c923a1cc` (n = 15, e = 1.6). Fallbacks: e outside the synthetic training range; memory frozen in 56.1% of theme-buckets (see §6). Stage time under 1 s | `data/processed/spotify_90d/temporal.json` |
+| 2026-10-21 | Status | §8 items 1 and 3 done; item 2 open because E3 failed (recall 0.19 / 0.33 detectable against a 0.8 bar). Plan stays LIVE pending the owner's decision on the E3 amendment | — |

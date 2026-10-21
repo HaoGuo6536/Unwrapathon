@@ -254,7 +254,7 @@ across two runs on the same cache.
 This is where the novelty budget goes. It is deliberately tiny.
 
 - **S6.1 Inputs.** Bucket the records of each theme by `timestamp_source` into fixed buckets
-  (default: 1 day for Reddit/YouTube, 1 week for reviews). For theme *i* and bucket *t*, the
+  (default: 1 day for every source; app reviews were 1 week until 2026-10-21, see §5). For theme *i* and bucket *t*, the
   observation is the **share** `x_{i,t} = n_{i,t} / N_t` (distinct records in the theme ÷
   all records in the bucket). Share rather than raw count removes overall traffic swings.
 - **S6.2 State update.** One scalar state per theme (optionally a small vector if the
@@ -540,7 +540,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 |----------|----------------|-------|-----------|
 | ~~Primary demo dataset: campus subreddit vs. one app's reviews?~~ **Resolved 2026-10-21:** Google Play reviews of one app are primary; Reddit is optional (§2.3). Still open: which app. | Drives which adapters (PLAN-002) must be solid and what the demo story says | Hao Guo | which app: 2026-10-23 (event hour 0) |
 | Frontend: React + TypeScript from the start, or Streamlit first? Recommendation: React from the start, Streamlit fallback at event hour 22. | Largest schedule risk (PLAN-010) | Hao Guo | 2026-10-23 (event hour 0) |
-| Bucket size per source (day vs. week)? | Sets S6.1 inputs and the emerging thresholds | Hao Guo | after first real pull is ingested (PLAN-006) |
+| ~~Bucket size per source (day vs. week)?~~ **Resolved 2026-10-21 (PLAN-006 §9):** 1 day for Google Play reviews too. Spotify has a median of 409 countable reviews a day, 75% of theme-days reach n ≥ 5, and daily buckets match the gate's daily training series; weekly gives only 14 buckets and puts traffic far outside the training range | Sets S6.1 inputs and the emerging thresholds | Hao Guo | done |
 | Run the optional FGDN layer (S6.4)? Default no. | Only path that would execute reference-repo code; depends on the rules on pre-existing code | Hao Guo | 2026-10-23, after reading the rules |
 | ~~Label provider: Anthropic vs. Gemini?~~ **Resolved 2026-10-21:** Gemini by default behind a provider switch (S7). Still open: label model per pass (Gemini 3.8 Flash throughout vs. Flash-Lite for bulk), decided from E5. | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | after measuring E5 on each (PLAN-008) |
 
