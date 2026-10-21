@@ -542,7 +542,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | Frontend: React + TypeScript from the start, or Streamlit first? Recommendation: React from the start, Streamlit fallback at event hour 22. | Largest schedule risk (PLAN-010) | Hao Guo | 2026-10-23 (event hour 0) |
 | ~~Bucket size per source (day vs. week)?~~ **Resolved 2026-10-21 (PLAN-006 §9):** 1 day for Google Play reviews too. Spotify has a median of 409 countable reviews a day, 75% of theme-days reach n ≥ 5, and daily buckets match the gate's daily training series; weekly gives only 14 buckets and puts traffic far outside the training range | Sets S6.1 inputs and the emerging thresholds | Hao Guo | done |
 | Run the optional FGDN layer (S6.4)? Default no. | Only path that would execute reference-repo code; depends on the rules on pre-existing code | Hao Guo | 2026-10-23, after reading the rules |
-| ~~Label provider: Anthropic vs. Gemini?~~ **Resolved 2026-10-21:** Gemini by default behind a provider switch (S7). Still open: label model per pass (Gemini 3.8 Flash throughout vs. Flash-Lite for bulk), decided from E5. | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | after measuring E5 on each (PLAN-008) |
+| ~~Label provider: Anthropic vs. Gemini?~~ **Resolved 2026-10-21:** Gemini by default behind a provider switch (S7). Label model measured 2026-10-21 (E5, PLAN-008): Gemini 3.8 Flash and 3.5 Flash-Lite both gave 100% `VERIFIED`; Flash stays the default and Flash-Lite (2.5× faster) is one `--model` flag away. | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | done |
 
 ---
 
