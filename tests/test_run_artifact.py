@@ -606,3 +606,37 @@ def test_invalid_topic_membership_rejected(dataset, members):
     run["topics"][0]["theme_ids"] = members
     with pytest.raises(ValueError, match="Topic members"):
         artifact.RunArtifact.model_validate(run)
+
+
+def test_report_scopes_both_theme_and_topic_labels(dataset, monkeypatch):
+    from unwrapathon.ingest.spans import build_member_spans
+    from unwrapathon.themes.groups import union_theme
+
+    add_group_fixture(dataset)
+    records = artifact.read_jsonl(dataset / "records.jsonl", EvidenceRecord)
+    record = records[0]
+    cut = record.content.index("when")
+    record.blocks[0].char_end = cut - 1
+    record.blocks[0].text = record.content[:cut - 1]
+    record.blocks.append(Block(block_id="other", record_id=record.record_id, ordinal=1,
+                               char_start=cut, char_end=len(record.content), text=record.content[cut:]))
+    write_jsonl_atomic(dataset / "records.jsonl", records)
+    by_record = {record.record_id: record for record in records}
+    themes = artifact.read_jsonl(dataset / "themes.jsonl", Theme)
+    expected = {theme.theme_id: build_member_spans(theme, by_record) for theme in themes}
+    from unwrapathon.themes.groups import ThemeGroup
+    for group in artifact.read_jsonl(dataset / "groups.jsonl", ThemeGroup):
+        expected[group.group_id] = build_member_spans(union_theme(group, {t.theme_id: t for t in themes}), by_record)
+    seen = []
+    def observed(label, member_ids, raw, *, member_spans):
+        assert member_spans in expected.values()
+        seen.append(member_spans)
+        return verify(label, member_ids, raw, member_spans=member_spans)
+    monkeypatch.setattr(artifact, "verify", observed)
+    labels_before = (dataset / "labels.jsonl").read_bytes()
+    run = artifact.build_run("fixture")
+    assert len(seen) == 4  # Three labelled themes plus the multi-theme topic.
+    for card in (run.themes[0], next(t for t in run.topics if len(t.theme_ids) == 2)):
+        assert card.verification.verdict is Verdict.PARTIAL
+        assert card.verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN"
+    assert (dataset / "labels.jsonl").read_bytes() == labels_before

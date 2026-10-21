@@ -22,6 +22,7 @@ from unwrapathon.contracts import (
     VerificationResult,
 )
 from unwrapathon.group.stage import run_stage
+from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.label import run as label_run
 from unwrapathon.label.prompt import build_group_prompt
@@ -143,9 +144,11 @@ def test_group_label_retry_cache_and_union_verification(group_inputs, monkeypatc
     bad = {**good, "citations": [*good["citations"][:2], {"record_id": chosen[2].record_id,
                                                         "quote": "A fabricated quote of sufficient length."}]}
     seen = []
-    def observed(label, member_ids, raw):
+    def observed(label, member_ids, raw, *, member_spans):
         seen.append(set(member_ids))
-        return verify(label, member_ids, raw)
+        from unwrapathon.themes.groups import union_theme
+        assert member_spans == build_member_spans(union_theme(group, {t.theme_id: t for t in themes}), records)
+        return verify(label, member_ids, raw, member_spans=member_spans)
     monkeypatch.setattr(label_run, "verify", observed)
     fake = Fake(gemini(bad), gemini(good))
     first = asyncio.run(label_run.label_groups([group], themes, records, Settings(), client=fake))[0]
@@ -332,3 +335,28 @@ def test_union_counts_share_weekly_grid_and_exclude_duplicates(group_inputs):
     _, themes, records = group_inputs
     ids = themes[0].member_record_ids + themes[1].member_record_ids
     assert group_bucket_counts(ids, records, 7 * 86400, -3 * 86400) == {0: 3, 1: 2}
+
+
+def test_group_prompt_and_label_scope_union_blocks(group_inputs):
+    _, themes, records = group_inputs
+    members = themes[:2]
+    members[0].member_block_ids.remove("b0")
+    excluded = records[members[0].member_record_ids[0]].content_raw
+    assert excluded not in build_group_prompt("group", members, records)
+    group = ThemeGroup(group_id="group", theme_ids=[t.theme_id for t in members])
+    bad = members[0].label.model_dump(mode="json")
+    fake = Fake(gemini(bad), gemini(bad))
+    result = asyncio.run(label_run.label_groups([group], members, records, Settings(), client=fake))[0]
+    assert all(a.verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN" for a in result.label_attempts)
+
+
+def test_group_stage_reverifies_theme_member_spans(group_inputs):
+    directory, _, _ = group_inputs
+    themes = read_jsonl(directory / "themes.jsonl", Theme)
+    themes[0].member_block_ids.remove("b0")
+    write_jsonl_atomic(directory / "themes.jsonl", themes)
+    run_stage("fixture", Settings(), offline=True, embedder=Vectors([[1, 0], [0, 1]]))
+    groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
+    singleton = next(g for g in groups if g.theme_ids == ["verified"])
+    assert singleton.verification.verdict is Verdict.PARTIAL
+    assert singleton.verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN"

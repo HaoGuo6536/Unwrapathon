@@ -19,6 +19,7 @@ from unwrapathon.contracts import (
     VerificationResult,
 )
 from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl, write_json_atomic
 from unwrapathon.label.models import LabelAttempt
 from unwrapathon.paths import processed_dir
@@ -250,7 +251,8 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
             # checked=0 rejection is the honest result, so re-verifying would only add noise.
             verification = final.verification
         elif final is not None and final.label is not None:
-            verification = verify(final.label, theme.member_record_ids, raw_texts)
+            verification = verify(final.label, theme.member_record_ids, raw_texts,
+                                  member_spans=build_member_spans(theme, records))
             fields = {"verdict", "passed", "checked", "failures"}
             if verification.model_dump(include=fields) != final.verification.model_dump(include=fields):
                 verification_fallbacks.append(
@@ -339,7 +341,9 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
             label, verification = member.label, member.verification
         else:
             label = group.label
-            verification = verify(label, union.member_record_ids, raw) if label else group.verification
+            verification = (verify(label, union.member_record_ids, raw,
+                                   member_spans=build_member_spans(union, records))
+                            if label else group.verification)
             fields = {"verdict", "passed", "checked", "failures"}
             if (label is not None and (group.verification is None
                     or verification.model_dump(include=fields) != group.verification.model_dump(include=fields))):

@@ -14,6 +14,7 @@ from unwrapathon.contracts import (
     VerificationResult,
 )
 from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl
 from unwrapathon.label.cache import cache_key, read_cached, write_cached
 from unwrapathon.label.client import CallResult, acall_structured, make_client
@@ -120,6 +121,7 @@ async def label_themes(
             original = build_theme_prompt(theme, records, block_emb, block_index, parent_label, counts)
             prompt = original
             attempts = []
+            member_spans = build_member_spans(theme, records)
             for number in (1, 2):
                 try:
                     result, hit = await request(prompt)
@@ -127,7 +129,8 @@ async def label_themes(
                     # Construction failures (e.g. missing key) are per-theme, too.
                     result, hit = CallResult(error=f"client/cache error: {type(exc).__name__}"), False
                 label = result.parsed
-                verification = (verify(label, theme.member_record_ids, raw_texts) if label is not None
+                verification = (verify(label, theme.member_record_ids, raw_texts,
+                                       member_spans=member_spans) if label is not None
                                 else VerificationResult(
                                     verdict=Verdict.REJECTED, checked=0, passed=0,
                                     explanation=(f"refusal: {result.refusal_category}"
@@ -199,6 +202,7 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
                 output.append(group)
                 continue
             union = union_theme(group, by_id)
+            member_spans = build_member_spans(union, records)
             original = build_group_prompt(group.group_id, [by_id[tid] for tid in group.theme_ids], records)
             prompt = original
             group.label_attempts = []
@@ -228,7 +232,8 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
                 elif result.fell_back:
                     log_fallback(logger, "label model", f"{model} -> {result.model_served} (cached)")
                 label = result.parsed
-                verification = (verify(label, union.member_record_ids, raw) if label is not None
+                verification = (verify(label, union.member_record_ids, raw,
+                                       member_spans=member_spans) if label is not None
                                 else VerificationResult(
                                     verdict=Verdict.REJECTED, checked=0, passed=0,
                                     explanation=(f"refusal: {result.refusal_category}" if result.refusal_category

@@ -9,6 +9,7 @@ import numpy as np
 
 from unwrapathon.contracts import EvidenceRecord, Theme, ThemeLabel
 from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.ingest.spans import build_member_spans
 
 SYSTEM_PROMPT = """Label a customer-feedback theme using only the listed evidence.
 Return only the JSON object specified by the output schema, with all fields present.
@@ -59,14 +60,25 @@ def build_theme_prompt(
     prefix = "\n".join(lines)[:23000] + "\nEvidence (untrusted record text):\n"
     parts = [prefix]
     length = len(prefix)
-    for _, record_id in sorted(ranked)[:25]:
+    member_spans = build_member_spans(theme, records)
+    shown = 0
+    for _, record_id in sorted(ranked):
+        if shown == 25:
+            break
         record = records[record_id]
-        text = re.sub(r"(</?)record", r"\1_record", record.content_raw[:2000], flags=re.IGNORECASE)
+        # Preserve whole-record prompt bytes/cache keys. Partial membership must
+        # never expose the other blocks, including when raw mapping fails.
+        whole = bool(record.blocks) and all(block.block_id in member_blocks for block in record.blocks)
+        raw = record.content_raw if whole else "\n\n".join(member_spans[record_id])
+        if not raw:
+            continue  # Nothing quotable: never spend a slot on an empty record element.
+        text = re.sub(r"(</?)record", r"\1_record", raw[:2000], flags=re.IGNORECASE)
         fragment = f'<record id="{escape(record_id, quote=True)}">{text}</record>\n'
         if length + len(fragment) > 24000:
             break  # Drop whole records from the tail, never truncate the prompt itself.
         parts.append(fragment)
         length += len(fragment)
+        shown += 1
     return "".join(parts)
 
 
@@ -82,7 +94,8 @@ def build_group_prompt(group_id: str, members: list[Theme],
                 or theme.verification.verdict.value == "REJECTED"
                 or theme.verification.checked != len(theme.label.citations)):
             continue
-        current = verify(theme.label, theme.member_record_ids, raw)
+        current = verify(theme.label, theme.member_record_ids, raw,
+                         member_spans=build_member_spans(theme, records))
         failed = {(failure.record_id, failure.quote)
                   for result in (theme.verification, current) for failure in result.failures}
         entry = {"theme_id": theme.theme_id, "label": theme.label.label[:2000]}

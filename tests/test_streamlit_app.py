@@ -566,3 +566,17 @@ def test_api_down_ask_and_footer(ui, monkeypatch):
     expected = "Cannot reach the API at http://127.0.0.1:8000"
     assert visible_markdown(page.error[-1].value) == expected
     assert "\\" not in visible_markdown(page.error[-1].value)
+
+
+def test_outside_member_span_is_rendered_as_failure(ui, run):
+    page, _ = ui
+    run.pop("topics")
+    theme = run["themes"][1]
+    theme["verification"]["failures"][0]["reason"] = "OUTSIDE_MEMBER_SPAN"
+    page.run()
+    assert not page.exception
+    assert "OUTSIDE_MEMBER_SPAN" in [item.value for item in page.text]
+    view = app.classify_card(theme)
+    failure = next(q for q in view["quotes"] if q.get("reason") == "OUTSIDE_MEMBER_SPAN")
+    assert failure["mark"] == "failed"
+    assert all(q["mark"] != "✓ verified" for q in view["quotes"])

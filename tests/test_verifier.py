@@ -247,3 +247,71 @@ def test_non_string_record_id_is_rejected_not_raised() -> None:
     label = ThemeLabel.model_construct(label="l", summary="s", citations=[bad], confidence=0.5)
     result = verify(label, MEMBER_RECORD_IDS, RAW_TEXTS)
     assert result.failures[0].reason is FailureReason.ID_UNKNOWN
+
+
+@pytest.mark.parametrize("spans,passed", [
+    ([EXACT.quote], 1), (["The other half of this split review belongs elsewhere."], 0),
+    ([EXACT.quote[:20], EXACT.quote[20:]], 0), ([], 0),
+])
+def test_member_span_must_contain_entire_quote(spans, passed):
+    label = make_label([EXACT])
+    before = deepcopy((label, spans))
+    result = verify(label, MEMBER_RECORD_IDS, RAW_TEXTS, member_spans={A1: spans})
+    assert result.passed == passed
+    if not passed:
+        assert result.failures[0].reason is FailureReason.OUTSIDE_MEMBER_SPAN
+        assert result.explanation == "0/1 passed; OUTSIDE_MEMBER_SPAN×1"
+    assert (label, spans) == before
+    assert verify(label, MEMBER_RECORD_IDS, RAW_TEXTS, member_spans={}).passed == 0
+
+
+def test_member_quote_with_edge_whitespace_stays_in_scope():
+    raw = "Ads interrupt every single song now. Shuffle keeps repeating the same five songs."
+    label = make_label([Citation(record_id=A1, quote="Ads interrupt every single song now. ")])
+    spans = {A1: ["Ads interrupt every single song now."]}
+    assert verify(label, [A1], {A1: raw}).passed == 1
+    assert verify(label, [A1], {A1: raw}, member_spans=spans).passed == 1
+    other = make_label([Citation(record_id=A1, quote="Shuffle keeps repeating the same five songs. ")])
+    assert verify(other, [A1], {A1: raw + " "}, member_spans=spans) \
+        .failures[0].reason is FailureReason.OUTSIDE_MEMBER_SPAN
+
+
+def test_member_span_uses_only_s8_normalisations():
+    raw = 'The “cafe\u0301” keeps\n\tplaying when the screen locks.'
+    quote = 'The "café" keeps playing when the screen locks.'
+    label = make_label([Citation(record_id=A1, quote=quote)])
+    assert verify(label, [A1], {A1: raw}, member_spans={A1: [raw]}).passed == 1
+    # Zero-width removal is ingestion-only, NOT an extra matching normalisation.
+    assert verify(label, [A1], {A1: quote}, member_spans={A1: [quote.replace("keeps", "ke\u200beps")]}) \
+        .failures[0].reason is FailureReason.OUTSIDE_MEMBER_SPAN
+
+
+@pytest.mark.parametrize("citation", [case[1] for case in (*BAD_CASES, *GOOD_CASES)])
+def test_e4_explicit_none_is_byte_identical(citation):
+    label = make_label([citation])
+    assert verify(label, MEMBER_RECORD_IDS, RAW_TEXTS).model_dump_json() == verify(
+        label, MEMBER_RECORD_IDS, RAW_TEXTS, member_spans=None).model_dump_json()
+
+
+def test_span_check_is_last_and_explanation_keeps_enum_order():
+    citations = [EXACT, *(case[1] for case in BAD_CASES)]
+    legacy = verify(make_label(citations), MEMBER_RECORD_IDS, RAW_TEXTS)
+    scoped = verify(make_label(citations), MEMBER_RECORD_IDS, RAW_TEXTS, member_spans={})
+    assert scoped.failures[1:] == legacy.failures
+    assert scoped.explanation.endswith(", OUTSIDE_MEMBER_SPAN×1")
+
+
+def test_verify_theme_scopes_when_block_metadata_exists():
+    from unwrapathon.contracts import Block
+    from unwrapathon.ingest.normalise import normalise
+
+    records = make_records()
+    record = records[A1]
+    record.content = normalise(record.content_raw)
+    record.blocks = [Block(block_id="other", record_id=A1, ordinal=0, char_start=0,
+                           char_end=len(record.content), text=record.content)]
+    theme = Theme(theme_id="split", member_block_ids=["missing"], member_record_ids=[A1])
+    assert verify_theme(make_label([EXACT]), theme, records).failures[0].reason \
+        is FailureReason.OUTSIDE_MEMBER_SPAN
+    theme.member_block_ids = ["other"]
+    assert verify_theme(make_label([EXACT]), theme, records).passed == 1

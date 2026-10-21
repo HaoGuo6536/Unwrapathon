@@ -2,7 +2,7 @@
 export type SourceType = 'reddit' | 'app_store' | 'youtube' | 'twitter_support' | 'steam'
 export type Verdict = 'VERIFIED' | 'PARTIAL' | 'REJECTED'
 export type FailureReason = 'ID_NOT_IN_THEME' | 'ID_UNKNOWN' | 'QUOTE_NOT_VERBATIM' | 'QUOTE_TOO_SHORT'
-  | 'OUTSIDE_MEMBER_SPAN' // Future: PLAN-012 change 11.
+  | 'OUTSIDE_MEMBER_SPAN'
 export interface Citation { record_id: string; quote: string }
 export interface CitationFailure extends Citation { reason: FailureReason }
 export interface ThemeLabel { label: string; summary: string; citations: Citation[]; confidence: number }

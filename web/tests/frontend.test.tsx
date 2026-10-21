@@ -35,6 +35,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); fetchMock.mockReset() })
 
 describe('S8 fixture states', () => {
+  it('OUTSIDE_MEMBER_SPAN renders as a failed quote without a badge', () => {
+    const value = theme('partial')
+    value.verification!.failures[0].reason = 'OUTSIDE_MEMBER_SPAN'
+    const { container } = render(<InsightCard insight={value} meta={run.meta} />)
+    const reason = screen.getByText('OUTSIDE_MEMBER_SPAN')
+    expect(reason.closest('.quote-failed')?.textContent).toContain('failed')
+    expect(container.querySelectorAll('.quote')).toHaveLength(3)
+    expect(screen.queryByText(/✓/)).toBeNull()
+  })
   it('VERIFIED shows exactly three checked quotes, original sources and raw records', async () => {
     render(<InsightCard insight={theme('verified')} meta={run.meta} />)
     expect(screen.getAllByText('✓ verified')).toHaveLength(3)

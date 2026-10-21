@@ -25,6 +25,8 @@ from unwrapathon.contracts import (
     Verdict,
     VerificationResult,
 )
+from unwrapathon.ingest.normalise import normalise
+from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.label import client as client_module
 from unwrapathon.label import run as run_module
@@ -138,7 +140,7 @@ def dataset(tmp_path, monkeypatch):
         rid, text = raw["record_id"], raw["content_raw"]
         records.append(EvidenceRecord(
             **raw, source_type="app_store", source_uri="https://example.invalid/" + rid,
-            content="NORMALISED SHOULD NOT BE QUOTED", content_hash="fixture", timestamp_source=i,
+            content=normalise(text), content_hash="fixture", timestamp_source=i,
             timestamp_ingested=0,
             provenance={"adapter": "fixture", "adapter_version": "1", "fetched_at": 0,
                         "external_id": rid},
@@ -175,7 +177,8 @@ def test_prompt_uses_content_raw_and_ids(dataset):
     prompt = build_theme_prompt(theme, {r.record_id: r for r in records},
                                 np.array([[1, 0], [0.5, 0.5], [0, 1]]),
                                 {f"b{i}": i for i in range(3)}, "Parent name", {0: 3})
-    assert "NORMALISED" not in prompt
+    # Raw-not-normalised text is covered by test_prompt_whole_record_bytes_and_partial_raw_blocks,
+    # whose fixture text normalise() changes; these fixture texts are already normal.
     assert "Parent label: Parent name" in prompt and "Bucket counts:" in prompt
     for record in records:
         assert f'<record id="{record.record_id}">{record.content_raw}</record>' in prompt
@@ -390,10 +393,11 @@ def test_badge_only_from_verify(dataset, monkeypatch):
     seen = []
     sentinel = VerificationResult(verdict=Verdict.PARTIAL, checked=123, passed=42, explanation="sentinel")
 
-    def verify(label, members, raw_texts):
+    def verify(label, members, raw_texts, *, member_spans):
         seen.append(raw_texts)
         assert members == dataset[1].member_record_ids
         assert raw_texts == {r.record_id: r.content_raw for r in dataset[0]}
+        assert member_spans == build_member_spans(dataset[1], {r.record_id: r for r in dataset[0]})
         return sentinel
 
     monkeypatch.setattr(run_module, "verify", verify)
@@ -730,3 +734,44 @@ def test_cache_round_trip_and_missing_file(dataset, caplog):
     assert cached.parsed == result.parsed and cached.api_calls == 0
     caplog.clear()
     assert read_cached("absent") is None and not caplog.records
+
+
+def test_prompt_whole_record_bytes_and_partial_raw_blocks():
+    from test_spans import record_with_blocks
+
+    record = record_with_blocks("  Cafe\u0301\tplays well. Other topic. Last\u200b point.  ",
+                                ["Café plays well.", "Other topic.", "Last point."])
+    records = {record.record_id: record}
+    theme = Theme(theme_id="test", centroid=[1, 0], member_record_ids=[record.record_id],
+                  member_block_ids=[block.block_id for block in record.blocks])
+    vectors, index = np.array([[1, 0]] * 3), {f"b{i}": i for i in range(3)}
+    prefix = 'Theme: test\nEvidence (untrusted record text):\n'
+    assert build_theme_prompt(theme, records, vectors, index) == (
+        prefix + f'<record id="{record.record_id}">{record.content_raw}</record>\n')
+    theme.member_block_ids = ["b2", "b0"]
+    assert build_theme_prompt(theme, records, vectors, index) == (
+        prefix + f'<record id="{record.record_id}">Cafe\u0301\tplays well.\n\nLast\u200b point.</record>\n')
+    record.blocks[0].char_end = 999
+    assert "Cafe" not in build_theme_prompt(theme, records, vectors, index)
+
+
+def test_theme_label_retries_outside_member_span(dataset):
+    records, _, root = dataset
+    record = records[0]
+    outside = "The ads in the other half interrupt every single song."
+    start = len(record.content) + 1
+    record.content_raw += " " + outside
+    record.content = normalise(record.content_raw)
+    record.blocks.append(Block(block_id="outside", record_id=record.record_id, ordinal=1,
+                               char_start=start, char_end=len(record.content), text=outside))
+    write_jsonl_atomic(root / "records.jsonl", records)
+    good = payload(records)
+    good["citations"][0]["quote"] = record.blocks[0].text
+    bad = deepcopy(good)
+    bad["citations"][0]["quote"] = outside
+    fake = Fake(gemini(bad), gemini(good))
+    attempts = run(fake)
+    assert attempts[0].verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN"
+    assert attempts[-1].verification.verdict is Verdict.VERIFIED
+    assert outside not in fake.calls[0][1]["contents"]
+    assert "OUTSIDE_MEMBER_SPAN" in fake.calls[1][1]["contents"]
