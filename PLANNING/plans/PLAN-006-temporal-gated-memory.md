@@ -89,16 +89,18 @@ GitNexus impact check: not needed — new files only.
 | The two-bucket rule alone may hold blip FPR near 0 for every method | result | Gate vs EMA not separated on blips | Report F1 and delay too; say so in the E3 record |
 | Real data too sparse per bucket | data | Noisy `e` | Week buckets (`--bucket week`) |
 | ε, `s` initialisation, `gap` definition and the "beats EMA" metric are not fixed by SPEC-001 | spec gap | Results depend on choices | Values marked `[assumed]` above; flag for SPEC-001 S6 / E3 |
-| E3 unattainable under S6.2 as written (threshold ≈ 3× vs 2× labels; `n ≥ 5` guard) | spec gap | E3 FAIL regardless of the memory | Recorded 2026-10-21 in the E3 record; amendment to scope recall/delay to guard-eligible events proposed to the owner |
+| E3 unattainable under S6.2 as written (threshold ≈ 3× vs 2× labels; `n ≥ 5` guard) | spec gap | E3 FAIL regardless of the memory | Recorded 2026-10-21 in the E3 record; amendment to scope recall/delay to guard-eligible events proposed to the owner. Approved 2026-10-21 with the threshold aligned to `e ≥ 1`; PLAN-013 Part A retrains and re-scores |
 | Synthetic scaling may not transfer to real volumes (reviewer probe: memory froze in 63% of buckets at K = 12, N ≈ 80/week) | technical | Stale memory, arbitrary flags on real data | Stage checks feature z-scores against the artifact's `mu`/`sigma` and logs a fallback; retrain at measured N_t and K before the event |
 | Optional real FGDN run (S6.4) | open question | Only path executing reference-repo code | SPEC-001 §5; decided 2026-10-23 under PLAN-011 |
 | Real-data false alarms from frozen memory: on daily `spotify_90d` the memory is frozen in 56.1% of theme-buckets, so a steady theme ("Excessive and Annoying Advertisements", `th_0fd25c1635a510f4`) keeps a stale low `s` and flags on 24 days | result | Emerging list shows a steady theme as new | Fallback lines in `temporal.json` and `run.json`; retrain the gate at the measured N_t ≈ 409/day and K = 32 before the event (PLAN-011) |
 
 ## 7. Deferred follow-ups
 
-- Vector state tracking centroid drift (optional in S6.2).
+- Vector state tracking centroid drift (optional in S6.2). Planned in [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part B (LIVE, 2026-10-21).
 - The real FGDN layer experiment (S6.4): off by default; only if the event rules allow it, run
-  from a separate checkout of the reference repo, never vendored here.
+  from a separate checkout of the reference repo, never vendored here. Planned in
+  [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part C, allowed by the owner on 2026-10-21.
+- Retraining the gate at the measured real-data scale (§6): [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part A.
 
 ## 8. Definition of done
 
@@ -119,3 +121,4 @@ GitNexus impact check: not needed — new files only.
 | 2026-10-21 | Bucket size decision | **Day** for Google Play reviews (`Settings.bucket_days["app_store"] = 1`, was 7): median 409 countable records a day, 74.6% of theme-days reach n ≥ 5, and daily buckets match the gate's daily training series. Weekly gives only 14 buckets, with traffic far outside the training range. SPEC-001 S6.1 and §5 updated | commit `157ee02` |
 | 2026-10-21 | Real data, `spotify_90d` (daily, 90 buckets, `gate_source = trained`) | Latest bucket (Oct 20, 0.34 days of data): no Emerging theme. Known week (widget redesign, replay `--at 2026-10-16`): top 3 by `e` were "Dissatisfaction With the New App Widget" (`th_309d47d382a1c38d`, n = 27, e = 13.1, **flagged**; e = 8.5 on Oct 15), "Enjoyment of Music and Favorite Songs" (n = 28, e = 1.8) and `th_c9213b46c923a1cc` (n = 15, e = 1.6). Fallbacks: e outside the synthetic training range; memory frozen in 56.1% of theme-buckets (see §6). Stage time under 1 s | `data/processed/spotify_90d/temporal.json` |
 | 2026-10-21 | Status | §8 items 1 and 3 done; item 2 open because E3 failed (recall 0.19 on all events / 0.33 on the detectable subset against the 0.9 bar; delay bar also missed). Plan stays LIVE pending the owner's decision on the E3 amendment | — |
+| 2026-10-21 | E3 amendment approved | Owner: recall and delay on guard-eligible events, Emerging at `e ≥ 1` (2× baseline) to match the labels; all-event recall reported alongside. §8 item 2 closes when PLAN-013 Part A passes the amended bar | `docs/records/2026-10-21-owner-decisions.md` |

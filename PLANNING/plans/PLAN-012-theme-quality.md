@@ -1,0 +1,169 @@
+---
+id: PLAN-012
+type: plan
+title: Themes are distinct, mixed reviews count for each topic, and runs reproduce
+status: LIVE
+created: 2026-10-21
+updated: 2026-10-21
+owner: Hao Guo
+specs: [SPEC-001]
+direction_ids: n/a
+supersedes: none
+superseded_by: none
+source: none
+evidence: none
+archived: none
+---
+
+# PLAN-012 — Themes are distinct, mixed reviews count for each topic, and runs reproduce
+
+> Status: LIVE since 2026-10-21 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) amendments to S2 (segmentation), S3 (non-Latin near-duplicates, approved 2026-10-21), S5.3 (topic groups), S6.1 (group buckets), S8 (span-level attribution), S10 (`topics`) and D2. Proposes evaluation bars E7–E9 for §2.6. Direction linkage n/a. See [../index.md](../index.md).
+
+## 1. Objective
+
+A reader of the cards sees each real topic once. On `spotify_90d` today, about six of the 20
+top-level themes are ads/Premium variants and six are praise variants. This plan makes four
+things true:
+- **Topic groups.** Top-level themes are grouped by their verified label text, and each group gets
+  its own verified label. The main UI view shows topics, with themes inside (owner, 2026-10-21).
+- **Mixed reviews count for each topic.** A review making two points ("great app, but the ads are
+  constant") counts for both. A learned model chooses where to cut; there are no word lists.
+- **Quotes match their span.** A quote must come from the part of the review that belongs to the
+  theme.
+- **Runs reproduce.** The same reviews and label cache give the same themes whether or not the
+  embedding cache is warm.
+
+## 2. Starting point
+
+All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless noted.
+- **Overlap comes from the embedding, not the threshold.** Ads/Premium variants sit at centred
+  cosine 0.35–0.57, while crashes × shuffle reaches 0.57. Label-text average linkage gave the
+  same 12 groups at cuts 0.4 and 0.5; that was explored on this data, so it is post-hoc.
+- **Mixed reviews.**
+  - 90.2% of countable records are a single block, and 11.0% open with praise and then turn.
+  - A prototype split against the 12 groups at margin 0.15 split 6.2% of reviews.
+  - It made one mid-phrase cut: "thank you to the devs for the | help. app is working once again".
+  - It kept "nice songs but too much adds" whole.
+- **Block offsets index `content`** (D2, `ingest/segment.py:78`). The verifier checks quotes
+  against the record's `content_raw` and checks record membership, not block membership.
+- **Determinism.**
+  - Batch composition changes vectors by up to 1.8e-7; one text per forward pass is bitwise
+    repeatable.
+  - A cold `spotify_6w` encode differed in 19% of rows (≤ 3e-7) and gave a different theme set
+    (E6 record).
+  - Rounding to a grid reduces flips but does not make UMAP robust: σ = 1e-6 noise still changes
+    95.5% of rows at 1e-4.
+  - The kNN graph (`embed/stage.py:84`) and labelling's evidence ranking (`label/run.py:51`) read
+    the raw matrix.
+- **Non-Latin near-duplicates** (E1 record): non-Latin records are 0.6% of the data but 2.8% of
+  near-duplicate pairs, because bge-small is English-only.
+
+## 3. Changes
+
+| # | Change | Files / symbols | Depends on |
+|---|--------|-----------------|------------|
+| 1 | **Canonical encoding.** Each text's vector depends only on the text: one text per forward pass, unless step 1 measures a faster scheme as bitwise equal. The cache key gains an `encoding_scheme` tag so old and new vectors never mix | `embed/model.py`, `embed/cache.py`, `embed/stage.py` | — |
+| 2 | **Round once, at the source.** `embed/stage.py` rounds block and record vectors to `Settings.embedding_grid = 1e-4` `[assumed]` before writing `block_embeddings.npy` and building `knn.npz`. It does not re-normalise; every consumer normalises. It records `embedding_sha256` in `embed_stats.json`, which `themes_meta.json` and `run.json` copy. Rounding is a guard against flips, not a guarantee: reproducibility comes from change 1 | `embed/stage.py`, `config.py`, `themes/stage.py`, `report/run_artifact.py` | 1 |
+| 3 | **S3 non-Latin rule.** When either text is mostly non-Latin (share of letters outside the Latin script by Unicode name, threshold 0.5 `[assumed]`), the pair collapses only on exact duplicates, never on embedding similarity | `ingest/near_dupe.py`, `embed/stage.py` | — |
+| 4 | **Topic groups.** `group_themes()` embeds `label + ". " + summary` for each top-level theme with a `VERIFIED` or `PARTIAL` label, mean-centres the vectors, and runs average linkage on cosine distance, cut at τ_group = 0.45 (fixed 2026-10-21, before E7). Unlabelled and `REJECTED` themes stay singletons. `group_id` = hash of the sorted member theme ids. Writes `groups.jsonl` | new `themes/groups.py`; stage `group` after `label` | PLAN-008 |
+| 5 | **Group labels.** One structured call per multi-member group over its members' passing citations, with the member labels as context. Same S7 rules and one retry. Verified against the union of member records. Cached | `label/run.py`, `label/prompt.py` | 4 |
+| 6 | **Group time series.** A group's `bucket_counts` = the distinct countable records of its members. It gets a `TemporalState` from the gate in use (PLAN-013's when available) | `temporal/stage.py` | 4 |
+| 7 | **`topics` in `run.json`.** `topics: [{topic_id, label, verification, theme_ids, bucket_counts, state, trust}]`, plus `/topics` and `/topics/{id}`. Theme endpoints are unchanged | `report/run_artifact.py`, `report/api.py`, `tests/fixtures/run_fixture.json` | 5, 6 |
+| 8 | **Teacher set.** `scripts/annotate_aspects.py` labels 1,300 reviews, split 1,000 train / 300 test:<br>- **Selection:** half random, half flagged by detector 9a at m = 0.15 (fixed now).<br>- **Output:** Gemini returns each review's points as a verbatim span, a polarity and a gist. A check requires every span to be a verbatim, non-overlapping substring of `content`.<br>- **Cost:** about 52 calls, cached in `data/cache/aspects/`.<br>- **Review:** 30 annotations go to the owner's batched sign-off | new `scripts/annotate_aspects.py`, `label/prompt.py` | — |
+| 9 | **Learned splitter, no word lists.**<br>(a) **Detector:** the halves fit different groups better than the whole by margin m. Group similarities come from separate CLS encodings of each half, at the top 8 candidate gaps by fast score, so about 16 extra forward passes per flagged review.<br>(b) **Boundary student:** logistic regression per gap, trained on teacher boundaries. Features: the group-similarity gain from (a); within-review similarity of left vs right token states; a 32-dimension PCA of the token state at the gap.<br>(c) **Polarity student:** logistic regression on CLS span embeddings plus the review's star rating, trained on teacher polarity.<br>**Cut rule:** cut iff p_boundary ≥ 0.5 and gain ≥ m. m is the smallest value with a false-split rate ≤ 5% on the **random** train half only. Artifact: `data/cache/splitter/params.json` | new `ingest/split.py`, `scripts/train_splitter.py` | 4, 8 |
+| 10 | **Polarity-consistent membership.** After pass-2 consolidation:<br>- A theme's polarity is the student's majority over its member blocks, if ≥ 60%; otherwise the theme has none, and no constraint applies.<br>- A split span whose predicted polarity differs moves to the best polarity-matching theme with centred cosine ≥ τ_adopt; otherwise it becomes noise | `themes/build.py` (post-pass), `ingest/split.py` | 9 |
+| 11 | **Span-level attribution.** `verify()` gains an optional `member_spans` argument. When given, a quote must lie inside one of the theme's member block spans of that record, not just anywhere in the record (new reason `OUTSIDE_MEMBER_SPAN`). Still pure and model-free | `verify/verifier.py`, `contracts.py` (`FailureReason`), `label/run.py`, `report/run_artifact.py` | 9 |
+| 12 | **Two-pass pipeline.** ingest → embed → themes → label → group → split → embed (new blocks only) → themes → temporal → label → group → report. Split blocks keep `record_id:ordinal` ids with exact offsets into `content`. `--no-split` keeps today's single pass and logs a fallback | `scripts/run_pipeline.py`, `ingest/segment.py`, `embed/stage.py` | 2, 9–11 |
+| 13 | **Fixtures and tests:**<br>- **Style variants:** 8 planted topics × 3 phrasings (terse, "good but X", long rant).<br>- **Synthetic joins:** with and without punctuation, plus same-topic and single-sentence negatives.<br>- **Named real cases,** including the no-cut "thank you to the devs…" review | `tests/fixtures/style_variants.py`, `tests/test_groups.py`, `tests/test_split.py`, `tests/test_embed_determinism.py`, `tests/test_verifier.py` | 1–12 |
+| 14 | **`scripts/measure_e9.py`:** cold vs warm runs in scratch data directories, plus perturbation seeds | new | 1, 2 |
+| 15 | **SPEC-001 text.** Amend S2, S3, S5.3, S6.1, S8, S10 and D2, and add E7–E9 to §2.6, each with a history row | `PLANNING/specs/SPEC-001-attributable-theme-tracker.md` | 1–14 |
+
+## 4. Sequence
+
+1. **Reproducibility.**
+   - Time one-text-per-call encoding against length-bucketed batches on 2,000 texts, and check
+     bitwise equality. Pick a scheme.
+   - Changes 1–3 and 14; run E9. Commit.
+   - Rebuild both embedding caches, then relabel: about 70 Gemini calls.
+2. **Groups.** Changes 4–7. Run E7 on the style-variant corpus (about 24 live label calls), then
+   on both datasets. Commit; the group list goes to the batched sign-off.
+3. **Teacher set.** Change 8. Commit the script and the record; the annotations stay in the
+   cache.
+4. **Splitter.**
+   - Change 9: train, fix m by the rule, then score E8's test split once.
+   - Change 10. Commit.
+5. **Attribution and two passes.** Changes 11–13; re-run both datasets. Commit.
+6. **Regression.** E1, E2 (slow), E4 and E5 must still pass. E6 is a reported timing only (SPEC
+   amendment, 2026-10-21).
+7. **Records.** Change 15, then `docs/records/YYYY-MM-DD-eval-e7-grouping.md`, `-e8-splitting.md`
+   and `-e9-reproducibility.md`.
+
+**GitNexus impact checks** (`-r Unwrapathon`) before editing: `Embedder.encode`,
+`EmbeddingCache`, `embed.stage.run_stage`, `knn_graph`, `mark_near_duplicates`, `segment`, `themes.stage.run_stage`, `temporal.stage.run_stage`, `build_theme_prompt`,
+`label_themes`, `verify`, `build_run`, `RunArtifact`, `create_app` and the runner's `STAGES`.
+
+## 5. Verification
+
+- **`test_embed_determinism.py`:** a text encodes to the same bytes alone, in any batch and in any
+  order; rounding is idempotent; `embedding_sha256` changes only with the inputs.
+- **`test_groups.py`:** singletons for unlabelled themes; ids independent of order; style
+  variants merge (stub vectors).
+- **`test_split.py`:**
+  - `content[start:end]` round-trips;
+  - no cut for the named no-cut cases;
+  - one cut at the join for synthetic pairs;
+  - `ingest/split.py` imports no `re` and passes no string literal to `in`, `==`, `.split`,
+    `.startswith`, `.find` or `.replace` (AST check);
+  - a polarity mismatch moves the span.
+- **`test_verifier.py`:** `OUTSIDE_MEMBER_SPAN` fires for a quote from the other half of a split
+  record; existing E4 cases unchanged.
+- **E7, grouping:**
+  - On the style-variant corpus, ≥ 7/8 topics have one group with purity ≥ 0.9 that holds ≥ 80%
+    of the topic's themes, and no group spans two planted topics.
+  - On `spotify_90d`, ads/Premium variants fall into ≤ 2 groups, there are no crash × shuffle or
+    crash × widget merges, and the owner signs off.
+- **E8, splitting** (bars `[assumed]`, fixed 2026-10-21):
+  - **Test split:** boundary F1 ≥ 0.7, where a hit is a cut within one word of a teacher
+    boundary.
+  - **False splits:** rate ≤ 5% on the random half's single-point reviews.
+  - **Synthetic joins:** recall ≥ 0.8.
+  - **Mixed themes:** fewer themes with ≥ 30% of member blocks predicted opposite to the theme's
+    polarity.
+  - **Attribution:** zero final citations fail `OUTSIDE_MEMBER_SPAN`.
+- **E9, reproducibility:**
+  - Embedding cache cold, label cache warm: identical `themes.jsonl` SHA-256 on both datasets.
+  - Gaussian noise σ = 3e-7 (the measured scale) over 10 seeds: ARI ≥ 0.95 (adjusted Rand index)
+    and ≥ 90% of themes matched at Jaccard ≥ 0.8.
+- **Fallback signals:** `meta.fallbacks` names `--no-split` and any singleton-only grouping; an
+  `embedding_sha256` mismatch between stages fails the report stage.
+
+## 6. Risks and open questions
+
+| Item | Type | Impact | Mitigation / owner |
+|------|------|--------|--------------------|
+| τ_group = 0.45 lies in the 0.4–0.5 range explored on `spotify_90d` | process | Post-hoc on the main dataset | Fixed before E7; the synthetic corpus is the independent test; sensitivity reported |
+| Teacher labels are noisy | data | Bad cuts are learned | Verbatim check, owner spot-check, test split scored once, disagreement reported |
+| Embeddings barely register negation | model | Positive spans join complaint themes | Polarity student plus star rating (changes 9c, 10), measured on the test split |
+| Pass-2 themes depend on pass-1 labels | cost | A cold label cache changes the themes; a full cold rebuild costs about 2 × 70 calls | E9 is defined with a warm label cache; cache everything |
+| The mostly non-English theme `th_9c51ea59a7f91e91` has an ads label | model | One wrong group member | Report per-theme language share; a multilingual model is deferred |
+| One-text-per-call encoding is slower | performance | Cold embed perhaps 3–5× 86 s | Owner: slow is fine; step 1 measures it |
+
+## 7. Deferred follow-ups
+
+- A multilingual mean-pooled embedder (e.g. multilingual-e5-small), with its own E1/E2 re-run.
+- Cross-machine reproducibility: rounding reduces flips but cannot guarantee identical themes on
+  another BLAS.
+
+## 8. Definition of done
+
+- [ ] E9 passes and its record exists.
+- [ ] E7 passes on the style-variant corpus, and the owner has signed off the `spotify_90d` group list.
+- [ ] E8 passes, and its record lists the named no-cut cases and their outcomes.
+- [ ] The two-pass `run.json` with `topics` validates, and `/topics` serves offline.
+- [ ] E1, E2, E4 and E5 still pass, and SPEC-001 carries the change 15 amendments.
+
+## 9. Execution log
+
+| Date | Step | Result | Evidence |
+|------|------|--------|----------|
+| 2026-10-21 | Approval | DRAFT → LIVE (Hao Guo); Opus plan review CHANGES REQUIRED, fixed in place the same day | `index.md`; `docs/records/2026-10-21-owner-decisions.md` |

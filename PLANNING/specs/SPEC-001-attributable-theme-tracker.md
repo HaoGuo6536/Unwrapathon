@@ -560,6 +560,8 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-009 — COMPLETED 2026-10-21 — [archive/plans/PLAN-009-trust-run-artifact-api.md](../archive/plans/PLAN-009-trust-run-artifact-api.md)
 - PLAN-010 — LIVE — [plans/PLAN-010-insight-card-frontend.md](../plans/PLAN-010-insight-card-frontend.md)
 - PLAN-011 — LIVE — [plans/PLAN-011-event-build-and-demo.md](../plans/PLAN-011-event-build-and-demo.md)
+- PLAN-012 — LIVE — [plans/PLAN-012-theme-quality.md](../plans/PLAN-012-theme-quality.md)
+- PLAN-013 — LIVE — [plans/PLAN-013-gate-training-and-fgdn.md](../plans/PLAN-013-gate-training-and-fgdn.md)
 
 ## 7. History
 

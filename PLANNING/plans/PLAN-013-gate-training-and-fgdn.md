@@ -1,0 +1,142 @@
+---
+id: PLAN-013
+type: plan
+title: The gate is trained at real-data scale and an FGDN-style memory tracks theme drift
+status: LIVE
+created: 2026-10-21
+updated: 2026-10-21
+owner: Hao Guo
+specs: [SPEC-001]
+direction_ids: n/a
+supersedes: none
+superseded_by: none
+source: none
+evidence: none
+archived: none
+---
+
+# PLAN-013 — The gate is trained at real-data scale and an FGDN-style memory tracks theme drift
+
+> Status: LIVE since 2026-10-21 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S6.4: gate training, plus the optional real FGDN run, which the owner allowed on 2026-10-21. Also implements S6.2's optional centroid state and the E3 amendment approved on 2026-10-21. Builds on [PLAN-006](PLAN-006-temporal-gated-memory.md), whose E3 item this plan closes. Direction linkage n/a. See [../index.md](../index.md).
+
+## 1. Objective
+
+S6.4 has two halves.
+
+**Part A — train the gate.** The gate is trained at real-data scale and meets E3 as amended on
+2026-10-21:
+- recall and delay are measured on guard-eligible events, with all-event recall alongside;
+- Emerging fires at e ≥ 1 (2× baseline), matching the 2× labels.
+
+On `spotify_90d`, the memory stops freezing, the emerging score stays in range, and steady themes
+stop raising false Emerging flags.
+
+**Part B — an FGDN-style memory**, re-implemented by hand: a per-channel vector memory over each
+theme's per-bucket centroid that flags themes whose content is shifting.
+
+**Part C — the real FGDN (fine-grained gated decay network) layer.** It runs from a separate
+clone, under one AGENTS.md exception, and is compared with Part B.
+
+## 2. Starting point
+
+- **Gate:** `temporal/{gate,train,detector,signals,synthetic,stage}.py` (`7db9204`, `875e522`).
+  - Synthetic set: K = 50 themes, T = 120 daily buckets, N ≈ 590/day, Poisson counts, Zipf
+    shares (exponent 1.15) covering 50% of records.
+  - Held-out gate + head: recall 0.19 (0.33 on guard-eligible events), blip FPR 0, F1 0.317.
+  - The E3 record traces the shortfall to `e ≥ 2` needing about 3× base against 2× labels, and
+    to the `n ≥ 5` two-bucket guard.
+- **Real `spotify_90d`** (daily `temporal.json`):
+  - median N_t 409; 20 top-level themes (12 children are subsets); 24.7% of blocks unassigned;
+  - partial first and last buckets (0.65 and 0.34 days);
+  - `e` |z| > 4 in 6.1% of theme-buckets; retention > 0.99 in 56.1%;
+  - one steady ads theme flags on 24 days; replaying Oct 16 flags the widget theme (e = 13.1).
+- **FGDN reference:** UT-DOM `src/memory/fgdn/fgdn_core.py:199–1046`, `FGDNLayer`, a PyTorch
+  `nn.Module` with `write`, `read`, `forward` and state checkpoints, plus `decay_bias_init = 2.0`
+  (`fgdn_config.py:137`).
+  - **Known only through `gitnexus context FGDNLayer -r UT-DOM`.** Its exact tensor shapes are
+    `[assumed]` until the clone is read.
+  - **`torch` is not a dependency** of this repo.
+- **PLAN-012** changes theme ids and rounds embeddings. The synthetic work is independent; the
+  real checks re-run after PLAN-012 lands.
+
+## 3. Changes
+
+| # | Change | Files / symbols | Depends on |
+|---|--------|-----------------|------------|
+| 1 | **A — E3 amendment in code.** `Settings.emerging_threshold = 1.0`, replacing the hard-coded 2. The display multiple stays `e + 1`. `e3_verdicts` scores recall and delay on guard-eligible events and reports all-event recall. SPEC-001 E3 and S6.2 text amended, with a history row | `config.py`, `temporal/signals.py`, `temporal/detector.py`, `temporal/train.py`, SPEC-001 | — |
+| 2 | **A — Real-data profile.** `fit_profile()` measures, over top-level themes and full-coverage buckets only (≥ 0.9 days of data), using robust statistics (median and median absolute deviation, so an outlier day such as N = 1,441 does not dominate): the N_t median and weekly-cycle amplitude; jitter; K; base-share Zipf exponent and coverage; negative-binomial dispersion of counts around a 7-bucket rolling median `[assumed]`. Saved to `data/cache/gate/profile.json` with the source dataset and a hash | new `temporal/profile.py` | — |
+| 3 | **A — Profile-driven series.** `make_series(..., profile=None)`: with a profile, counts are negative-binomial and K, T, N and shares come from it; events and labels are unchanged. With no profile, output equals today's (seed-pinned test) | `temporal/synthetic.py` | 2 |
+| 4 | **A — Retrain and re-score.** `scripts/train_gate.py --profile`; train seed 1, held-out seed 2; the artifact records the profile hash. E3 is reported under the amended bar (the pass bar) and as originally written (context) | `scripts/train_gate.py`, `temporal/train.py` | 1, 3 |
+| 5 | **A — Real-data checks.** `temporal` stage meta adds the frozen fraction, the out-of-range fraction, and the flag-days of each top-level theme. Bars `[assumed]`:<br>- frozen < 10%;<br>- no e-range fallback;<br>- Oct 16 replay still flags the widget theme (identified by label);<br>- no top-level theme flags on more than 3 days outside Oct 14–18 | `temporal/stage.py` | 4 |
+| 6 | **B — Centroid series.** c_{i,t} is the re-normalised mean of a theme's member-block embeddings in bucket t (undefined when n < 5), centred on the mean of the first 14 buckets, so the series is causal after burn-in `[assumed]`. Written to `centroid_series.npz` | new `temporal/centroids.py` | — |
+| 7 | **B — Vector gate.**<br>- **Inputs:** f = S6.2's five features, plus δ_t = 1 − cos(c_t, m_{t−1}), 1 − cos(c_t, c_{t−1}) and log n_t.<br>- **Gate:** a = sigmoid(U V f + b), one per channel; rank 2; b starts at 2.0.<br>- **Memory:** m_t = a ⊙ m_{t−1} + (1 − a) ⊙ c_t; undefined buckets carry m forward.<br>- **Score:** p_t = sigmoid(k (δ_t − θ)). **Shifting** when p ≥ 0.5 in two consecutive defined buckets with n ≥ 5.<br>- **Training:** binary cross-entropy (BCE) on bucket labels, L-BFGS-B over about 1,170 parameters.<br>- **Citation comment:** `# Idea borrowed from UT-DOM src/memory/fgdn/fgdn_core.py (FGDNLayer, fine-grained per-channel decay) and fgdn_config.py:137 (decay_bias_init = 2.0); re-implemented, not imported.` | new `temporal/vector_gate.py` | 6 |
+| 8 | **B — Drift benchmark.** Timestamped series from PLAN-005's planted-topic templates (`tests/fixtures/synthetic_topics.py`):<br>- **Event types:** full drift to another topic; partial (30%) drift; within-topic drift between template subsets of one topic; one-bucket blips; controls.<br>- **Mixture:** ramps over 4–10 buckets.<br>- **Labels:** positive from the first bucket where the mixture reaches 50% of its target, until 2 buckets after the ramp ends. A hit lands in [ramp midpoint, midpoint + 2].<br>- **Baselines,** each with θ and k fitted by the same loss on seed 1: fixed-decay centroid EMA (a = 0.88); no memory (cosine to the previous bucket).<br>- **Splits:** train seed 1, held-out seed 2 | new `temporal/drift_synthetic.py`, `scripts/train_vector_gate.py` | 7 |
+| 9 | **B — Real readout.** `temporal.json` gains `drift: {delta, p, shifting}` per theme, plus, for each shifting theme, verbatim quotes from blocks near c_t and far from m_{t−1}. `run.json` and `/themes/{id}` carry them (optional schema fields). The frontend shows a "Shifting" tag (PLAN-010) | `temporal/stage.py`, `report/run_artifact.py`, `report/api.py` | 7, 8 |
+| 10 | **C — Rule change.** Add the owner-approved exception to AGENTS.md (wording in `docs/records/2026-10-21-owner-decisions.md`). Extend `tests/test_repo_rules.py`: this repo never imports or path-adds the clone or the runner | `AGENTS.md`, `tests/test_repo_rules.py` | — |
+| 11 | **C — Runner, outside both repositories:**<br>- **Clone:** `git clone` the reference repo read-only into `C:/Users/Hao Guo/Documents/CodingProjects/UT-DOM-fgdn-clone/`, record its commit, never edit it.<br>- **Runner:** `C:/Users/Hao Guo/Documents/CodingProjects/fgdn-runner/`, with its own virtual environment and a CPU `torch`. It imports `FGDNLayer` from the clone. Per theme it reads each bucket's centroid before writing it; novelty ν_t = 1 − cos(read(c_t), c_t).<br>- **Training:** a minimal readout (and the layer, if its interface allows) on the exported seed-1 benchmark.<br>- **Output:** scores for seed 2 and `spotify_90d` written to `fgdn_scores.npz`.<br>- **If `FGDNLayer` cannot be used this way,** record "not applicable" with the reason | outside this repo; this repo exports `drift_benchmark.npz` and `centroid_series.npz` | 6, 8, 10 |
+| 12 | **C — Comparison.** `temporal/fgdn_compare.py` reads only `fgdn_scores.npz` and scores it with change 8's metrics, next to Part B and the baselines | new `temporal/fgdn_compare.py` | 11 |
+| 13 | **Tests:**<br>- `test_profile_fit_recovers_generator`;<br>- `test_profile_none_is_unchanged`;<br>- `test_threshold_setting_drives_flags`;<br>- `test_vector_gate_is_causal`;<br>- `test_vector_gate_zero_rank_is_fixed_decay`;<br>- `test_drift_labels_follow_rule`;<br>- `test_no_clone_or_runner_import` | `tests/test_temporal.py`, `tests/test_drift.py`, `tests/test_repo_rules.py` | 1–12 |
+
+## 4. Sequence
+
+1. **E3 amendment.** Change 1; re-score the existing artifact under the amended bar for the
+   record. Commit.
+2. **Profile and retrain.** Changes 2–4; write
+   `docs/records/YYYY-MM-DD-eval-e3-temporal-gate-profiled.md`. If E3 passes, tick PLAN-006 §8
+   item 2 with this record. Commit.
+3. **Real checks.** Change 5 on `spotify_90d` and `spotify_6w`. Commit.
+4. **Drift benchmark.** Changes 6–8; score the held-out set once (E10). Commit.
+5. **Real readout.** Change 9; shifting themes go to the owner's batched sign-off. Commit.
+6. **Part C.** Change 10. Then change 11 (CPU `torch` from PyPI into the runner's virtual
+   environment only), then change 12. Commit this repo's side only.
+7. **Re-run after PLAN-012.** Repeat step 3 and step 5 once PLAN-012's two-pass themes exist.
+
+**GitNexus impact checks** before editing: `make_series`, `train_gate`, `train_detector`,
+`evaluate`, `e3_verdicts`, `detect`, `head_features`, `emerging_score` and the flag rules in
+`signals.py`, `_range_check`, `temporal.stage.run_stage`, `build_run` and `RunTheme`.
+
+## 5. Verification
+
+- **Tests:** `tests/test_temporal.py` stays green. The saved-artifact test is re-pinned to the
+  profiled artifact, and the unprofiled artifact keeps its own pin.
+- **E3, amended** (held-out seed 2): recall ≥ 0.9 and delay ≤ 1 bucket on guard-eligible events,
+  blip FPR ≤ 0.1, and the gate beats the EMA; all-event recall is reported.
+- **E10, drift, proposed** (held-out seed 2, bars `[assumed]`, fixed 2026-10-21):
+  - full-drift recall ≥ 0.8;
+  - partial-drift recall reported;
+  - blip false-alarm rate ≤ 0.1;
+  - hits within the window;
+  - F1 beats both baselines.
+- **Real data:** the change 5 checks pass, and the owner signs off the shifting themes.
+- **Fallback signal:** `meta.fallbacks` names an unprofiled gate, or a profile fitted on another
+  dataset.
+
+## 6. Risks and open questions
+
+| Item | Type | Impact | Mitigation / owner |
+|------|------|--------|--------------------|
+| E3 may still fail at real-data counts | result | PLAN-006 stays open | Report honestly; the owner decides any further amendment |
+| The profile is fitted on `spotify_90d` and then checked on it | process | Optimistic real checks | Synthetic held-out scoring stays the E3 test; `spotify_6w` is reported too |
+| Themes come from clustering the whole window | design | Content that drifts far forms or joins another theme, so Shifting only sees drift inside a theme | Stated in the E10 record; group-level drift deferred |
+| Per-bucket centroids are noisy at small n | data | False Shifting flags | n ≥ 5 guard, two-bucket rule, blips in the benchmark |
+| Real-data drift has no ground truth | evaluation | Only the owner's judgement | Evidence quotes shown; E10 stays synthetic |
+| `FGDNLayer` may not fit a per-bucket read/write use | technical | Part C has no result | Record "not applicable" with the reason |
+| `torch` download (about 200 MB) into the runner's environment | environment | Network and disk | Owner allowed Part C; this repo's `.venv` stays torch-free |
+
+## 7. Deferred follow-ups
+
+- Group-level drift over PLAN-012 topics.
+- Per-source profiles for Steam and YouTube once those datasets exist.
+
+## 8. Definition of done
+
+- [ ] The profiled gate artifact exists, E3 passes under the amended bar, and its record has both readings.
+- [ ] The change 5 real-data checks are recorded on `spotify_90d` and `spotify_6w`.
+- [ ] The E10 record has held-out numbers against both baselines, and the owner has signed off the shifting themes.
+- [ ] The Part C record holds the comparison table, or "not applicable" with the reason.
+
+## 9. Execution log
+
+| Date | Step | Result | Evidence |
+|------|------|--------|----------|
+| 2026-10-21 | Approval | DRAFT → LIVE (Hao Guo); Part C allowed from a separate checkout; E3 amendment (guard-eligible scope, e ≥ 1) approved; Opus plan review CHANGES REQUIRED, fixed in place | `index.md`; `docs/records/2026-10-21-owner-decisions.md` |

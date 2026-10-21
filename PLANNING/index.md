@@ -6,7 +6,8 @@
 
 All plans were approved LIVE by Hao Guo on 2026-10-20. Suggested order: PLAN-001 → PLAN-007 (parallel
 with PLAN-002) → PLAN-003 → PLAN-004 → PLAN-005 → PLAN-006 / PLAN-008 → PLAN-009 → PLAN-010;
-PLAN-011 sequences the whole build around the event.
+PLAN-011 sequences the whole build around the event. PLAN-012 (theme quality) and PLAN-013 (S6.4
+gate training and FGDN-style drift memory) were added on 2026-10-21 and approved LIVE by Hao Guo the same day.
 
 ## Live
 
@@ -14,8 +15,10 @@ PLAN-011 sequences the whole build around the event.
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-21 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-006 | plan | Per-theme gated memory flags emerging and fading themes | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-006-temporal-gated-memory.md |
-| PLAN-010 | plan | Judges browse verified insight cards and ask questions | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-010-insight-card-frontend.md |
+| PLAN-010 | plan | Judges browse verified insight cards and ask questions | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-010-insight-card-frontend.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
+| PLAN-012 | plan | Themes are distinct, mixed reviews count for each topic, and runs reproduce | LIVE | 2026-10-21 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-012-theme-quality.md |
+| PLAN-013 | plan | The gate is trained at real-data scale and an FGDN-style memory tracks theme drift | LIVE | 2026-10-21 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-013-gate-training-and-fgdn.md |
 
 ## Archived
 
