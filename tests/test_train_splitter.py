@@ -87,7 +87,7 @@ def test_star_join_mapping_and_failed_exclusion(tmp_path):
     content = trainer.teacher_boundaries.__globals__["normalise"](raw)
     start = raw.index("bad")
     record = NS(content=content, content_raw=raw, provenance=NS(external_id="external"))
-    points = [{"char_start": 0, "char_end": raw.index(". ") if ". " in raw else raw.index(".") + 1,
+    points = [{"char_start": 0, "char_end": raw.index(".") + 1,
                "span": raw[:raw.index(".") + 1], "polarity": "positive"},
               {"char_start": start, "char_end": len(raw), "span": raw[start:], "polarity": "negative"}]
     rows = [{"record_id": "r", "split": "train", "selection_half": "random", "status": "accepted", "points": points},
@@ -196,3 +196,112 @@ def test_interrupted_scoring_keeps_receipt_and_second_attempt_refuses(tmp_path, 
         trainer.score_test(args, params, {}, None, None, None, None, None)
     with pytest.raises(FileExistsError):
         trainer.score_test(args, params, {}, None, None, None, None, None)
+
+
+def test_fingerprint_covers_group_space_sources(tmp_path, monkeypatch):
+    (tmp_path / "embed_stats.json").write_text(json.dumps({"model_used": "fixture"}))
+    args = NS(input_dir=tmp_path, aspects_dir=tmp_path, ratings=tmp_path / "ratings.jsonl")
+    monkeypatch.setattr(trainer, "file_hash", lambda path: str(path))
+    sources = trainer.fingerprints(args)["source"]
+    required = {"src/unwrapathon/verify/verifier.py", "src/unwrapathon/ingest/spans.py",
+                "src/unwrapathon/themes/groups.py", "src/unwrapathon/group/__init__.py",
+                "src/unwrapathon/group/stage.py"}
+    assert required <= sources.keys()
+    for name in required:
+        monkeypatch.setattr(trainer, "file_hash", lambda path, name=name:
+                            "changed" if Path(path) == trainer.ROOT / name else str(path))
+        changed = trainer.fingerprints(args)["source"]
+        assert {key for key in sources if sources[key] != changed[key]} == {name}
+
+
+def test_polarity_only_labels_and_scores_use_same_mapped_boundaries():
+    raw = "Cafe\u0301  songs. more praise.\n bad crashes. still broken. mixedview"
+    starts = [0, raw.index("more"), raw.index("bad"), raw.index("still"), raw.index("view")]
+    points = [{"char_start": a, "char_end": b, "span": raw[a:b], "polarity": polarity}
+              for a, b, polarity in zip(starts, starts[1:] + [len(raw)],
+                                       ["positive", "positive", "negative", "negative", "mixed"], strict=True)]
+    content = trainer.teacher_boundaries.__globals__["normalise"](raw)
+    gaps = np.array(trainer.student_gaps(content, None))
+    features = GapFeatures(gaps, np.ones(len(gaps)), np.zeros(len(gaps)), np.zeros((len(gaps), 32)))
+    review = {"record_id": "r", "split": "train", "selection_half": "random", "content": content,
+              "points": points, "features": features, "boundaries": [], "labels": np.zeros(len(gaps))}
+    target, mapping = trainer.polarity_boundary_reviews([review], {"r": NS(content_raw=raw)})
+    assert mapping == {"teacher_boundaries": 2, "mapped_boundaries": 1, "unmapped_boundaries_excluded": 1}
+    assert target[0]["boundaries"] == [content.index("bad")]
+    indices = {q: i for i, (q, _) in enumerate(trainer.word_spans(content))}
+    expected = [int(abs(indices[q] - indices[content.index("bad")]) <= 1) for q in gaps]
+    np.testing.assert_array_equal(target[0]["labels"], expected)
+    probability = np.array([.9 if q == content.index("bad") else 0 for q in gaps])
+    counts, false, singles = trainer.diagnostic_score(target, [probability], .5, 0)
+    np.testing.assert_array_equal(counts, [1, 0, 0])
+    assert false == singles == 0  # Original multi-point review is NOT a calibration single.
+    assert review["boundaries"] == [] and target[0]["points"] is points
+    with pytest.raises(ValueError, match="TRAIN-only"):
+        trainer.polarity_boundary_reviews([review | {"split": "test"}], {})
+
+
+def test_nested_cv_fits_and_calibrates_only_inside_outer_fitting_folds(monkeypatch):
+    reviews = development_fixture()
+    fits, calibrations = [], []
+    actual_fit, actual_margin = trainer.fit_diagnostic, trainer.choose_margin
+
+    def fit(rows, *, balanced):
+        fits.append([r["record_id"] for r in rows])
+        assert balanced is False
+        return actual_fit(rows, balanced=balanced)
+
+    def margin(singles, grid, **kwargs):
+        calibrations.append([id(features) for _, features, _ in singles])
+        return actual_margin(singles, grid, **kwargs)
+
+    monkeypatch.setattr(trainer, "fit_diagnostic", fit)
+    monkeypatch.setattr(trainer, "choose_margin", margin)
+    result = trainer.diagnostic_cv(reviews, balanced=False, nested=True)
+    assert len(fits) == 25 and len(calibrations) == 145
+    by_id = {r["record_id"]: r for r in reviews}
+    for i, outer in enumerate(result["folds"]):
+        outer_ids = set(outer["fit_review_ids"])
+        assert outer_ids.isdisjoint(outer["held_review_ids"])
+        assert fits[i * 5 + 4] == outer["fit_review_ids"]
+        for j, inner in enumerate(outer["inner"]["folds"]):
+            assert set(inner["fit_review_ids"]).isdisjoint(inner["held_review_ids"])
+            assert set(inner["fit_review_ids"] + inner["held_review_ids"]) == outer_ids
+            assert fits[i * 5 + j] == inner["fit_review_ids"]
+        # Each threshold recalibrates on the corresponding INNER fitting singles.
+        for j, ids in enumerate(calibrations[i * 29:(i + 1) * 29]):
+            fitting_ids = (outer["inner"]["folds"][j % 4]["fit_review_ids"]
+                           if j < 28 else outer["fit_review_ids"])
+            expected = trainer.random_singles([by_id[rid] for rid in fitting_ids])
+            assert ids == [id(r["features"]) for r in expected]
+        curve = outer["inner"]["curve"]
+        assert [r["threshold"] for r in curve] == trainer.THRESHOLDS
+        assert outer["threshold"] == max(curve, key=lambda row: (row["f1"], -row["threshold"]))["threshold"]
+    assert sorted(rid for fold in result["folds"] for rid in fold["held_review_ids"]) == sorted(by_id)
+    with pytest.raises(ValueError, match="TRAIN-only"):
+        trainer.diagnostic_cv([reviews[0] | {"split": "test"}], balanced=False, nested=True)
+
+
+def test_attempt_one_artifacts_preserved_byte_for_byte(tmp_path):
+    original = {"params": b'{"features": {"version": "9bc_v1"}}\n', "development": b'{"m": 0.075}\n'}
+    for name, data in original.items():
+        (tmp_path / f"{name}.json").write_bytes(data)
+    trainer.preserve_attempt_one(tmp_path)
+    trainer.preserve_attempt_one(tmp_path)
+    for name, data in original.items():
+        assert (tmp_path / f"{name}_attempt1.json").read_bytes() == data
+    (tmp_path / "development.json").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="refusing to overwrite"):
+        trainer.preserve_attempt_one(tmp_path)
+
+
+def test_training_summary_excludes_test_rows_before_counting(tmp_path, monkeypatch):
+    rows = [{"split": "train", "record_id": "fitting"}, {"split": "test", "record_id": "held"}]
+    monkeypatch.setattr(trainer, "load_reviews", lambda *args: ([], {}))
+
+    def summary(selected, records):
+        assert selected == rows[:1]
+        raise RuntimeError("stop before measurement")
+
+    monkeypatch.setattr(trainer, "teacher_summary", summary)
+    with pytest.raises(RuntimeError, match="stop before measurement"):
+        trainer.train(NS(output_dir=tmp_path, ratings=None), {}, rows, {}, None, None)

@@ -281,13 +281,13 @@ def boundary_matrix(features: GapFeatures, pca: dict) -> np.ndarray:
     return np.column_stack((features.gains, features.similarities, projected))
 
 
-def fit_boundary(features: GapFeatures, labels: np.ndarray) -> dict:
+def fit_boundary(features: GapFeatures, labels: np.ndarray, *, balanced=True) -> dict:
     from sklearn.decomposition import PCA
 
     pca = PCA(n_components=32, svd_solver="full", whiten=False).fit(features.states)
     projection = {"mean": pca.mean_.tolist(), "components": pca.components_.tolist()}
     return {"pca": projection,
-            "logistic": _fit_logistic(boundary_matrix(features, projection), labels, balanced=True)}
+            "logistic": _fit_logistic(boundary_matrix(features, projection), labels, balanced=balanced)}
 
 
 def boundary_probabilities(features: GapFeatures, params: dict) -> np.ndarray:
@@ -303,7 +303,21 @@ def predict_polarity(vectors: np.ndarray, ratings: np.ndarray, params: dict) -> 
     return np.asarray(params["classes"])[probabilities.argmax(axis=1)]
 
 
-def choose_margin(single_reviews: list[tuple[np.ndarray, np.ndarray]], grid) -> tuple[float, list]:
+def select_offsets(content: str, features: GapFeatures, probability: np.ndarray,
+                   margin: float, *, threshold: float = .5) -> list[int]:
+    """Qualify first, then greedily suppress within two FULL word-list indices."""
+    eligible = np.flatnonzero((probability >= threshold) & (features.gains >= margin))
+    indices = {start: i for i, (start, _) in enumerate(word_spans(content))}
+    kept = []
+    for i in sorted(eligible, key=lambda i: (-probability[i], features.gaps[i])):
+        gap = int(features.gaps[i])
+        if all(abs(indices[gap] - indices[other]) > 2 for other in kept):
+            kept.append(gap)
+    return sorted(kept)
+
+
+def choose_margin(single_reviews: list[tuple[str, GapFeatures, np.ndarray]], grid,
+                  *, threshold: float = .5) -> tuple[float, list]:
     """Only callers with RANDOM/TRAIN single-point reviews may calibrate m."""
     if not single_reviews:
         raise ValueError("No random training single-point reviews for calibration")
@@ -312,8 +326,8 @@ def choose_margin(single_reviews: list[tuple[np.ndarray, np.ndarray]], grid) -> 
         raise ValueError("Margin grid must be nonempty and finite")
     curve = []
     for margin in values:
-        false = sum(bool(np.any((probability >= .5) & (gain >= margin)))
-                    for probability, gain in single_reviews)
+        false = sum(bool(select_offsets(content, features, probability, margin, threshold=threshold))
+                    for content, features, probability in single_reviews)
         curve.append({"m": margin, "false_splits": false, "reviews": len(single_reviews),
                       "rate": false / len(single_reviews)})
     for row in curve:
@@ -322,9 +336,9 @@ def choose_margin(single_reviews: list[tuple[np.ndarray, np.ndarray]], grid) -> 
     raise ValueError("No registered margin meets the false-split bar")
 
 
-def cut_offsets(features: GapFeatures, params: dict, margin: float) -> list[int]:
+def cut_offsets(content: str, features: GapFeatures, params: dict, margin: float) -> list[int]:
     probability = boundary_probabilities(features, params)
-    return features.gaps[(probability >= .5) & (features.gains >= margin)].tolist()
+    return select_offsets(content, features, probability, margin)
 
 
 def cut_parts(content: str, cuts: list[int]) -> list[dict]:

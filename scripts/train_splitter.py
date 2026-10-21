@@ -35,6 +35,7 @@ from unwrapathon.ingest.split import (
     fit_polarity,
     gap_features,
     predict_polarity,
+    select_offsets,
     student_gaps,
     teacher_boundaries,
     token_states,
@@ -51,13 +52,14 @@ GROUP_FILES = ("records.jsonl", "themes.jsonl", "labels.jsonl", "block_embedding
                "block_ids.txt", "embed_stats.json")
 POLARITIES = ("mixed", "negative", "neutral", "positive")
 GRID = [i / 40 for i in range(-80, 81)]
+THRESHOLDS = [i / 10 for i in range(3, 10)]  # Exploratory nested CV only.
 FEATURES = {
-    "version": "9bc_v1",
+    "version": "9bc_v2",
     "boundary": ["9a separate-half CLS different-group gain", "cosine of left/right token means",
                  "32 train-only full-SVD PCA components of first right-word token"],
     "polarity": "canonical raw teacher-span CLS plus review stars; mixed is a fourth class",
     "mapping": "normalise raw prefix/suffix; next-span start; reject non-word boundaries",
-    "cut": "every candidate with p >= 0.5 and gain >= m; no suppression",
+    "cut": "p >= 0.5 and gain >= m; greedy descending-p suppression within 2 words; earlier-offset ties",
     "margin": "smallest i/40, i=-80..80 with random/train single-point review FSR <= 0.05",
     "candidate": "9a top8; expand 16,32,all only if TRAIN oracle optimistic F1 < 0.7",
     "cv": "5 shuffled review-level KFold, seed42; fold-local PCA/scalers/LR/m",
@@ -87,15 +89,19 @@ def jsonl(path):
 
 def fingerprints(args):
     model = json.loads((args.input_dir / "embed_stats.json").read_text(encoding="utf-8"))["model_used"]
+    sources = ("src/unwrapathon/ingest/split.py", "scripts/train_splitter.py",
+               "src/unwrapathon/embed/model.py", "src/unwrapathon/ingest/normalise.py",
+               "src/unwrapathon/verify/verifier.py", "src/unwrapathon/ingest/spans.py",
+               "src/unwrapathon/themes/groups.py")
+    sources += tuple(path.relative_to(ROOT).as_posix()
+                     for path in sorted((ROOT / "src/unwrapathon/group").rglob("*.py")))
     return {"groups": {name: file_hash(args.input_dir / name) for name in GROUP_FILES},
             "teacher.jsonl": file_hash(args.aspects_dir / "teacher.jsonl"),
             "selection.jsonl": file_hash(args.aspects_dir / "selection.jsonl"),
             "ratings": file_hash(args.ratings), "model_name": model,
             "model_name_sha256": hashlib.sha256(model.encode("utf-8")).hexdigest(),
             "encoding_scheme": ENCODING_SCHEME,
-            "source": {name: file_hash(ROOT / name) for name in
-                       ("src/unwrapathon/ingest/split.py", "scripts/train_splitter.py",
-                        "src/unwrapathon/embed/model.py", "src/unwrapathon/ingest/normalise.py")}}
+            "source": {name: file_hash(ROOT / name) for name in sources}}
 
 
 class VectorMemo:
@@ -313,14 +319,17 @@ def random_singles(reviews):
     return [r for r in reviews if r["selection_half"] == "random" and len(r["points"]) == 1]
 
 
+def margin_inputs(reviews, boundary):
+    return [(r["content"], r["features"], boundary_probabilities(r["features"], boundary))
+            for r in random_singles(reviews)]
+
+
 def fit_models(reviews):
     if any(r["split"] != "train" for r in reviews):
         raise ValueError("Fitting is TRAIN-only")
     boundary = fit_boundary(merge_features(reviews), np.concatenate([r["labels"] for r in reviews]))
     polarity = fit_polarity(*polarity_data(reviews))
-    singles = [(boundary_probabilities(r["features"], boundary), r["features"].gains)
-               for r in random_singles(reviews)]
-    margin, curve = choose_margin(singles, GRID)
+    margin, curve = choose_margin(margin_inputs(reviews, boundary), GRID)
     return boundary, polarity, margin, curve
 
 
@@ -336,9 +345,9 @@ def evaluate(reviews, boundary, polarity, margin):
     false, singles, outcomes = 0, 0, []
     for review in reviews:
         features = review["features"]
-        cuts = cut_offsets(features, boundary, margin)
+        cuts = cut_offsets(review["content"], features, boundary, margin)
         counts += boundary_counts(review["content"], cuts, review["boundaries"])
-        raw_cuts = features.gaps[boundary_probabilities(features, boundary) >= .5].tolist()
+        raw_cuts = cut_offsets(review["content"], features, boundary, -np.inf)
         ungated += boundary_counts(review["content"], raw_cuts, review["boundaries"])
         if review["selection_half"] == "random" and len(review["points"]) == 1:
             singles += 1
@@ -377,6 +386,122 @@ def cross_validate(reviews):
             "polarity_macro_f1": float(f1_score(truths, predictions, labels=POLARITIES, average="macro", zero_division=0)),
             "false_splits": false, "single_reviews": singles, "false_split_rate": false / singles,
             "folds": folds}
+
+
+def polarity_boundary_reviews(reviews, records):
+    """Diagnostic target only; preserve original points for the single-review gate."""
+    relabelled, excluded, total = [], 0, 0
+    for review in reviews:
+        if review["split"] != "train":
+            raise ValueError("Diagnostics are TRAIN-only")
+        raw = records[review["record_id"]].content_raw
+        boundaries = []
+        for left, right in zip(review["points"], review["points"][1:]):
+            if left["polarity"] != right["polarity"]:
+                mapped, missing = teacher_boundaries(raw, review["content"], [left, right])
+                boundaries.extend(mapped)
+                excluded += missing
+                total += 1
+        indices = {q: i for i, (q, _) in enumerate(word_spans(review["content"]))}
+        labels = np.array([int(any(abs(indices[q] - indices[b]) <= 1 for b in boundaries))
+                           for q in review["features"].gaps])
+        relabelled.append(review | {"boundaries": boundaries, "labels": labels})
+    return relabelled, {"teacher_boundaries": total, "mapped_boundaries": total - excluded,
+                        "unmapped_boundaries_excluded": excluded}
+
+
+def fit_diagnostic(reviews, *, balanced):
+    if any(r["split"] != "train" for r in reviews):
+        raise ValueError("Diagnostics are TRAIN-only")
+    return fit_boundary(merge_features(reviews), np.concatenate([r["labels"] for r in reviews]),
+                        balanced=balanced)
+
+
+def diagnostic_score(reviews, probabilities, threshold, margin):
+    counts = np.zeros(3, dtype=int)
+    false, singles = 0, 0
+    for review, probability in zip(reviews, probabilities, strict=True):
+        cuts = select_offsets(review["content"], review["features"], probability, margin, threshold=threshold)
+        counts += boundary_counts(review["content"], cuts, review["boundaries"])
+        if review["selection_half"] == "random" and len(review["points"]) == 1:
+            singles += 1
+            false += bool(cuts)
+    return counts, false, singles
+
+
+def nested_threshold(reviews):
+    """Four inner folds; outer-held reviews never reach this function."""
+    cached, folds = [], []
+    for train, valid in KFold(4, shuffle=True, random_state=42).split(reviews):
+        fitting, held = [reviews[i] for i in train], [reviews[i] for i in valid]
+        boundary = fit_diagnostic(fitting, balanced=False)
+        cached.append((margin_inputs(fitting, boundary), held,
+                       [boundary_probabilities(r["features"], boundary) for r in held]))
+        folds.append({"fit_review_ids": [r["record_id"] for r in fitting],
+                      "held_review_ids": [r["record_id"] for r in held]})
+    curve = []
+    for threshold in THRESHOLDS:
+        counts = np.zeros(3, dtype=int)
+        margins = []
+        for singles, held, probabilities in cached:
+            margin, _ = choose_margin(singles, GRID, threshold=threshold)
+            counts += diagnostic_score(held, probabilities, threshold, margin)[0]
+            margins.append(margin)
+        curve.append({"threshold": threshold, "margins": margins, **counts_metrics(counts)})
+    chosen = max(curve, key=lambda row: (row["f1"], -row["threshold"]))["threshold"]
+    return chosen, {"folds": folds, "curve": curve}
+
+
+def diagnostic_cv(reviews, *, balanced, nested):
+    if any(r["split"] != "train" for r in reviews):
+        raise ValueError("Diagnostics are TRAIN-only")
+    counts = np.zeros(3, dtype=int)
+    false, singles, folds = 0, 0, []
+    for train, valid in KFold(5, shuffle=True, random_state=42).split(reviews):
+        fitting, held = [reviews[i] for i in train], [reviews[i] for i in valid]
+        threshold, inner = nested_threshold(fitting) if nested else (.5, None)
+        boundary = fit_diagnostic(fitting, balanced=balanced)
+        margin, _ = choose_margin(margin_inputs(fitting, boundary), GRID, threshold=threshold)
+        result, fp, n = diagnostic_score(
+            held, [boundary_probabilities(r["features"], boundary) for r in held], threshold, margin)
+        counts += result
+        false += fp
+        singles += n
+        folds.append({"fit_review_ids": [r["record_id"] for r in fitting],
+                      "held_review_ids": [r["record_id"] for r in held], "threshold": threshold,
+                      "m": margin, "inner": inner, "boundary": counts_metrics(result),
+                      "false_splits": fp, "single_reviews": n})
+    return {"boundary": counts_metrics(counts), "false_splits": false, "single_reviews": singles,
+            "false_split_rate": false / singles if singles else None, "folds": folds}
+
+
+def owner_diagnostics(reviews, records):
+    polarity_only, mapping = polarity_boundary_reviews(reviews, records)
+    results = {"kind": "exploratory TRAIN CV, not the registered rule", "polarity_mapping": mapping,
+               "false_split_population": "original random-half single-point reviews", "variants": {}}
+    for name, target, balanced, nested in (
+            ("a_unweighted_nested", reviews, False, True),
+            ("b_polarity_change", polarity_only, True, False),
+            ("c_polarity_change_unweighted_nested", polarity_only, False, True)):
+        result = diagnostic_cv(target, balanced=balanced, nested=nested)
+        results["variants"][name] = result
+        print(f"diagnostic {name}: " + json.dumps({k: v for k, v in result.items() if k != "folds"}), flush=True)
+    return results
+
+
+def preserve_attempt_one(output):
+    path = output / "params.json"
+    if not path.exists() or json.loads(path.read_text(encoding="utf-8"))["features"]["version"] != "9bc_v1":
+        return
+    for name in ("params", "development"):
+        original = (output / f"{name}.json").read_bytes()
+        target = output / f"{name}_attempt1.json"
+        if target.exists():
+            if target.read_bytes() != original:
+                raise ValueError("Attempt-1 archive differs; refusing to overwrite history")
+        else:
+            with target.open("xb") as stream:
+                stream.write(original)
 
 
 def claim_test_receipt(output, payload):
@@ -433,7 +558,7 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
     for case in cases:
         features = gap_features(case["content"], memo, space, token_states(case["content"], memo.embedder),
                                 params["candidate_limit"])
-        cuts = cut_offsets(features, params["boundary"], params["m"])
+        cuts = cut_offsets(case["content"], features, params["boundary"], params["m"])
         hit, extras, _ = boundary_counts(case["content"], cuts, [case["join"]])
         case.update(cuts=cuts, hit=bool(hit), extra_cuts=extras)
     synthetic = {}
@@ -444,7 +569,7 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
     named = []
     for text, expected_cut in NAMED:
         features = gap_features(text, memo, space, token_states(text, memo.embedder), params["candidate_limit"])
-        cuts = cut_offsets(features, params["boundary"], params["m"])
+        cuts = cut_offsets(text, features, params["boundary"], params["m"])
         named.append({"content": text, "cuts": cuts, "parts": cut_parts(text, cuts),
                       "expected_cut": expected_cut, "passed": bool(cuts) == expected_cut})
     result.update(mapping=mapping, synthetic=synthetic, generator=generator, synthetic_cases=cases,
@@ -456,13 +581,15 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
 
 
 def train(args, identity, rows, records, memo, space):
+    preserve_attempt_one(args.output_dir)
     reviews, mapping = load_reviews(rows, records, args.ratings, "train")
-    summary = teacher_summary(rows, records)
-    print("Teacher counts: " + json.dumps(summary), flush=True)
+    summary = teacher_summary([r for r in rows if r["split"] == "train"], records) | {"scope": "TRAIN only"}
+    print("TRAIN teacher counts: " + json.dumps(summary), flush=True)
     print("TRAIN mapping and balance: " + json.dumps(mapping), flush=True)
     limit, ceilings = register_candidates(reviews, identity, args.output_dir)
     examples, token_passes = extract(reviews, memo, space, limit, identity, args.output_dir)
     development = cross_validate(examples)
+    diagnostics = owner_diagnostics(examples, records)
     boundary, polarity, margin, curve = fit_models(examples)
     fitted = evaluate(examples, boundary, polarity, margin)
     baseline = args.output_dir / "pre_rebuild_groups.json"
@@ -477,7 +604,8 @@ def train(args, identity, rows, records, memo, space):
               "boundary": boundary, "polarity": polarity,
               "group_space": {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
                               "group_ids": list(space.group_ids)}}
-    stats = {"kind": "development, NOT E8", "teacher": summary, "train": mapping,
+    stats = {"kind": "development, NOT E8", "attempt": 2, "identity": identity,
+             "teacher": summary, "train": mapping, "diagnostics": diagnostics,
              "oracle": ceilings, "candidate_limit": limit, "m": margin,
              "cv": development, "train_false_splits": fitted["false_splits"],
              "train_single_reviews": fitted["single_reviews"], "train_false_split_rate": fitted["false_split_rate"],
@@ -489,7 +617,7 @@ def train(args, identity, rows, records, memo, space):
         raise ValueError("Inputs changed during training; params not published")
     write_json_atomic(args.output_dir / "params.json", params)
     write_json_atomic(args.output_dir / "development.json", stats)
-    printable = {k: v for k, v in stats.items() if k not in {"margin_curve", "cv"}}
+    printable = {k: v for k, v in stats.items() if k not in {"margin_curve", "cv", "diagnostics", "identity"}}
     printable["cv"] = {k: v for k, v in development.items() if k != "folds"}
     print(json.dumps(printable, indent=2), flush=True)
 
