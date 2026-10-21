@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 
@@ -13,7 +14,14 @@ from unwrapathon.contracts import EvidenceRecord, TemporalState, Theme
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
 from unwrapathon.temporal.buckets import Buckets, bucketise
-from unwrapathon.temporal.detector import DetectorOutput, detect, head_features
+from unwrapathon.temporal.detector import (
+    SCALE_FREE_NAMES,
+    DetectorOutput,
+    DetectorParams,
+    detect,
+    features_for_params,
+    load_detector_params,
+)
 from unwrapathon.temporal.gate import GateParams, run_gate
 from unwrapathon.temporal.readout import emerging_list, rank_scores
 
@@ -21,15 +29,16 @@ logger = get_logger(__name__)
 FEATURE_NAMES = ["x", "previous_s", "e", "log1p_N", "gap"]
 
 
-def _load_params(settings: Settings) -> tuple[GateParams, str, int | None]:
-    target = paths.cache_dir("gate") / "gate_params.json"
+def _load_params(settings: Settings, artifact: Path | None = None) -> tuple[GateParams, str, int | None]:
+    # No automatic deployment: the default remains the historical artifact path.
+    target = artifact if artifact is not None else paths.cache_dir("gate") / "gate_params.json"
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise TypeError("gate artifact must be a JSON object")
         generator = payload.get("generator")
         trained_days = generator.get("bucket_days") if isinstance(generator, dict) else None
-        return GateParams.from_dict(payload), "trained", trained_days
+        return load_detector_params(payload), "trained", trained_days
     except FileNotFoundError:
         detail = "untrained, EMA-equivalent"
     except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
@@ -43,14 +52,18 @@ def _range_check(
 ) -> dict[str, Any] | None:
     if params.head is None:
         return None
-    features = head_features(run_gate(buckets.n, buckets.N, params, settings), buckets.n, buckets.N)
+    features = features_for_params(run_gate(buckets.n, buckets.N, params, settings),
+                                   buckets.n, buckets.N, params)
+    names = SCALE_FREE_NAMES.copy() if isinstance(params, DetectorParams) else FEATURE_NAMES
+    if isinstance(params, DetectorParams) and params.feature_version == 2:
+        names[-1] = "previous_log_ratio"
     abs_z = np.abs((features - params.head.mu) / params.head.sigma)
     fractions = (abs_z > 4).mean(axis=(0, 1))
-    outside = [name for name, fraction in zip(FEATURE_NAMES, fractions, strict=True) if fraction > 0.05]
+    outside = [name for name, fraction in zip(names, fractions, strict=True) if fraction > 0.05]
     if outside:
         log_fallback(logger, "temporal gate", f"{', '.join(outside)} outside the synthetic training "
                      "range (|z| > 4 in more than 5% of theme-buckets); outputs unchanged")
-    return {"names": FEATURE_NAMES.copy(), "frac_abs_z_gt_4": fractions.tolist(),
+    return {"names": names.copy(), "frac_abs_z_gt_4": fractions.tolist(),
             "max_abs_z": abs_z.max(axis=(0, 1)).tolist()}
 
 

@@ -31,7 +31,7 @@ def test_settings_match_spec() -> None:
         "max_rounds": 5, "churn_stop": 0.01, "min_records": 10,
         "bucket_days": {"reddit": 1, "youtube": 1, "app_store": 1, "twitter_support": 1,
                         "steam": 1},
-        "gate_bias_init": 2.0, "ema_alpha": 0.12, "emerging_ratio": 2.0,
+        "gate_bias_init": 2.0, "ema_alpha": 0.12, "emerging_threshold": 1.0,
         "emerging_min_n": 5, "emerging_persist": 2, "fading_frac": 0.25,
         "readout_lambda": 0.5, "eps": 1e-3,
         "label_model": "claude-opus-5-5", "label_bulk_model": "claude-haiku-5-5",

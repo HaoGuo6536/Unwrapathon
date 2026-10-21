@@ -27,7 +27,7 @@ def emerging_flags(e: ArrayLike, n: ArrayLike, settings: Settings | None = None)
     """True only after persist consecutive qualifying buckets, including current.
 
     Gate/EMA pass e; the z-score baseline passes z. Both score and n must pass
-    at EACH bucket; insufficient history never qualifies. Defaults: e>=2, n>=5,
+    at EACH bucket; insufficient history never qualifies. Defaults: e>=1, n>=5,
     persist=2. Settings overrides use the same rule for every method.
     """
     settings = settings if settings is not None else Settings()
@@ -35,7 +35,7 @@ def emerging_flags(e: ArrayLike, n: ArrayLike, settings: Settings | None = None)
     persist = settings.emerging_persist
     if e.shape != n.shape or np.any(n < 0) or persist < 1:
         raise ValueError("matching e/n, nonnegative counts, positive persistence required")
-    return persist_flags((e >= settings.emerging_ratio) & (n >= settings.emerging_min_n), persist)
+    return persist_flags((e >= settings.emerging_threshold) & (n >= settings.emerging_min_n), persist)
 
 
 def persist_flags(qualified: NDArray[np.bool_], persist: int) -> NDArray[np.bool_]:

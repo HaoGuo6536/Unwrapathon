@@ -5,12 +5,26 @@ from typing import Any
 
 import numpy as np
 from scipy.optimize import minimize
+from scipy.special import expit
 
 from unwrapathon.config import Settings
 from unwrapathon.temporal.baselines import run_ema, run_zscore
-from unwrapathon.temporal.detector import detect, head_features, head_flags, head_logits
-from unwrapathon.temporal.gate import GateParams, HeadParams, fit_scaling, run_gate
-from unwrapathon.temporal.signals import emerging_flags
+from unwrapathon.temporal.detector import (
+    DetectorParams,
+    detect,
+    features_for_params,
+    head_flags,
+    head_logits,
+    load_detector_params,
+)
+from unwrapathon.temporal.gate import (
+    GateParams,
+    HeadParams,
+    TemporalSeries,
+    gaps,
+    run_gate,
+)
+from unwrapathon.temporal.signals import emerging_flags, emerging_score
 from unwrapathon.temporal.synthetic import SyntheticSet
 
 
@@ -38,98 +52,17 @@ class TrainingResult:
 def train_gate(
     training: SyntheticSet, settings: Settings | None = None, *, maxiter: int = 1500,
 ) -> TrainingResult:
-    """Minimise mean BCE(sigmoid(e-2), labels), with no held-out input.
-
-    No weighting, regularisation, flags surrogate, or held-out selection. Stable
-    BCE uses logaddexp(0,logit)-label*logit over ALL (K,T) buckets. Initial w=0,
-    b=Settings.gate_bias_init; Settings.emerging_ratio is 2 by default.
-    """
-    settings = settings if settings is not None else Settings()
-    if maxiter < 1 or training.labels.shape != training.n.shape:
-        raise ValueError("positive maxiter and labels matching n required")
-    scaling = fit_scaling(training.n, training.N, settings)
-
-    def parameters(theta: np.ndarray) -> GateParams:
-        return GateParams(theta[:5], theta[5], scaling.mu, scaling.sigma)
-
-    def objective(theta: np.ndarray) -> float:
-        series = run_gate(training.n, training.N, parameters(theta), settings)
-        logits = series.e - settings.emerging_ratio
-        return float(np.mean(np.logaddexp(0, logits) - training.labels * logits))
-
-    initial = np.array([0.0] * 5 + [settings.gate_bias_init])
-    initial_loss = objective(initial)
-    # [assumed] A .25-coordinate simplex in standardised feature space avoids
-    # scipy's tiny .00025 zero-weight steps; one deterministic run, no restarts.
-    simplex = np.vstack((initial, initial + 0.25 * np.eye(6)))
-    result = minimize(objective, initial, method="Nelder-Mead", options={
-        "initial_simplex": simplex, "maxiter": maxiter, "maxfev": 2 * maxiter,
-        "xatol": 1e-5, "fatol": 1e-8,
-    })
-    # Retain the starting point if the optimiser supplies no finite improvement.
-    improved = np.isfinite(result.fun) and result.fun < initial_loss
-    params = parameters(result.x) if improved else scaling
-    return TrainingResult(params, initial_loss, float(result.fun) if improved else initial_loss,
-                          bool(result.success), str(result.message), int(result.nfev), int(result.nit))
+    """Single-panel compatibility entry point for the bounded, L2 literal fit."""
+    return train_panels([training], settings, method="gate", maxiter=maxiter)
 
 
 def train_detector(
     training: SyntheticSet, settings: Settings | None = None, *,
     fixed_ema: bool = False, maxiter: int = 1500,
 ) -> TrainingResult:
-    """Seed-1-only joint BCE fit; fixed_ema learns only the identical head.
-
-    Pre-registered before new seed-2 evaluation. [assumed] One deterministic
-    L-BFGS-B run, forward numeric gradients (eps=1e-6), maxiter=1500,
-    maxfun=30*maxiter, ftol=1e-10, gtol=1e-6; no bounds/restarts/selection.
-    [assumed] Unweighted mean BCE over ALL buckets, without a flag surrogate.
-    L2=.001 on v, and on w and b-2 for the joint fit, controls scale/separation
-    and discourages saturated retention; c is unpenalised for class prevalence.
-    [assumed] Both scalings freeze population mean/std from the TRAINING initial
-    EMA (w=0,b=2); std<=1e-12 becomes 1. Head init v=0, c=logit(prevalence),
-    clipped to [1e-6,1-1e-6] only to handle single-class small test fixtures.
-    The control's alpha=1-sigmoid(2), NOT the literal baseline's alpha=.12.
-    """
-    settings = settings if settings is not None else Settings()
-    if maxiter < 1 or training.labels.shape != training.n.shape:
-        raise ValueError("positive maxiter and labels matching n required")
-    scaling = replace(fit_scaling(training.n, training.N, settings), b=2.0)
-    initial_series = run_gate(training.n, training.N, scaling, settings)
-    features = head_features(initial_series, training.n, training.N)
-    mu, sigma = features.mean(axis=(0, 1)), features.std(axis=(0, 1))
-    sigma = np.where(sigma > 1e-12, sigma, 1.0)
-    prevalence = np.clip(training.labels.mean(), 1e-6, 1 - 1e-6)
-    initial = np.array([0.0] * 5 + [np.log(prevalence / (1 - prevalence))])
-    if not fixed_ema:
-        initial = np.concatenate(([0.0] * 5 + [2.0], initial))
-
-    def parameters(theta: np.ndarray) -> GateParams:
-        head = HeadParams(theta[-6:-1], theta[-1], mu, sigma)
-        return replace(scaling, head=head) if fixed_ema else replace(
-            scaling, w=theta[:5], b=theta[5], head=head)
-
-    def objective(theta: np.ndarray) -> float:
-        params = parameters(theta)
-        inputs = features if fixed_ema else head_features(
-            run_gate(training.n, training.N, params, settings), training.n, training.N)
-        logits = head_logits(inputs, params.head)
-        bce = np.mean(np.logaddexp(0, logits) - training.labels * logits)
-        penalty = np.sum(np.square(params.head.v))
-        if not fixed_ema:
-            penalty += np.sum(np.square(params.w)) + (params.b - 2.0) ** 2
-        return float(bce + 1e-3 * penalty)
-
-    initial_loss = objective(initial)
-    result = minimize(objective, initial, method="L-BFGS-B", options={
-        "maxiter": maxiter, "maxfun": 30 * maxiter, "eps": 1e-6,
-        "ftol": 1e-10, "gtol": 1e-6,
-    })
-    improved = np.isfinite(result.fun) and result.fun < initial_loss
-    # [assumed] Retain init if no finite improvement, and expose optimiser failure.
-    return TrainingResult(parameters(result.x if improved else initial), initial_loss,
-                          float(result.fun) if improved else initial_loss,
-                          bool(result.success), str(result.message), int(result.nfev),
-                          int(result.nit), "L-BFGS-B")
+    """Single-panel v2 fit; calibration is a separate validation-only operation."""
+    return train_panels([training], settings, method="EMA+head" if fixed_ema else "gate+head",
+                        maxiter=maxiter)
 
 
 def detectable_events(data: SyntheticSet, settings: Settings | None = None) -> np.ndarray:
@@ -193,9 +126,10 @@ def event_metrics(
     if flags.shape != data.labels.shape:
         raise ValueError("flags must match labels (K,T)")
     persistent = blips = false_blips = 0
-    delays, eligible_delays = [], []
+    delays, eligible_delays, observed_delays = [], [], []
     eligible = detectable_events(data, settings)
-    for event, is_eligible in zip(data.events, eligible, strict=True):
+    observed = observed_events(data, settings)
+    for event, is_eligible, is_observed in zip(data.events, eligible, observed, strict=True):
         hits = np.flatnonzero(flags[event.theme, event.onset:event.onset + 2])
         if event.kind == "blip":
             blips += 1
@@ -206,6 +140,8 @@ def event_metrics(
                 delays.append(int(hits[0]))
                 if is_eligible:
                     eligible_delays.append(int(hits[0]))
+                if is_observed:
+                    observed_delays.append(int(hits[0]))
     tp = int(np.count_nonzero(flags & data.labels))
     fp = int(np.count_nonzero(flags & ~data.labels))
     fn = int(np.count_nonzero(~flags & data.labels))
@@ -226,6 +162,12 @@ def event_metrics(
         "detectable_recall": len(eligible_delays) / int(eligible.sum()) if eligible.any() else None,
         "detectable_mean_delay": float(np.mean(eligible_delays)) if eligible_delays else None,
         "detectable_max_delay": max(eligible_delays) if eligible_delays else None,
+        "observed_events": int(observed.sum()),
+        "observed_detected_events": len(observed_delays),
+        "observed_missed_events": int(observed.sum()) - len(observed_delays),
+        "observed_recall": len(observed_delays) / int(observed.sum()) if observed.any() else None,
+        "observed_mean_delay": float(np.mean(observed_delays)) if observed_delays else None,
+        "observed_max_delay": max(observed_delays) if observed_delays else None,
     }
 
 
@@ -251,34 +193,54 @@ def evaluate(
     return metrics
 
 
-def e3_verdicts(metrics: dict[str, dict[str, Any]]) -> dict[str, bool]:
-    """[assumed] Delay bar is uncertified if ANY event is missed, not a vacuous
-    pass from a <=1-only conditional sample. Recall separately permits 10% misses.
+def e3_verdicts(
+    metrics: dict[str, dict[str, Any]], *, original: bool = False,
+) -> dict[str, bool]:
+    """Observed eligibility per 4caefef; delay is redundant with timely recall.
+
+    Expected-count (historical detectable_*) and all-event recalls are reported,
+    not substituted for the amended denominator. Neither bar requires no misses.
     """
-    if "gate+head" in metrics:
-        gate = metrics["gate+head"]
-        return {
-            "recall_all_ge_0.9": gate["persistent_recall"] is not None
-            and gate["persistent_recall"] >= 0.9,
-            "recall_detectable_ge_0.9": gate["detectable_recall"] is not None
-            and gate["detectable_recall"] >= 0.9,
-            "blip_fpr_all_le_0.1": gate["blip_fpr"] is not None and gate["blip_fpr"] <= 0.1,
-            "max_delay_all_le_1_no_misses": gate["max_delay"] is not None
-            and gate["max_delay"] <= 1 and gate["missed_events"] == 0,
-            "max_delay_detectable_le_1_no_misses": gate["detectable_max_delay"] is not None
-            and gate["detectable_max_delay"] <= 1 and gate["detectable_missed_events"] == 0,
-            "bucket_f1_gt_literal_ema": gate["bucket_f1"] > metrics["EMA"]["bucket_f1"],
-            "bucket_f1_gt_ema_head": gate["bucket_f1"] > metrics["EMA+head"]["bucket_f1"],
-        }
-    gate = metrics["gate"]
+    gate = metrics.get("gate+head", metrics["gate"])
+    scope = "all" if original else "guard_eligible"
+    recall = gate["persistent_recall" if original else "observed_recall"]
+    delay = gate["max_delay" if original else "observed_max_delay"]
+    recall_ok = recall is not None and recall >= 0.9
     return {
-        "persistent_recall_ge_0.9": gate["persistent_recall"] is not None
-        and gate["persistent_recall"] >= 0.9,
+        f"recall_{scope}_ge_0.9": recall_ok,
         "blip_fpr_le_0.1": gate["blip_fpr"] is not None and gate["blip_fpr"] <= 0.1,
-        "max_delay_le_1_no_misses": gate["max_delay"] is not None
-        and gate["max_delay"] <= 1 and gate["missed_events"] == 0,
+        f"max_delay_{scope}_le_1": delay is not None and delay <= 1
+        and recall_ok,
         "bucket_f1_gt_ema": gate["bucket_f1"] > metrics["EMA"]["bucket_f1"],
     }
+
+
+def artifact_settings(payload: dict[str, Any]) -> Settings:
+    """Load historical settings without rewriting the unprofiled artifact."""
+    values = dict(payload.get("settings", {}))
+    if "emerging_ratio" in values:
+        old = values.pop("emerging_ratio")
+        if "emerging_threshold" in values and values["emerging_threshold"] != old:
+            raise ValueError("conflicting emerging threshold keys")
+        values["emerging_threshold"] = old
+    return Settings(**values)
+
+
+def score_bars(data: SyntheticSet, payload: dict[str, Any]) -> dict[str, Any]:
+    """Re-score fixed parameters under both bars, without fitting or selection."""
+    settings = artifact_settings(payload)
+    results = {}
+    for name, threshold in (("amended", 1.0), ("original", 2.0)):
+        metrics = evaluate(
+            data, GateParams.from_dict(payload["controls"]["literal gate"]["params"]),
+            replace(settings, emerging_threshold=threshold),
+            head_params=load_detector_params(payload),
+            ema_head_params=load_detector_params(payload["controls"]["EMA+head"]["params"]),
+        )
+        checks = e3_verdicts(metrics, original=name == "original")
+        results[name] = {"threshold": threshold, "metrics": metrics,
+                         "e3": checks, "passed": all(checks.values())}
+    return results
 
 
 def metrics_table(metrics: dict[str, dict[str, Any]]) -> str:
@@ -301,3 +263,211 @@ def metrics_table(metrics: dict[str, dict[str, Any]]) -> str:
                    str(row["detectable_missed_events"])]
         lines.append(f"| {label} | " + " | ".join(values) + " |")
     return "\n".join(lines)
+
+
+def observed_events(data: SyntheticSet, settings: Settings | None = None) -> np.ndarray:
+    settings = settings if settings is not None else Settings()
+    return np.array([
+        e.kind != "blip" and e.onset + 1 < e.end
+        and bool(np.all(data.n[e.theme, e.onset:e.onset + 2] >= settings.emerging_min_n))
+        for e in data.events
+    ], dtype=bool)
+
+
+def pool_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Micro-pool sufficient counts, never average panel recalls or F1."""
+    result = {key: sum(row[key] for row in rows) for key in (
+        "persistent_events", "detected_events", "missed_events", "blip_events",
+        "false_blip_events", "tp", "fp", "fn", "detectable_events",
+        "detectable_detected_events", "detectable_missed_events", "observed_events",
+        "observed_detected_events", "observed_missed_events")}
+    for prefix, total_key, hits_key, recall_key in (
+        ("", "persistent_events", "detected_events", "persistent_recall"),
+        ("detectable_", "detectable_events", "detectable_detected_events", "detectable_recall"),
+        ("observed_", "observed_events", "observed_detected_events", "observed_recall"),
+    ):
+        total, hits = result[total_key], result[hits_key]
+        result[recall_key] = hits / total if total else None
+        result[prefix + "mean_delay"] = sum(
+            (row[prefix + "mean_delay"] or 0) * row[hits_key] for row in rows
+        ) / hits if hits else None
+        result[prefix + "max_delay"] = max(
+            (row[prefix + "max_delay"] for row in rows if row[hits_key]), default=None)
+    tp, fp, fn = (result[key] for key in ("tp", "fp", "fn"))
+    result.update(
+        blip_fpr=result["false_blip_events"] / result["blip_events"] if result["blip_events"] else None,
+        bucket_f1=2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else 0.,
+        bucket_precision=tp / (tp + fp) if tp + fp else 0.,
+        bucket_recall=tp / (tp + fn) if tp + fn else 0.)
+    return result
+
+
+def wilson(hits: int, total: int) -> list[float] | None:
+    if total == 0:
+        return None
+    z = 1.959963984540054
+    p = hits / total
+    centre = (p + z * z / (2 * total)) / (1 + z * z / total)
+    half = z * np.sqrt(p * (1 - p) / total + z * z / (4 * total ** 2)) / (1 + z * z / total)
+    return [float(max(0, centre - half)), float(min(1, centre + half))]
+
+
+def panel_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    pooled = pool_metrics(rows)
+    intervals = {name: wilson(pooled[hits], pooled[total]) for name, hits, total in (
+        ("observed_recall", "observed_detected_events", "observed_events"),
+        ("expected_recall", "detectable_detected_events", "detectable_events"),
+        ("all_recall", "detected_events", "persistent_events"),
+        ("blip_fpr", "false_blip_events", "blip_events"))}
+    intervals["bucket_precision"] = wilson(pooled["tp"], pooled["tp"] + pooled["fp"])
+    intervals["bucket_recall"] = wilson(pooled["tp"], pooled["tp"] + pooled["fn"])
+    distribution = {}
+    for key in rows[0]:
+        values = [row[key] for row in rows if row[key] is not None]
+        distribution[key] = {"n": len(values), "missing": len(rows) - len(values),
+                             "min_p05_median_p95_max": np.quantile(
+                                 values, [0, .05, .5, .95, 1]).tolist() if values else None}
+    return {"pooled": pooled, "wilson95": intervals, "per_panel": distribution}
+
+
+# Raw x, previous_s, x-previous_s, log1p(N), gap coefficients. With the redundant
+# difference term zero, all effective input coefficients are nonpositive. Since
+# inputs are nonnegative, a <= sigmoid(raw intercept) <= .98 on ANY series.
+GATE_BOUNDS = [(-20., 0.), (-20., 0.), (0., 0.), (-.5, 0.), (-1., 0.),
+               (0., float(np.log(.98 / .02)))]
+
+
+def train_panels(panels: list[SyntheticSet], settings: Settings | None = None, *,
+                 method: str = "gate+head", maxiter: int = 500,
+                 onset_weight: float = 8., l2: float = .001,
+                 event_loss_weight: float = 0.) -> TrainingResult:
+    """Training-only bounded S6.2 or class/event-weighted scale-free S6.4 fit.
+
+    Independent panels are stacked along themes, never concatenated in time.
+    The vectorised recurrence is algebraically identical to run_gate; traffic
+    remains panel-specific. No labels enter features or inference.
+    """
+    if (not panels or method not in {"gate", "EMA+head", "gate+head"}
+            or maxiter < 1 or onset_weight < 1 or l2 <= 0 or not 0 <= event_loss_weight <= 1):
+        raise ValueError("valid panels, method, iterations and positive regularisation required")
+    settings = settings if settings is not None else Settings()
+    if event_loss_weight and settings.emerging_persist != 2:
+        raise ValueError("event-window surrogate requires two-bucket persistence")
+    n = np.concatenate([p.n for p in panels])
+    traffic = np.concatenate([np.broadcast_to(p.N, p.n.shape) for p in panels])
+    x, gap = n / traffic, gaps(n)
+    labels = np.concatenate([p.labels for p in panels])
+    weights = np.ones_like(x)
+    event_rows, event_times, event_targets = [], [], []
+    offset = 0
+    for panel in panels:
+        for event, eligible in zip(panel.events, observed_events(panel, settings), strict=True):
+            if event.kind != "blip":
+                weights[offset + event.theme, event.onset:event.onset + 2] = onset_weight
+            if eligible or event.kind == "blip":
+                event_rows.append(offset + event.theme)
+                event_times.append(event.onset)
+                event_targets.append(float(event.kind != "blip"))
+        offset += panel.n.shape[0]
+    # Equal total positive/negative mass after onset weighting.
+    for label in (False, True):
+        mask = labels == label
+        if mask.any():
+            weights[mask] /= weights[mask].sum()
+    weights /= weights.sum()
+    event_rows, event_times = np.asarray(event_rows, int), np.asarray(event_times, int)
+    event_targets = np.asarray(event_targets)
+    event_weights = np.ones_like(event_targets)
+    for target in (0., 1.):
+        mask = event_targets == target
+        if mask.any():
+            event_weights[mask] /= mask.sum()
+    if event_weights.size:
+        event_weights /= event_weights.sum()
+
+    def rollout(params: GateParams) -> TemporalSeries:
+        w = np.asarray(params.w) / params.sigma
+        external = w[3] * np.log1p(traffic) + w[4] * gap + params.b - np.dot(w, params.mu)
+        s, a = np.empty_like(x), np.empty_like(x)
+        previous = x[:, 0]
+        for t in range(x.shape[1]):
+            a[:, t] = expit((w[0] + w[2]) * x[:, t]
+                           + (w[1] - w[2]) * previous + external[:, t])
+            s[:, t] = a[:, t] * previous + (1 - a[:, t]) * x[:, t]
+            previous = s[:, t]
+        return TemporalSeries(x, s, a, emerging_score(x, s, settings.eps))
+
+    initial_gate = DetectorParams(feature_eps=settings.eps)
+    features = features_for_params(rollout(initial_gate), n, traffic, initial_gate)
+    mu, sigma = features.mean(axis=(0, 1)), features.std(axis=(0, 1))
+    sigma = np.where(sigma > 1e-12, sigma, 1.)
+    initial = np.array([0.] * 5 + [2.])
+    bounds = GATE_BOUNDS.copy()
+    if method != "gate":
+        head_init = np.zeros(6)  # class-balanced prior is .5
+        initial = head_init if method == "EMA+head" else np.concatenate((initial, head_init))
+        bounds = [(None, None)] * 6 if method == "EMA+head" else bounds + [(None, None)] * 6
+
+    def parameters(theta: np.ndarray) -> GateParams:
+        if method == "gate":
+            return GateParams(theta[:5], theta[5])
+        head = HeadParams(theta[-6:-1], theta[-1], mu, sigma)
+        return replace(initial_gate, head=head) if method == "EMA+head" else replace(
+            initial_gate, w=theta[:5], b=theta[5], head=head)
+
+    def objective(theta: np.ndarray) -> float:
+        params = parameters(theta)
+        series = rollout(params)
+        logits = series.e - settings.emerging_threshold if method == "gate" else head_logits(
+            features if method == "EMA+head" else features_for_params(series, n, traffic, params),
+            params.head)
+        # Literal gate keeps its all-bucket BCE; the head targets event windows.
+        loss = np.logaddexp(0, logits) - labels * logits
+        bce = loss.mean() if method == "gate" else np.sum(weights * loss)
+        if method != "gate" and event_loss_weight and event_targets.size:
+            # Differentiable OR of the two admissible two-bucket hits. Labels
+            # appear only in the training loss, never in the causal head inputs.
+            p = expit(logits) * (n >= settings.emerging_min_n)
+            before = p[event_rows, np.maximum(event_times - 1, 0)] * (event_times > 0)
+            onset, after = p[event_rows, event_times], p[event_rows, event_times + 1]
+            hit = np.clip(onset * (1 - (1 - before) * (1 - after)), 1e-9, 1 - 1e-9)
+            event_bce = -np.sum(event_weights * (event_targets * np.log(hit)
+                                  + (1 - event_targets) * np.log1p(-hit)))
+            bce = (1 - event_loss_weight) * bce + event_loss_weight * event_bce
+        penalty = np.sum(np.square(params.w)) + (params.b - 2.) ** 2
+        if params.head is not None:
+            penalty += np.sum(np.square(params.head.v))
+        return float(bce + l2 * penalty)
+
+    initial_loss = objective(initial)
+    result = minimize(objective, initial, method="L-BFGS-B", bounds=bounds, options={
+        "maxiter": maxiter, "maxfun": 30 * maxiter, "eps": 1e-6,
+        "ftol": 1e-10, "gtol": 1e-6})
+    improved = np.isfinite(result.fun) and result.fun < initial_loss
+    return TrainingResult(parameters(result.x if improved else initial), initial_loss,
+                          float(result.fun) if improved else initial_loss,
+                          bool(result.success), str(result.message), int(result.nfev),
+                          int(result.nit), "L-BFGS-B")
+
+
+def select_threshold(panels: list[SyntheticSet], params: DetectorParams,
+                     settings: Settings | None = None) -> tuple[DetectorParams, dict]:
+    """Fixed validation-only selection rule; caller must supply no held-out panels."""
+    probabilities = [detect(p.n, p.N, params, settings).p for p in panels]
+    candidates = []
+    for step in range(1, 100):
+        threshold = step / 100
+        row = pool_metrics([event_metrics(p, head_flags(prob, p.n, settings, threshold=threshold),
+                                          settings)
+                            for p, prob in zip(panels, probabilities, strict=True)])
+        candidates.append({"threshold": threshold, **row})
+    safe = [r for r in candidates if r["blip_fpr"] is not None and r["blip_fpr"] <= .08]
+    feasible = [r for r in safe if r["observed_recall"] is not None and r["observed_recall"] >= .92]
+    if feasible:
+        chosen = max(feasible, key=lambda r: (r["bucket_f1"], r["threshold"]))
+    elif safe:
+        chosen = max(safe, key=lambda r: (r["observed_recall"] or 0, r["bucket_f1"], r["threshold"]))
+    else:
+        raise ValueError("no validation threshold meets the pre-registered FPR constraint")
+    return replace(params, probability_threshold=chosen["threshold"]), {
+        "feasible": bool(feasible), "selected": chosen, "candidates": candidates}

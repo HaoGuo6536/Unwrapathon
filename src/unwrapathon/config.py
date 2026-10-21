@@ -48,7 +48,7 @@ class Settings:
     })
     gate_bias_init: float = 2.0
     ema_alpha: float = 0.12
-    emerging_ratio: float = 2.0
+    emerging_threshold: float = 1.0
     emerging_min_n: int = 5
     emerging_persist: int = 2
     fading_frac: float = 0.25

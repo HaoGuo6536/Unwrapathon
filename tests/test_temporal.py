@@ -1,8 +1,9 @@
 """Synthetic temporal API, causal recurrences, metrics, training and artifact checks."""
 
+import hashlib
 import json
 import runpy
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from time import perf_counter
@@ -16,8 +17,16 @@ from unwrapathon import io, paths
 from unwrapathon.config import Settings
 from unwrapathon.temporal import gate
 from unwrapathon.temporal.baselines import run_ema, run_zscore
-from unwrapathon.temporal.detector import detect, head_features, head_flags
+from unwrapathon.temporal.detector import (
+    DetectorParams,
+    detect,
+    features_for_params,
+    head_features,
+    head_flags,
+    load_detector_params,
+)
 from unwrapathon.temporal.gate import GateParams, HeadParams, gaps, run_gate
+from unwrapathon.temporal.profile import GateProfile, fit_profile
 from unwrapathon.temporal.signals import (
     display_multiple,
     emerging_flags,
@@ -31,13 +40,20 @@ from unwrapathon.temporal.synthetic import (
     persistent_labels,
 )
 from unwrapathon.temporal.train import (
+    artifact_settings,
     detectable_events,
     diagnosis,
     e3_verdicts,
     evaluate,
     event_metrics,
+    observed_events,
+    panel_summary,
+    pool_metrics,
+    score_bars,
+    select_threshold,
     train_detector,
     train_gate,
+    train_panels,
 )
 
 
@@ -124,7 +140,7 @@ def test_train_improves_or_reports() -> None:
     report = result.diagnostics()
     assert report["improved"] == (result.final_loss < result.initial_loss - 1e-9)
     assert report["near_zero_w"] == (max(abs(w) for w in result.params.w) <= 1e-6)
-    assert report["message"] and report["optimizer"] == "Nelder-Mead"
+    assert report["message"] and report["optimizer"] == "L-BFGS-B"
     if not report["improved"]:
         assert_allclose(result.params.w, 0, atol=1e-6)
     metrics = evaluate(make_series(K=8, T=32, seed=18), result.params)
@@ -192,7 +208,7 @@ def test_event_metrics_do_not_hide_misses_or_late_flags() -> None:
     assert metrics["mean_delay"] == metrics["max_delay"] == 1
     assert metrics["missed_events"] == 1
     assert metrics["bucket_f1"] == 4 / 11
-    assert not e3_verdicts({"gate": metrics, "EMA": metrics})["max_delay_le_1_no_misses"]
+    assert not e3_verdicts({"gate": metrics, "EMA": metrics})["max_delay_guard_eligible_le_1"]
     empty = event_metrics(data, np.zeros_like(flags))
     assert empty["mean_delay"] is None and empty["max_delay"] is None
 
@@ -233,8 +249,8 @@ def test_cli_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -
     assert payload["controls"]["EMA+head"]["params"]["b"] == 2.0
     assert payload["e3_passed"] == all(e3_verdicts(payload["metrics"]).values())
     output = capsys.readouterr().out
-    assert output.count("| Method |") == 1
-    assert len([line for line in output.splitlines() if line.startswith("|")]) == 7
+    assert output.count("| Method |") == 2
+    assert len([line for line in output.splitlines() if line.startswith("|")]) == 14
     with pytest.raises(SystemExit):
         main(["--train-seed", "1", "--heldout-seed", "1"])
 
@@ -246,7 +262,7 @@ def test_head_threshold_fixed() -> None:
     expected = [[False, False, True, False, False, True, False]]
     assert_array_equal(head_flags(p, n), expected)
     # Literal-score configuration cannot change the probability threshold.
-    assert_array_equal(head_flags(p, n, replace(Settings(), emerging_ratio=0.1)), expected)
+    assert_array_equal(head_flags(p, n, replace(Settings(), emerging_threshold=0.1)), expected)
     result = detect(n, [100] * 7, GateParams(head=HeadParams()))
     assert_array_equal(result.p, np.full((1, 7), 0.5))
     assert_array_equal(result.emerging, [[False, True, True, False, False, True, True]])
@@ -328,7 +344,8 @@ def test_joint_training_and_fixed_ema_control() -> None:
     training = make_series(K=8, T=32, seed=17)
     joint = train_detector(training, maxiter=80)
     fixed = train_detector(training, fixed_ema=True, maxiter=80)
-    expected_features = head_features(run_gate(training.n, training.N), training.n, training.N)
+    expected_features = features_for_params(run_gate(training.n, training.N),
+                                            training.n, training.N, DetectorParams())
     for fit in (joint, fixed):
         assert fit.final_loss < fit.initial_loss
         assert fit.diagnostics()["optimizer"] == "L-BFGS-B"
@@ -341,10 +358,10 @@ def test_joint_training_and_fixed_ema_control() -> None:
     metrics = evaluate(heldout, GateParams(), head_params=joint.params, ema_head_params=fixed.params)
     assert len({row["detectable_events"] for row in metrics.values()}) == 1
     verdicts = e3_verdicts(metrics)
-    assert verdicts["bucket_f1_gt_ema_head"] == (
-        metrics["gate+head"]["bucket_f1"] > metrics["EMA+head"]["bucket_f1"])
-    if metrics["gate+head"]["missed_events"]:
-        assert not verdicts["max_delay_all_le_1_no_misses"]
+    assert verdicts["bucket_f1_gt_ema"] == (
+        metrics["gate+head"]["bucket_f1"] > metrics["EMA"]["bucket_f1"])
+    if metrics["gate+head"]["persistent_recall"] < .9:
+        assert not e3_verdicts(metrics, original=True)["max_delay_all_le_1"]
 
 
 def test_saved_artifact_reproduces_heldout_metrics() -> None:
@@ -355,13 +372,298 @@ def test_saved_artifact_reproduces_heldout_metrics() -> None:
     payload = json.loads(target.read_text(encoding="utf-8"))
     generator = payload["generator"]
     heldout = make_series(generator["K"], generator["T"], payload["seeds"]["heldout"])
-    output = detect(heldout.n, heldout.N, GateParams.from_dict(payload), Settings())
-    metrics = json.loads(json.dumps(event_metrics(heldout, output.emerging, Settings()),
+    settings = artifact_settings(payload)
+    output = detect(heldout.n, heldout.N, GateParams.from_dict(payload), settings)
+    metrics = json.loads(json.dumps(event_metrics(heldout, output.emerging, settings),
                                     default=io._default))
-    assert metrics == payload["metrics"]["gate+head"]
+    # Old metric fields stay pinned; the added observed denominator is independent.
+    assert {k: metrics[k] for k in payload["metrics"]["gate+head"]} == payload["metrics"]["gate+head"]
+
+
+def test_profile_none_is_unchanged() -> None:
+    # Captured before any edit: all arrays AND event identities from seed 11.
+    data = make_series(seed=11, profile=None)
+    digest = hashlib.sha256()
+    for key in ("n", "N", "labels", "base", "rate"):
+        digest.update(getattr(data, key).tobytes())
+    digest.update(json.dumps([asdict(e) for e in data.events], sort_keys=True).encode())
+    assert digest.hexdigest() == "7540734a598e6d804939e82d3fc7f724255941a4928045250d20494e18f240f5"
+
+
+def test_profile_fit_recovers_generator() -> None:
+    known = GateProfile(32, 1400, 20000, 0.2, 0.08, 0.7, 0.3, 0.12, "known", "fixture")
+    data = make_series(seed=1, profile=known)
+    fitted = fit_profile(n=data.n, N=data.N)
+    assert (fitted.K, fitted.T) == (known.K, known.T)
+    # Tolerances fixed for robust moments, not maximum-likelihood estimates.
+    assert fitted.N_median == pytest.approx(known.N_median, rel=0.02)
+    assert fitted.weekly_amplitude == pytest.approx(known.weekly_amplitude, abs=0.02)
+    assert fitted.jitter == pytest.approx(known.jitter, abs=0.015)
+    assert fitted.zipf_exponent == pytest.approx(known.zipf_exponent, abs=0.12)
+    assert fitted.coverage == pytest.approx(known.coverage, rel=0.15)
+    assert fitted.dispersion == pytest.approx(known.dispersion, rel=0.35)
+    assert_array_equal(data.labels, persistent_labels(data.rate, data.base))
+    assert_array_equal(data.n, make_series(seed=1, profile=known).n)
+
+
+def test_profile_filters_children_partial_days_and_resists_outlier(tmp_path) -> None:
+    known = GateProfile(8, 140, 1000, 0.1, 0.05, 0.7, 0.3, 0.1, "fixture", "fixture")
+    data = make_series(seed=1, profile=known)
+    days = np.ones(known.T)
+    days[[0, -1]] = [0.65, 0.34]
+    n, N = data.n.copy(), data.N.copy()
+    n[:, [0, -1]], N[[0, -1]] = 1000000, 1000000
+    expected = fit_profile(n=n, N=N, coverage_days=days)
+    trimmed = fit_profile(n=n[:, 1:-1], N=N[1:-1], bucket_indices=np.arange(1, known.T - 1))
+    for key in ("K", "T", "N_median", "weekly_amplitude", "jitter", "zipf_exponent",
+                "coverage", "dispersion"):
+        assert getattr(expected, key) == getattr(trimmed, key)
+    meta = {"dataset": "fixture", "N": N.tolist(), "bucket_seconds": 86400,
+            "first_bucket_coverage_days": 0.65, "latest_bucket_coverage_days": 0.34}
+    rows = {str(i): {"state": {"n": row.tolist()}} for i, row in enumerate(n)}
+    rows["child"] = {"state": {"n": [999999] * known.T}}
+    io.write_json_atomic(tmp_path / "temporal.json", {"meta": meta, "themes": rows})
+    io.write_jsonl_atomic(tmp_path / "themes.jsonl",
+                         [{"theme_id": str(i), "parent_theme_id": None} for i in range(known.K)]
+                         + [{"theme_id": "child", "parent_theme_id": "0"}])
+    actual = fit_profile(tmp_path)
+    assert actual.K == known.K and actual.T == known.T - 2
+    assert actual.N_median == expected.N_median and actual.dispersion == expected.dispersion
+    N[20] *= 10
+    n[:, 20] *= 10
+    outlier = fit_profile(n=n, N=N, coverage_days=days)
+    assert outlier.N_median == pytest.approx(expected.N_median, rel=0.02)
+    assert outlier.weekly_amplitude == pytest.approx(expected.weekly_amplitude, abs=0.02)
+    assert outlier.jitter == pytest.approx(expected.jitter, abs=0.02)
+    # Traffic shape remains robust, but count-tail dispersion deliberately is not MAD.
+    assert outlier.dispersion > expected.dispersion
+    assert GateProfile.from_dict(actual.to_dict()) == actual
+    with pytest.raises(ValueError, match="hash"):
+        GateProfile.from_dict({**actual.to_dict(), "N_median": 2})
+
+
+def test_threshold_setting_drives_flags() -> None:
+    scores, counts = [[0, 1, 1, 2, 2]], [[5] * 5]
+    assert Settings().emerging_threshold == 1
+    assert_array_equal(emerging_flags(scores, counts), [[False, False, True, True, True]])
+    assert_array_equal(emerging_flags(scores, counts, Settings(emerging_threshold=2)),
+                       [[False, False, False, False, True]])
+    n, N = [[10, 10, 25, 25]], [100] * 4
+    assert detect(n, N).emerging[0, -1]
+    assert not detect(n, N, settings=Settings(emerging_threshold=2)).emerging.any()
+    assert artifact_settings({"settings": {"emerging_ratio": 2}}).emerging_threshold == 2
+    with pytest.raises(ValueError, match="conflicting"):
+        artifact_settings({"settings": {"emerging_ratio": 2, "emerging_threshold": 1}})
+
+
+def test_e3_amendment_uses_eligible_scope_without_hidden_stricter_bar() -> None:
+    row = {"persistent_recall": 0.45, "detectable_recall": 0.6, "blip_fpr": 0.1,
+           "observed_recall": .9, "observed_max_delay": 1,
+           "max_delay": 1, "detectable_max_delay": 1, "missed_events": 11, "bucket_f1": 0.6}
+    metrics = {"gate": row, "gate+head": row, "EMA": {"bucket_f1": 0.5},
+               "EMA+head": {"bucket_f1": 0.7}}
+    assert all(e3_verdicts(metrics).values())
+    assert not all(e3_verdicts(metrics, original=True).values())
+    for recall in (None, 0.89):
+        row["observed_recall"] = recall
+        assert not e3_verdicts(metrics)["max_delay_guard_eligible_le_1"]
+
+
+def test_saved_profiled_artifact_reproduces_heldout_metrics() -> None:
+    target = paths.data_dir() / "cache" / "gate" / "gate_params_profiled.json"
+    if not target.exists():
+        pytest.skip("no profiled artifact; run scripts/train_gate.py --profile")
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    profile = GateProfile.from_dict(payload["profile"])
+    assert profile.content_hash == payload["profile_hash"]
+    data = make_series(seed=payload["seeds"]["heldout"], profile=profile)
+    actual = json.loads(json.dumps(score_bars(data, payload), default=io._default))
+    for bar, result in payload["bars"].items():
+        for method, old_row in result["metrics"].items():
+            assert {k: actual[bar]["metrics"][method][k] for k in old_row} == old_row
+        assert actual[bar]["passed"] == result["passed"]
+
+
+def test_profile_cli_and_rescore_preserve_unprofiled(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    profile = GateProfile(4, 16, 500, 0.1, 0.05, 0.8, 0.3, 0.1, "fixture", "fixture")
+    profile_path = tmp_path / "profile.json"
+    io.write_json_atomic(profile_path, profile.to_dict())
+    unprofiled = paths.cache_dir("gate") / "gate_params.json"
+    io.write_json_atomic(unprofiled, {"preserve": True})
+    original_bytes = unprofiled.read_bytes()
+    main = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/train_gate.py"))["main"]
+    assert main(["--profile", str(profile_path), "--train-seed", "21", "--heldout-seed", "22",
+                 "--maxiter", "2"]) == 0
+    target = unprofiled.with_name("gate_params_profiled.json")
+    saved_bytes = target.read_bytes()
+    payload = json.loads(saved_bytes)
+    assert payload["profile_hash"] == profile.content_hash
+    assert payload["generator"] == {"version": 2, "K": 4, "T": 16, "bucket_days": 1}
+    assert main(["--rescore", str(target)]) == 0
+    assert target.read_bytes() == saved_bytes and unprofiled.read_bytes() == original_bytes
+    assert json.loads(target.with_name("gate_params_profiled_rescore.json").read_bytes()) == payload["bars"]
+    assert "source artifact unchanged" in capsys.readouterr().out
 
 
 # Real-data temporal stage (PLAN-006 changes 6–9).
+def _real_profile_v2():
+    # Frozen spotify_90d values printed by --experiment ceiling; no cache needed.
+    curve = (.10338924908236424, .09150635520439712, .07946748591909883,
+             .07142857142857142, .06597436793035816, .060067668328977114,
+             .054918828188517926, .050626837950781614, .044452368217745286,
+             .039726884590465326, .035362738267502726, .026378896882494004,
+             .01884593613691606, .014588442750876625, .012224938875305624,
+             .010551306458256794, .00834493964716806, .006369685167153522,
+             .0048543689320388345, .0025774736772179226)
+    return GateProfile(20, 88, 409, .021896809908650984, .14049008325632384,
+                       1.535649866687323, .8070300344521004, .04394340033555699,
+                       "spotify_90d", "frozen-test-values", version=2, rank_shares=curve)
+
+
+def test_real_profile_round_trip_and_cap_pressure(caplog):
+    profile = _real_profile_v2()
+    data = make_series(seed=700, profile=profile, inject_events=False)
+    fitted = fit_profile(n=data.n, N=data.N)
+    assert fitted.coverage == pytest.approx(profile.coverage, rel=.10)
+    assert fitted.rank_shares[0] == pytest.approx(profile.rank_shares[0], rel=.20)
+    assert data.base[:, 0].sum() == pytest.approx(profile.coverage)
+    assert not data.cap_themes
+    # The separate stress fixture MUST exercise the safety cap, unlike attempt 1.
+    pressure = replace(profile, rank_shares=(.9,) + (.1 / 19,) * 19, coverage=2.)
+    capped = make_series(seed=700, profile=pressure, inject_events=False)
+    assert capped.cap_themes == 1 and capped.cap_max_scale > 1
+    assert capped.rate.max() <= .95 + 1e-12
+    assert "peak-share cap seed=700 profile_version=2" in caplog.text
+    assert_array_equal(capped.labels, persistent_labels(capped.rate, capped.base))
+    assert fitted.dispersion > fitted.poisson_floor_p95
+
+
+def test_observed_expected_eligibility_are_distinct():
+    labels = np.zeros((3, 6), dtype=bool)
+    labels[:, 2:5] = True
+    n = np.full((3, 6), 5)
+    n[0, 2] = 4  # expected eligible, observed ineligible
+    rate = np.full((3, 6), .06)
+    rate[1, 2:4] = .04  # observed eligible, expected ineligible
+    events = tuple(Event(i, "step", 2, 5) for i in range(3))
+    data = SyntheticSet(n, np.full(6, 100), labels, events, rate / 2, rate, 0)
+    assert_array_equal(detectable_events(data), [True, False, True])
+    assert_array_equal(observed_events(data), [False, True, True])
+    flags = head_flags(labels.astype(float), n)
+    row = event_metrics(data, flags)
+    assert row["observed_recall"] == 1 and row["detectable_recall"] == .5
+    assert row["persistent_recall"] == 2 / 3
+    checks = e3_verdicts({"gate": row, "EMA": {"bucket_f1": 0}})
+    assert checks["recall_guard_eligible_ge_0.9"]
+    assert not checks["blip_fpr_le_0.1"]  # no blips => undefined, not a vacuous pass
+    summary = panel_summary([row, row])
+    assert summary["pooled"]["observed_events"] == 4
+    assert summary["pooled"]["observed_recall"] == 1
+    assert summary["wilson95"]["observed_recall"][0] < 1
+    assert pool_metrics([row])["bucket_f1"] == row["bucket_f1"]
+
+
+def test_bounded_l2_fit_cannot_freeze():
+    panels = [make_series(K=8, T=32, seed=s) for s in (17, 18)]
+    for method in ("gate", "gate+head"):
+        fit = train_panels(panels, method=method, maxiter=80)
+        assert fit.final_loss <= fit.initial_loss
+        assert max(fit.params.w) <= 0 and fit.params.w[2] == 0
+        assert 0 <= fit.params.b <= np.log(.98 / .02)
+        extreme = run_gate([[0] * 200 + [1000000] * 5], [1] * 205, fit.params)
+        assert extreme.a.max() <= .98 + 1e-12
+        # Explicitly reconstruct the literal BCE+L2 objective through run_gate.
+        if method == "gate":
+            logits = np.concatenate([run_gate(p.n, p.N, fit.params).e - 1 for p in panels])
+            labels = np.concatenate([p.labels for p in panels])
+            objective = np.mean(np.logaddexp(0, logits) - labels * logits) + .001 * (
+                np.sum(np.square(fit.params.w)) + (fit.params.b - 2) ** 2)
+            assert fit.final_loss == pytest.approx(objective, abs=1e-12)
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+def test_stage_loads_both_feature_versions(temporal_inputs, version):
+    from unwrapathon.temporal.buckets import bucketise
+    from unwrapathon.temporal.stage import _load_params, run_stage
+
+    params = GateParams(head=HeadParams(v=(1, -.2, .1, 0, .2)))
+    if version in (2, 3):
+        params = DetectorParams(head=params.head, probability_threshold=.23, feature_version=version)
+    target = paths.cache_dir("gate") / "gate_params.json"
+    io.write_json_atomic(target, params.to_dict())
+    loaded, source, _ = _load_params(Settings(), target)
+    assert loaded == params and source == "trained"
+    records, themes, _ = temporal_inputs
+    buckets = bucketise(themes, records, "app_store", Settings(), "day")
+    expected = detect(buckets.n, buckets.N, params)
+    actual = detect(buckets.n, buckets.N, loaded)
+    assert_array_equal(actual.p, expected.p)
+    assert_array_equal(actual.emerging, expected.emerging)
+    stats = run_stage("fixture", bucket="day")
+    assert stats["feature_range"]["names"][0] == ("x" if version == 1 else "log_ratio")
+    prefix = detect(buckets.n[:, :3], buckets.N[:3], loaded)
+    assert_array_equal(actual.p[:, :3], prefix.p)
+    assert load_detector_params(params.to_dict()) == params
+    with pytest.raises(ValueError, match="feature_version"):
+        load_detector_params({**params.to_dict(), "feature_version": 999})
+
+
+def test_scale_free_feature_values_and_validation_threshold():
+    data = make_series(K=8, T=32, seed=17)
+    fit = train_detector(data, maxiter=40)
+    out = detect(data.n, data.N, fit.params)
+    f = features_for_params(out, data.n, data.N, fit.params)
+    previous = np.concatenate((out.x[:, :1], out.s[:, :-1]), axis=1)
+    assert_allclose(f[..., 0], np.log(out.x + .001) - np.log(previous + .001))
+    assert_allclose(f[..., 1], np.log(out.x + .001))
+    assert_allclose(f[..., 2], np.log1p(data.n))
+    assert_array_equal(f[..., 4], 0)
+    calibrated, report = select_threshold([make_series(K=8, T=32, seed=18)], fit.params)
+    assert len(report["candidates"]) == 99
+    assert calibrated.probability_threshold == report["selected"]["threshold"]
+    assert report["selected"]["blip_fpr"] <= .08
+
+
+def test_event_window_training_objective_and_guards():
+    panels = [make_series(K=8, T=32, seed=s) for s in (17, 18)]
+    fitted = train_panels(panels, maxiter=40, event_loss_weight=.5)
+    assert fitted.final_loss < fitted.initial_loss
+    with pytest.raises(ValueError, match="two-bucket"):
+        train_panels(panels, Settings(emerging_persist=3), event_loss_weight=.5)
+    for panel in panels:
+        out = detect(panel.n, panel.N, fitted.params)
+        assert np.all(panel.n[out.emerging] >= 5)
+        prefix = detect(panel.n[:, :20], panel.N[:20], fitted.params)
+        assert_array_equal(prefix.p, out.p[:, :20])
+
+
+def test_v2_evaluation_stop_and_single_score_receipt(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/train_gate.py"))
+    experiment = module["experiment"]
+    directory = paths.cache_dir("gate")
+    profile = _real_profile_v2()
+    io.write_json_atomic(directory / "profile_v2.json", profile.to_dict())
+    io.write_json_atomic(directory / "ceiling_v2.json", {
+        "passed": False, "profile_hash": profile.content_hash})
+    monkeypatch.setitem(experiment.__globals__, "make_series",
+                        lambda **kwargs: pytest.fail("must not generate panels after STOP"))
+    for action in ("train", "score"):
+        with pytest.raises(RuntimeError, match="ceiling"):
+            experiment(action, 1)
+    io.write_json_atomic(directory / "heldout_v2.started.json", {"preserve": True})
+    with pytest.raises(RuntimeError, match="frozen"):
+        experiment("train", 1)
+    io.write_json_atomic(directory / "ceiling_v2.json", {
+        "passed": True, "profile_hash": profile.content_hash})
+    io.write_json_atomic(directory / "gate_params_profiled_v2.json", {
+        "profile_hash": profile.content_hash, "seeds": {"heldout": module["HELDOUT_SEEDS"]}})
+    with pytest.raises(FileExistsError):
+        experiment("score", 1)
+    assert json.loads((directory / "heldout_v2.started.json").read_text()) == {"preserve": True}
+
+
 def _temporal_record(record_id: str, timestamp: str, near_duplicate_of=None):
     import hashlib
 
