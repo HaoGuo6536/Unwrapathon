@@ -393,3 +393,19 @@ def test_pass2_without_a_split_generation_is_a_clear_error(split_data, monkeypat
     for first in ("embed2", "themes2"):
         with pytest.raises(SystemExit):
             runner.main(["--dataset", "split_test", "--from", first])
+
+
+def test_split_refuses_params_trained_on_another_group_space(split_data):
+    _, _, _, _, space = split_stage.load_group_inputs(split_data.directory)
+    actual = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
+              "group_ids": list(space.group_ids)}
+    for group_space, enabled in ((actual, True), ({**actual, "group_ids": ["stale"]}, False)):
+        path = split_data.path.with_name(f"params_{enabled}.json")
+        write_json_atomic(path, {**split_data.params, "group_space": group_space})
+        split_stage.prepare_pass1(split_data.directory, Settings())
+        stats = split_stage.run_stage("split_test", Settings(), params_path=path,
+                                      params_sha256=split_stage.file_hash(path), embedder=split_data.encoder)
+        assert stats["enabled"] is enabled
+        if not enabled:
+            assert "different group space" in stats["fallbacks"][0]
+

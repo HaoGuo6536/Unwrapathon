@@ -20,12 +20,19 @@ from unwrapathon.embed.stage import embedding_sha256
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.segment import segment
 from unwrapathon.ingest.split import (
+    NUMERIC_DIM,
+    STRONG_VERSION,
     GapFeatures,
+    StrongGapFeatures,
     build_group_space,
     cut_offsets,
     cut_parts,
+    feature_arrays,
+    features_from_arrays,
     gap_features,
+    strong_gap_features,
     token_states,
+    validate_strong_boundary,
 )
 from unwrapathon.io import (
     read_jsonl,
@@ -65,16 +72,27 @@ def load_params(path=None, expected_sha256=None):
     if actual != expected:
         raise ValueError("split params SHA-256 mismatch")
     params = json.loads(payload)
-    if (params["features"]["version"] != "9bc_v2"
+    version = params["features"]["version"]
+    if (version not in ("9bc_v2", STRONG_VERSION)
             or params["identity"]["encoding_scheme"] != ENCODING_SCHEME):
         raise ValueError("split params feature/encoding mismatch")
     # Exercise both exported students on one row, validating shapes and finiteness.
     dim = len(params["polarity"]["mean"]) - 1
     from unwrapathon.ingest.split import boundary_probabilities, predict_polarity
-    probabilities = boundary_probabilities(GapFeatures(np.array([1]), np.zeros(1), np.zeros(1),
-                                                       np.zeros((1, dim))), params["boundary"])
+    features = GapFeatures(np.array([1]), np.zeros(1), np.zeros(1), np.zeros((1, dim)))
+    models = [params["polarity"]]
+    if version == STRONG_VERSION:
+        validate_strong_boundary(params["boundary"])
+        features = StrongGapFeatures(features.gaps, features.gains, features.similarities, features.states,
+                                     context=np.zeros((1, 4, dim)), encodings=np.zeros((1, 6, dim)),
+                                     numeric=np.zeros((1, NUMERIC_DIM)))
+        if params["candidate_limit"] is not None or digest(params["group_space"]) != params["group_space_sha256"]:
+            raise ValueError("strong params candidate/group-space mismatch")
+    else:
+        models.append(params["boundary"]["logistic"])
+    probabilities = boundary_probabilities(features, params["boundary"])
     predict_polarity(np.zeros((1, dim)), np.array([3.]), params["polarity"])
-    for model in (params["boundary"]["logistic"], params["polarity"]):
+    for model in models:
         if (any(not np.isfinite(model[key]).all() for key in ("mean", "scale", "weights", "intercept"))
                 or np.any(np.asarray(model["scale"]) <= 0)):
             raise ValueError("nonfinite or invalid student parameters")
@@ -151,18 +169,17 @@ class SplitCache:
             raise ValueError("Invalid split cache vector")
         return rows
 
-    def features(self, text, space, limit, identity):
-        key = digest([identity, text])
+    def features(self, text, space, limit, identity, version="9bc_v2"):
+        key = digest([identity, version, text])
         row = self.db.execute("SELECT value FROM features WHERE key=?", (key,)).fetchone()
         if row is not None:
             self.stats["feature_hits"] += 1
             with np.load(io.BytesIO(row[0]), allow_pickle=False) as data:
-                return GapFeatures(*(data[k].copy() for k in ("gaps", "gains", "similarities", "states")),
-                                   int(data["excluded"]))
-        result = gap_features(text, self, space, token_states(text, self.embedder), limit)
+                return features_from_arrays(data)
+        extractor = strong_gap_features if version == STRONG_VERSION else gap_features
+        result = extractor(text, self, space, token_states(text, self.embedder), limit)
         stream = io.BytesIO()
-        np.savez_compressed(stream, gaps=result.gaps, gains=result.gains,
-                            similarities=result.similarities, states=result.states, excluded=result.excluded)
+        np.savez_compressed(stream, **feature_arrays(result))
         self.db.execute("INSERT OR IGNORE INTO features VALUES (?, ?)", (key, stream.getvalue()))
         self.db.commit()
         self.stats["token_forward_passes"] += 1
@@ -212,12 +229,38 @@ def no_split(directory, reason):
     return stats
 
 
+def load_group_inputs(directory):
+    """Shared training/production loader: stored span-verified grouping, never regroup."""
+    directory = Path(directory)
+    groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
+    stats = json.loads((directory / "group_stats.json").read_text(encoding="utf-8"))
+    if not (directory / "labels.jsonl").exists() or stats["inputs"] != group_inputs(directory):
+        raise ValueError("pass-1 groups/labels mismatch")
+    themes = read_jsonl(directory / "themes.jsonl", Theme)
+    roots = {t.theme_id for t in themes if t.parent_theme_id is None}
+    members = [tid for group in groups for tid in group.theme_ids]
+    if set(members) != roots or len(set(members)) != len(members):
+        raise ValueError("pass-1 groups must partition top-level themes")
+    matrix = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+    ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
+    return groups, themes, matrix, ids, build_group_space(groups, themes, ids, matrix)
+
+
+def feature_source_hashes():
+    """Include encoder and stage code; a deployment-pin edit does not change features."""
+    module = Path(__file__)
+    stage = module.read_text(encoding="utf-8").replace(PARAMS_SHA256, "DEPLOYMENT_PIN")
+    return {"split.py": file_hash(module.with_name("split.py")),
+            "embed/model.py": file_hash(module.parents[1] / "embed/model.py"),
+            "split_stage.py": digest(stage)}
+
+
 def run_stage(dataset, settings, *, params_path=None, params_sha256=None, directory=None, embedder=None):
     directory = Path(directory) if directory is not None else processed_dir(dataset)
     try:
         params, pin = load_params(params_path, params_sha256)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-        return no_split(directory, f"params unavailable or mismatched ({type(exc).__name__})")
+        return no_split(directory, f"params unavailable or mismatched ({type(exc).__name__}: {exc})")
     manifest_path = directory / "split_manifest.json"
     if manifest_path.exists():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -232,20 +275,10 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
         if (stats["model_used"] != params["identity"]["model_name"]
                 or stats.get("encoding_scheme", ENCODING_SCHEME) != params["identity"]["encoding_scheme"]):
             raise ValueError("params embedding model/encoding mismatch")
-        groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
-        group_stats = json.loads((directory / "group_stats.json").read_text(encoding="utf-8"))
-        if not (directory / "labels.jsonl").exists() or group_stats["inputs"] != group_inputs(directory):
-            raise ValueError("pass-1 groups/labels mismatch")
-        themes = read_jsonl(directory / "themes.jsonl", Theme)
-        roots = {t.theme_id for t in themes if t.parent_theme_id is None}
-        members = [tid for group in groups for tid in group.theme_ids]
-        if set(members) != roots or len(set(members)) != len(members):
-            raise ValueError("pass-1 groups must partition top-level themes")
-        matrix = np.load(directory / "block_embeddings.npy", allow_pickle=False)
-        ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
-        space = build_group_space(groups, themes, ids, matrix)
+        _, _, matrix, ids, space = load_group_inputs(directory)
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        return no_split(directory, f"groups or params incompatible ({type(exc).__name__}: {exc})")
+        logger.warning("Split inputs unusable: %s", exc)
+        return no_split(directory, f"groups or params incompatible ({type(exc).__name__})")
     if stats.get("embedding_sha256") is not None and stats["embedding_sha256"] != embedding_sha256(matrix, ids):
         raise ValueError("embedding_sha256 mismatch: split inputs")
     input_pins = {name: file_hash(directory / name) for name in PROVENANCE if (directory / name).exists()}
@@ -261,8 +294,12 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
         raise ValueError("Split encoder differs from pass 1")
     space_payload = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
                      "group_ids": list(space.group_ids)}
+    trained_space = params.get("group_space")
+    if trained_space is not None and digest(trained_space) != digest(space_payload):
+        # Gain features and the margin m are calibrated on the training groups.
+        return no_split(directory, "params trained on a different group space; retrain on this pass 1")
     identity = [stats["model_used"], ENCODING_SCHEME, params["candidate_limit"],
-                space_payload, file_hash(Path(__file__).with_name("split.py"))]
+                space_payload, feature_source_hashes()]
     cache = SplitCache(embedder, cache_dir("split"))
     cuts_by_record, split_blocks, excluded = {}, {}, 0
     try:
@@ -273,7 +310,8 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
             for block in record.blocks:
                 if record.content[block.char_start:block.char_end] != block.text:
                     raise ValueError("Split block offsets do not round-trip")
-                features = cache.features(block.text, space, params["candidate_limit"], identity)
+                features = cache.features(block.text, space, params["candidate_limit"], identity,
+                                          params["features"]["version"])
                 excluded += features.excluded
                 cuts = cut_offsets(block.text, features, params["boundary"], params["m"])
                 count += len(cuts)

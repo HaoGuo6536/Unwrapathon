@@ -291,6 +291,8 @@ def fit_boundary(features: GapFeatures, labels: np.ndarray, *, balanced=True) ->
 
 
 def boundary_probabilities(features: GapFeatures, params: dict) -> np.ndarray:
+    if params.get("kind") == STRONG_VERSION:
+        return tree_probabilities(strong_matrix(features, params["projections"]), params)
     return logistic_probabilities(boundary_matrix(features, params["pca"]), params["logistic"])[:, 1]
 
 
@@ -338,7 +340,7 @@ def choose_margin(single_reviews: list[tuple[str, GapFeatures, np.ndarray]], gri
 
 def cut_offsets(content: str, features: GapFeatures, params: dict, margin: float) -> list[int]:
     probability = boundary_probabilities(features, params)
-    return select_offsets(content, features, probability, margin)
+    return select_offsets(content, features, probability, margin, threshold=params.get("threshold", .5))
 
 
 def cut_parts(content: str, cuts: list[int]) -> list[dict]:
@@ -349,3 +351,172 @@ def cut_parts(content: str, cuts: list[int]) -> list[dict]:
     edges = [0, *sorted(cuts), len(content)]
     return [{"char_start": start, "char_end": end, "text": content[start:end]}
             for start, end in pairwise(edges)]
+
+
+STRONG_VERSION = "16a_multiscale_v1"
+BASE_FIELDS = ("gaps", "gains", "similarities", "states")
+EXTRA_FIELDS = ("context", "encodings", "numeric")
+NUMERIC_DIM = 55  # Five position, three token-cosine, 32 character, 15 CLS-scale features.
+
+
+@dataclass(frozen=True, kw_only=True)
+class StrongGapFeatures(GapFeatures):
+    context: np.ndarray
+    encodings: np.ndarray
+    numeric: np.ndarray
+
+
+def feature_arrays(features):
+    names = BASE_FIELDS + (("excluded",) + EXTRA_FIELDS if isinstance(features, StrongGapFeatures)
+                           else ("excluded",))
+    return {name: getattr(features, name) for name in names}
+
+
+def features_from_arrays(data):
+    base = [data[name].copy() for name in BASE_FIELDS]
+    excluded = int(data["excluded"])
+    if all(name in data for name in EXTRA_FIELDS):
+        return StrongGapFeatures(*base, excluded, **{name: data[name].copy() for name in EXTRA_FIELDS})
+    return GapFeatures(*base, excluded)
+
+
+def strong_gap_features(content, embedder, space, tokens, limit=None):
+    """Frozen change-16 features. No teacher, rating or fitted model is consulted."""
+    base = gap_features(content, embedder, space, tokens, limit)
+    words = word_spans(content)
+    indices = {start: i for i, (start, _) in enumerate(words)}
+    context, numeric, texts = [], [], []
+    for gap in base.gaps:
+        k = indices[gap]
+        left = tokens.vectors[tokens.offsets[:, 1] <= gap]
+        right = tokens.vectors[tokens.offsets[:, 0] >= gap]
+        context.append([left[max(0, len(left) - 2)], left[-1], right[0], right[min(1, len(right) - 1)]])
+        row = [k / len(words), gap / len(content), np.log1p(len(words)), np.log1p(k), np.log1p(len(words) - k)]
+        row.extend(float(_unit(left[-n:].mean(axis=0)) @ _unit(right[:n].mean(axis=0))) for n in (1, 3, 8))
+        for index in range(k - 2, k + 2):
+            if not 0 <= index < len(words):
+                row.extend([0.] * 8)
+                continue
+            word = content[slice(*words[index])]
+            row.extend([np.log1p(len(word)), word[0].isupper(), word[0].isalnum(), word[-1].isalnum(),
+                        np.mean([c.isalpha() for c in word]), np.mean([c.isdigit() for c in word]),
+                        np.mean([c.isupper() for c in word]), np.mean([not c.isalnum() for c in word])])
+        numeric.append(row)
+        texts.extend((content[:gap].strip(), content[gap:].strip()))
+        for width in (3, 8):
+            texts.extend((content[words[max(0, k - width)][0]:gap].strip(),
+                          content[gap:words[min(len(words), k + width) - 1][1]].strip()))
+    dim = len(space.corpus_mean)
+    encoded = np.asarray(embedder.encode(texts), dtype=float).reshape(len(base.gaps), 6, dim)
+    if not np.isfinite(encoded).all():
+        raise ValueError("Nonfinite multiscale encodings")
+    for row, vectors in zip(numeric, encoded, strict=True):
+        scores = _unit(_unit(vectors) - space.corpus_mean) @ space.vectors.T
+        for i in (0, 2, 4):
+            pair = (scores[i, :, None] + scores[i + 1, None, :]) / 2
+            np.fill_diagonal(pair, -np.inf)
+            row.extend([float(_unit(vectors[i]) @ _unit(vectors[i + 1])), scores[i].max(),
+                        scores[i + 1].max(), pair.max(), np.linalg.norm(scores[i] - scores[i + 1])])
+    return StrongGapFeatures(base.gaps, base.gains, base.similarities, base.states, base.excluded,
+                             context=np.asarray(context).reshape(len(base.gaps), 4, tokens.vectors.shape[1]),
+                             encodings=encoded, numeric=np.asarray(numeric).reshape(len(base.gaps), NUMERIC_DIM))
+
+
+def strong_projections(features):
+    from sklearn.decomposition import PCA
+
+    result = {}
+    for name, count in (("context", 32), ("encodings", 16)):
+        array = getattr(features, name)
+        rows = array.reshape(-1, array.shape[-1])
+        pca = PCA(n_components=min(count, *rows.shape), svd_solver="full", whiten=False).fit(rows)
+        result[name] = {"mean": pca.mean_.tolist(), "components": pca.components_.tolist()}
+    return result
+
+
+def strong_matrix(features, projections):
+    columns = [features.gains[:, None], features.similarities[:, None], features.numeric]
+    for name in ("context", "encodings"):
+        projection = projections[name]
+        array = (getattr(features, name) - projection["mean"]) @ np.asarray(projection["components"]).T
+        columns.append(array.reshape(len(features.gaps), array.shape[1] * array.shape[2]))
+    matrix = np.column_stack(columns)
+    if not np.isfinite(matrix).all():
+        raise ValueError("Nonfinite strong boundary features")
+    return matrix
+
+
+def fit_strong_boundary(features, labels, configuration, *, projections=None):
+    """Numeric-only JSON export; sklearn internals are checked, never unpickled."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+
+    projections = projections if projections is not None else strong_projections(features)
+    matrix = strong_matrix(features, projections)
+    model = HistGradientBoostingClassifier(
+        loss="log_loss", learning_rate=.05, max_iter=200, min_samples_leaf=20,
+        max_bins=255, early_stopping=False, class_weight=None, random_state=42,
+        categorical_features=None, **configuration).fit(matrix, labels)
+    if model.classes_.tolist() != [0, 1]:
+        raise ValueError("Boundary training needs both classes")
+    fields = ("value", "feature_idx", "num_threshold", "left", "right", "is_leaf")
+    trees = []
+    for predictors in model._predictors:
+        if len(predictors) != 1 or np.any(predictors[0].nodes["is_categorical"]):
+            raise ValueError("Unsupported histogram tree export")
+        trees.append({name: predictors[0].nodes[name].tolist() for name in fields})
+    params = {"kind": STRONG_VERSION, "configuration": configuration, "projections": projections,
+              "baseline": float(model._baseline_prediction[0, 0]), "trees": trees,
+              "n_features": matrix.shape[1], "threshold": .5}
+    validate_strong_boundary(params)
+    np.testing.assert_allclose(tree_probabilities(matrix, params), model.predict_proba(matrix)[:, 1],
+                               rtol=1e-12, atol=1e-12)
+    return params
+
+
+def validate_strong_boundary(params):
+    if (params["kind"] != STRONG_VERSION or not np.isfinite(params["baseline"])
+            or not 0 <= params["threshold"] <= 1 or not params["trees"]):
+        raise ValueError("Invalid strong boundary parameters")
+    for name in ("context", "encodings"):
+        projection = params["projections"][name]
+        mean, components = np.asarray(projection["mean"]), np.asarray(projection["components"])
+        if (mean.ndim != 1 or components.ndim != 2 or components.shape[1] != len(mean)
+                or not np.isfinite(mean).all() or not np.isfinite(components).all()):
+            raise ValueError("Invalid strong boundary projection")
+    expected = 2 + NUMERIC_DIM + sum(n * len(params["projections"][name]["components"])
+                                    for n, name in ((4, "context"), (6, "encodings")))
+    if params["n_features"] != expected:
+        raise ValueError("Invalid strong boundary feature count")
+    for tree in params["trees"]:
+        n = len(tree["value"])
+        if not n or any(len(values) != n or not np.isfinite(values).all() for values in tree.values()):
+            raise ValueError("Invalid strong boundary tree")
+        for i in range(n):
+            if tree["is_leaf"][i] not in (0, 1):
+                raise ValueError("Invalid leaf flag")
+            if not tree["is_leaf"][i] and (
+                    type(tree["feature_idx"][i]) is not int or not 0 <= tree["feature_idx"][i] < expected
+                    or any(type(tree[side][i]) is not int or not i < tree[side][i] < n
+                           for side in ("left", "right"))):
+                raise ValueError("Invalid or cyclic strong boundary tree")
+
+
+def tree_probabilities(matrix, params):
+    from scipy.special import expit
+
+    if matrix.ndim != 2 or matrix.shape[1] != params["n_features"] or not np.isfinite(matrix).all():
+        raise ValueError("Invalid tree input matrix")
+    logits = np.full(len(matrix), params["baseline"], dtype=float)
+    for tree in params["trees"]:
+        nodes = np.zeros(len(matrix), dtype=int)
+        leaf = np.asarray(tree["is_leaf"], dtype=bool)
+        feature, threshold = np.asarray(tree["feature_idx"]), np.asarray(tree["num_threshold"])
+        left, right = np.asarray(tree["left"]), np.asarray(tree["right"])
+        active = np.flatnonzero(~leaf[nodes])
+        while len(active):
+            current = nodes[active]
+            nodes[active] = np.where(matrix[active, feature[current]] <= threshold[current],
+                                     left[current], right[current])
+            active = active[~leaf[nodes[active]]]
+        logits += np.asarray(tree["value"])[nodes]
+    return expit(logits)

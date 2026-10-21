@@ -305,3 +305,16 @@ def test_training_summary_excludes_test_rows_before_counting(tmp_path, monkeypat
     monkeypatch.setattr(trainer, "teacher_summary", summary)
     with pytest.raises(RuntimeError, match="stop before measurement"):
         trainer.train(NS(output_dir=tmp_path, ratings=None), {}, rows, {}, None, None)
+
+
+def test_change16_artifacts_are_labelled_and_never_overwritten(tmp_path):
+    args = NS(label=None, retrain_recipe=None, output_dir=tmp_path)
+    assert trainer.artifact_names(args) == ("params_change16_attempt1.json", "development_change16_attempt1.json")
+    (tmp_path / "development_change16_attempt1.json").write_text("{}", encoding="utf-8")
+    with pytest.raises(FileExistsError, match="attempt1"):
+        trainer.artifact_names(args)
+    assert trainer.artifact_names(NS(label="attempt2", retrain_recipe=None, output_dir=tmp_path)) \
+        == ("params_change16_attempt2.json", "development_change16_attempt2.json")
+    assert trainer.artifact_names(NS(label=None, retrain_recipe=tmp_path / "r.json",
+                                                  output_dir=tmp_path))[0] == "params_change16_retrained.json"
+

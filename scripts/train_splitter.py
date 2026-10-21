@@ -18,38 +18,44 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import numpy as np
+import sklearn
 from sklearn.metrics import accuracy_score, f1_score
 from sklearn.model_selection import KFold
 
-from unwrapathon.contracts import EvidenceRecord, Theme
+from unwrapathon.contracts import EvidenceRecord
 from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+from unwrapathon.embed.stage import embedding_sha256
 from unwrapathon.ingest.split import (
+    STRONG_VERSION,
     GapFeatures,
     boundary_counts,
     boundary_probabilities,
-    build_group_space,
     choose_margin,
     cut_offsets,
     cut_parts,
+    feature_arrays,
+    features_from_arrays,
     fit_boundary,
     fit_polarity,
+    fit_strong_boundary,
     gap_features,
     predict_polarity,
     select_offsets,
+    strong_gap_features,
+    strong_projections,
     student_gaps,
     teacher_boundaries,
     token_states,
     word_spans,
 )
+from unwrapathon.ingest.split_stage import feature_source_hashes, load_group_inputs
 from unwrapathon.io import read_jsonl, write_bytes_atomic, write_json_atomic
-from unwrapathon.label.models import LabelAttempt
-from unwrapathon.themes.groups import group_themes, union_theme
-from unwrapathon.verify.verifier import verify
+from unwrapathon.themes.groups import union_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "data/cache/splitter"
 GROUP_FILES = ("records.jsonl", "themes.jsonl", "labels.jsonl", "block_embeddings.npy",
-               "block_ids.txt", "embed_stats.json")
+               "block_ids.txt", "embed_stats.json", "groups.jsonl", "group_stats.json")
 POLARITIES = ("mixed", "negative", "neutral", "positive")
 GRID = [i / 40 for i in range(-80, 81)]
 THRESHOLDS = [i / 10 for i in range(3, 10)]  # Exploratory nested CV only.
@@ -70,6 +76,15 @@ FEATURES = {
 }
 NAMED = (("thank you to the devs for the help. app is working once again", False),
          ("nice songs but too much adds", True))
+STRONG_GRID = [{"max_leaf_nodes": leaves, "l2_regularization": penalty}
+               for leaves in (7, 15, 31) for penalty in (1, 10)]
+STRONG_THRESHOLDS = [i / 10 for i in range(2, 9)]
+STRONG_FEATURES = {"version": STRONG_VERSION, "candidate": "all word gaps",
+                   "target": "next-span start +/-1 word; one-to-one scoring",
+                   "model_grid": STRONG_GRID, "threshold_grid": STRONG_THRESHOLDS,
+                   "selection": "4-fold inner OOF F1; OOF random-single FSR <= .05; frozen m",
+                   "cut": "p >= threshold and gain >= m; qualify then suppress within 2 words",
+                   "registration": "docs/records/2026-10-21-eval-e8-splitting.md: Change 16, attempt 1"}
 
 
 def digest(value):
@@ -88,19 +103,24 @@ def jsonl(path):
 
 
 def fingerprints(args):
-    model = json.loads((args.input_dir / "embed_stats.json").read_text(encoding="utf-8"))["model_used"]
+    directory = getattr(args, "space_dir", args.input_dir)
+    model = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))["model_used"]
     sources = ("src/unwrapathon/ingest/split.py", "scripts/train_splitter.py",
                "src/unwrapathon/embed/model.py", "src/unwrapathon/ingest/normalise.py",
                "src/unwrapathon/verify/verifier.py", "src/unwrapathon/ingest/spans.py",
-               "src/unwrapathon/themes/groups.py")
+               "src/unwrapathon/themes/groups.py", "src/unwrapathon/contracts.py",
+               "src/unwrapathon/io.py", "src/unwrapathon/embed/stage.py")
     sources += tuple(path.relative_to(ROOT).as_posix()
-                     for path in sorted((ROOT / "src/unwrapathon/group").rglob("*.py")))
-    return {"groups": {name: file_hash(args.input_dir / name) for name in GROUP_FILES},
+                     for folder in ("group", "label", "verify")
+                     for path in sorted((ROOT / f"src/unwrapathon/{folder}").rglob("*.py")))
+    return {"groups": {name: file_hash(directory / name) for name in GROUP_FILES},
+            "records": file_hash(args.input_dir / "records.jsonl"),
+            "space_dir": directory.resolve().as_posix(), "feature_sources": feature_source_hashes(),
             "teacher.jsonl": file_hash(args.aspects_dir / "teacher.jsonl"),
             "selection.jsonl": file_hash(args.aspects_dir / "selection.jsonl"),
             "ratings": file_hash(args.ratings), "model_name": model,
             "model_name_sha256": hashlib.sha256(model.encode("utf-8")).hexdigest(),
-            "encoding_scheme": ENCODING_SCHEME,
+            "encoding_scheme": ENCODING_SCHEME, "sklearn_version": sklearn.__version__,
             "source": {name: file_hash(ROOT / name) for name in sources}}
 
 
@@ -253,18 +273,16 @@ def register_candidates(reviews, identity, output):
 
 
 def load_space(args, records, memo):
-    themes = read_jsonl(args.input_dir / "themes.jsonl", Theme)
-    finals = {a.theme_id: a for a in read_jsonl(args.input_dir / "labels.jsonl", LabelAttempt)}
-    raw = {rid: record.content_raw for rid, record in records.items()}
-    for theme in themes:
-        final = finals.get(theme.theme_id)
-        theme.label = final.label if final else None
-        theme.verification = (verify(final.label, theme.member_record_ids, raw)
-                              if final and final.label else final.verification if final else None)
-    groups = group_themes(themes, memo)
-    matrix = np.load(args.input_dir / "block_embeddings.npy", allow_pickle=False)
-    block_ids = (args.input_dir / "block_ids.txt").read_text(encoding="utf-8").splitlines()
-    space = build_group_space(groups, themes, block_ids, matrix)
+    directory = getattr(args, "space_dir", args.input_dir)
+    groups, themes, matrix, block_ids, space = load_group_inputs(directory)
+    stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
+    if (stats.get("encoding_scheme", ENCODING_SCHEME) != ENCODING_SCHEME
+            or (stats.get("embedding_sha256") is not None
+                and stats["embedding_sha256"] != embedding_sha256(matrix, block_ids))):
+        raise ValueError("Group-space embedding hash/encoding mismatch")
+    stored_records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    if block_ids != [b.block_id for r in stored_records for b in r.blocks]:
+        raise ValueError("Group-space records/embedding rows mismatch")
     memberships = {}
     by_id = {theme.theme_id: theme for theme in themes}
     for group in groups:
@@ -274,24 +292,23 @@ def load_space(args, records, memo):
     return space, memberships
 
 
-def extract(reviews, memo, space, limit, identity, output):
+def extract(reviews, memo, space, limit, identity, output, *, version="9bc_v2"):
     folder = output / "features"
     folder.mkdir(exist_ok=True)
     extracted = []
     token_passes = 0
     for i, review in enumerate(reviews):
-        key = digest([identity, limit, review["content"]])
+        key = digest([identity, version, limit, review["content"]])
         path = folder / f"{key}.npz"
         if path.exists():
             with np.load(path, allow_pickle=False) as cached:
-                features = GapFeatures(*(cached[k].copy() for k in ("gaps", "gains", "similarities", "states")),
-                                       int(cached["excluded"]))
+                features = features_from_arrays(cached)
         else:
             tokens = token_states(review["content"], memo.embedder)
-            features = gap_features(review["content"], memo, space, tokens, limit)
+            extractor = strong_gap_features if version == STRONG_VERSION else gap_features
+            features = extractor(review["content"], memo, space, tokens, limit)
             write_bytes_atomic(path, lambda stream, features=features: np.savez_compressed(
-                stream, gaps=features.gaps, gains=features.gains, similarities=features.similarities,
-                states=features.states, excluded=features.excluded))
+                stream, **feature_arrays(features)))
             token_passes += 1
         indices = {q: k for k, (q, _) in enumerate(word_spans(review["content"]))}
         labels = np.array([int(any(abs(indices[q] - indices[b]) <= 1 for b in review["boundaries"]))
@@ -305,8 +322,9 @@ def extract(reviews, memo, space, limit, identity, output):
 
 def merge_features(reviews):
     values = [review["features"] for review in reviews]
-    return GapFeatures(*(np.concatenate([getattr(value, name) for value in values])
-                         for name in ("gaps", "gains", "similarities", "states")))
+    arrays = {name: np.concatenate([getattr(value, name) for value in values])
+              for name in feature_arrays(values[0]) if name != "excluded"}
+    return features_from_arrays(arrays | {"excluded": sum(value.excluded for value in values)})
 
 
 def polarity_data(reviews):
@@ -549,15 +567,19 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
         raise ValueError("Params inputs changed; retrain before scoring")
     if params["membership_snapshot"] == "pre-rebuild":
         raise ValueError("Pre-rebuild params cannot score E8; rebuild and retrain first")
+    if params.get("features", {}).get("version") == STRONG_VERSION and not params.get("promoted"):
+        raise ValueError("Unpromoted change-16 artifact cannot score E8")
     claim_test_receipt(args.output_dir, {"started_unix": time(), "params_sha256": file_hash(args.output_dir / "params.json"),
                                          "identity": identity})
     reviews, mapping = load_reviews(rows, records, args.ratings, "test")
-    examples, _ = extract(reviews, memo, space, params["candidate_limit"], identity, args.output_dir)
+    version = params["features"]["version"]
+    extractor = strong_gap_features if version == STRONG_VERSION else gap_features
+    examples, _ = extract(reviews, memo, space, params["candidate_limit"], identity, args.output_dir, version=version)
     result = evaluate(examples, params["boundary"], params["polarity"], params["m"])
     cases, generator = synthetic_joins(reviews, memberships)
     for case in cases:
-        features = gap_features(case["content"], memo, space, token_states(case["content"], memo.embedder),
-                                params["candidate_limit"])
+        features = extractor(case["content"], memo, space, token_states(case["content"], memo.embedder),
+                             params["candidate_limit"])
         cuts = cut_offsets(case["content"], features, params["boundary"], params["m"])
         hit, extras, _ = boundary_counts(case["content"], cuts, [case["join"]])
         case.update(cuts=cuts, hit=bool(hit), extra_cuts=extras)
@@ -568,7 +590,7 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
         synthetic[label] = {"hits": hits, "cases": len(subset), "recall": hits / len(subset) if subset else None}
     named = []
     for text, expected_cut in NAMED:
-        features = gap_features(text, memo, space, token_states(text, memo.embedder), params["candidate_limit"])
+        features = extractor(text, memo, space, token_states(text, memo.embedder), params["candidate_limit"])
         cuts = cut_offsets(text, features, params["boundary"], params["m"])
         named.append({"content": text, "cuts": cuts, "parts": cut_parts(text, cuts),
                       "expected_cut": expected_cut, "passed": bool(cuts) == expected_cut})
@@ -580,46 +602,183 @@ def score_test(args, params, identity, rows, records, memo, space, memberships):
     print(json.dumps(result, indent=2))
 
 
+def preserve_attempt_two(output):
+    path = output / "params.json"
+    if not path.exists() or json.loads(path.read_text(encoding="utf-8"))["features"]["version"] != "9bc_v2":
+        return
+    for name in ("params", "development"):
+        target = output / f"{name}_attempt2.json"
+        if target.exists():
+            continue  # development.json may already describe change 16; never overwrite history.
+        with target.open("xb") as stream:
+            stream.write((output / f"{name}.json").read_bytes())
+
+
+def require_train(reviews):
+    if not reviews or any(r["split"] != "train" for r in reviews):
+        raise ValueError("Strong student fitting/selection is TRAIN-only")
+
+
+def predict_reviews(reviews, boundary):
+    probability = boundary_probabilities(merge_features(reviews), boundary)
+    edges = np.cumsum([len(r["features"].gaps) for r in reviews])
+    return np.split(probability, edges[:-1])
+
+
+def strong_selection(reviews):
+    """Only inner OOF scores select a recipe; no outer-held row enters here."""
+    require_train(reviews)
+    folds, probabilities = [], [[None] * len(reviews) for _ in STRONG_GRID]
+    for train_ids, held_ids in KFold(4, shuffle=True, random_state=42).split(reviews):
+        fitting, held = [reviews[i] for i in train_ids], [reviews[i] for i in held_ids]
+        features = merge_features(fitting)
+        projections = strong_projections(features)
+        labels = np.concatenate([r["labels"] for r in fitting])
+        folds.append({"fit_review_ids": [r["record_id"] for r in fitting],
+                      "held_review_ids": [r["record_id"] for r in held]})
+        for i, configuration in enumerate(STRONG_GRID):
+            model = fit_strong_boundary(features, labels, configuration, projections=projections)
+            for index, values in zip(held_ids, predict_reviews(held, model), strict=True):
+                probabilities[i][index] = values
+    curve = []
+    for i, values in enumerate(probabilities):
+        singles = [(r["content"], r["features"], p) for r, p in zip(reviews, values, strict=True)
+                   if r["selection_half"] == "random" and len(r["points"]) == 1]
+        for threshold in STRONG_THRESHOLDS:
+            margin, _ = choose_margin(singles, GRID, threshold=threshold)
+            counts, false, n = diagnostic_score(reviews, values, threshold, margin)
+            curve.append({"configuration_index": i, "threshold": threshold, "m": margin,
+                          "false_splits": false, "single_reviews": n, **counts_metrics(counts)})
+    chosen = max(curve, key=lambda r: (r["f1"], -r["threshold"], -r["configuration_index"]))
+    recipe = {"configuration": STRONG_GRID[chosen["configuration_index"]],
+              "threshold": chosen["threshold"], "m": chosen["m"]}
+    return recipe, {"folds": folds, "curve": curve}
+
+
+def fit_recipe(reviews, recipe):
+    require_train(reviews)
+    boundary = fit_strong_boundary(merge_features(reviews), np.concatenate([r["labels"] for r in reviews]),
+                                   recipe["configuration"])
+    boundary["threshold"] = recipe["threshold"]
+    return boundary
+
+
+def strong_cv(reviews):
+    require_train(reviews)
+    counts, false, singles, folds = np.zeros(3, dtype=int), 0, 0, []
+    for number, (train_ids, held_ids) in enumerate(KFold(5, shuffle=True, random_state=42).split(reviews), 1):
+        fitting, held = [reviews[i] for i in train_ids], [reviews[i] for i in held_ids]
+        recipe, inner = strong_selection(fitting)
+        boundary = fit_recipe(fitting, recipe)
+        result, fp, n = diagnostic_score(held, predict_reviews(held, boundary), recipe["threshold"], recipe["m"])
+        counts += result
+        false, singles = false + fp, singles + n
+        folds.append({"fit_review_ids": [r["record_id"] for r in fitting],
+                      "held_review_ids": [r["record_id"] for r in held], "recipe": recipe,
+                      "inner": inner, "boundary": counts_metrics(result), "false_splits": fp, "single_reviews": n})
+        print(f"change16 outer fold {number}: " + json.dumps({"boundary": counts_metrics(result),
+              "false_splits": fp, "single_reviews": n, "recipe": recipe}), flush=True)
+    return {"boundary": counts_metrics(counts), "false_splits": false, "single_reviews": singles,
+            "false_split_rate": false / singles, "folds": folds}
+
+
+def reference_reviews(examples):
+    """Attempt-2 features on the new space, with its original top-eight pool."""
+    output = []
+    for review in examples:
+        f = review["features"]
+        keep = np.flatnonzero(np.isin(f.gaps, student_gaps(review["content"], 8)))
+        legacy = GapFeatures(*(getattr(f, name)[keep] for name in ("gaps", "gains", "similarities", "states")))
+        output.append(review | {"features": legacy, "labels": review["labels"][keep]})
+    return output
+
+
+def named_cases(memo, space, boundary, margin):
+    result = []
+    for text, expected in NAMED:
+        features = strong_gap_features(text, memo, space, token_states(text, memo.embedder))
+        cuts = cut_offsets(text, features, boundary, margin)
+        result.append({"content": text, "cuts": cuts, "parts": cut_parts(text, cuts),
+                       "expected_cut": expected, "passed": bool(cuts) == expected})
+    return result
+
+
+def retrain_recipe(path, identity):
+    params = json.loads(Path(path).read_text(encoding="utf-8"))
+    if params["features"] != STRONG_FEATURES or not params["promoted"]:
+        raise ValueError("Only the promoted unchanged change-16 recipe may be retrained")
+    for key in ("source", "feature_sources", "teacher.jsonl", "selection.jsonl", "ratings", "model_name", "encoding_scheme"):
+        if identity[key] != params["identity"][key]:
+            raise ValueError(f"Recipe training identity changed: {key}")
+    return params
+
+
+def artifact_names(args):
+    """Labelled change-16 outputs; a finished attempt is never overwritten."""
+    label = getattr(args, "label", None) or (
+        "retrained" if getattr(args, "retrain_recipe", None) else "attempt1")
+    names = (f"params_change16_{label}.json", f"development_change16_{label}.json")
+    if any((args.output_dir / name).exists() for name in names):
+        raise FileExistsError(f"change-16 artifacts labelled {label!r} exist; pass a new --label")
+    return names
+
+
 def train(args, identity, rows, records, memo, space):
-    preserve_attempt_one(args.output_dir)
+    params_name, development_name = artifact_names(args)
     reviews, mapping = load_reviews(rows, records, args.ratings, "train")
     summary = teacher_summary([r for r in rows if r["split"] == "train"], records) | {"scope": "TRAIN only"}
+    preserve_attempt_two(args.output_dir)
+    prior = retrain_recipe(args.retrain_recipe, identity) if args.retrain_recipe else None
     print("TRAIN teacher counts: " + json.dumps(summary), flush=True)
     print("TRAIN mapping and balance: " + json.dumps(mapping), flush=True)
-    limit, ceilings = register_candidates(reviews, identity, args.output_dir)
-    examples, token_passes = extract(reviews, memo, space, limit, identity, args.output_dir)
-    development = cross_validate(examples)
-    diagnostics = owner_diagnostics(examples, records)
-    boundary, polarity, margin, curve = fit_models(examples)
-    fitted = evaluate(examples, boundary, polarity, margin)
-    baseline = args.output_dir / "pre_rebuild_groups.json"
-    if not baseline.exists():
-        # Frozen on this first, explicitly pre-rebuild execution; never overwritten on retrain.
-        with baseline.open("x", encoding="utf-8") as stream:
-            json.dump(identity["groups"], stream, sort_keys=True)
-    old_groups = json.loads(baseline.read_text(encoding="utf-8"))
-    snapshot = "pre-rebuild" if old_groups == identity["groups"] else "changed-since-pre-rebuild"
-    params = {"identity": identity, "membership_snapshot": snapshot, "features": FEATURES,
-              "candidate_limit": limit, "m": margin, "grid": GRID,
-              "boundary": boundary, "polarity": polarity,
-              "group_space": {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
-                              "group_ids": list(space.group_ids)}}
-    stats = {"kind": "development, NOT E8", "attempt": 2, "identity": identity,
-             "teacher": summary, "train": mapping, "diagnostics": diagnostics,
-             "oracle": ceilings, "candidate_limit": limit, "m": margin,
-             "cv": development, "train_false_splits": fitted["false_splits"],
-             "train_single_reviews": fitted["single_reviews"], "train_false_split_rate": fitted["false_split_rate"],
-             "margin_curve": curve, "excluded_token_candidates": sum(r["features"].excluded for r in examples),
-             "memo": dict(memo.stats), "token_forward_passes": token_passes,
-             "membership_snapshot": snapshot, "test": "PENDING after rebuild and retrain",
-             "mixed_themes": "PENDING change 10", "attribution": "PENDING change 11"}
+    ceiling = oracle(reviews, None)
+    write_json_atomic(args.output_dir / "candidate_registration_change16.json", {"identity": identity, "oracle": ceiling})
+    print("TRAIN all-gap oracle: " + json.dumps(ceiling), flush=True)
+    examples, token_passes = extract(reviews, memo, space, None, identity, args.output_dir, version=STRONG_VERSION)
+    if prior is None:
+        reference = cross_validate(reference_reviews(examples))
+        development = strong_cv(examples)
+        recipe, selection = strong_selection(examples)
+        promoted = development["boundary"]["f1"] >= .7 and development["false_split_rate"] <= .05
+    else:
+        reference, development, selection = None, prior["promotion_cv"], None
+        recipe, promoted = prior["recipe"], True
+    boundary = fit_recipe(examples, recipe)
+    polarity = fit_polarity(*polarity_data(examples))
+    named = named_cases(memo, space, boundary, recipe["m"])
+    old_groups = json.loads((args.output_dir / "pre_rebuild_groups.json").read_text(encoding="utf-8"))
+    # Added groups/group_stats keys are NOT proof of a rebuilt embedding/theme generation.
+    snapshot = ("pre-rebuild" if all(identity["groups"].get(k) == v for k, v in old_groups.items())
+                else "changed-since-pre-rebuild")
+    if prior is not None and snapshot == "pre-rebuild":
+        raise ValueError("Frozen recipe retrain requires rebuilt pass-1 inputs")
+    payload = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
+               "group_ids": list(space.group_ids)}
+    params = {"identity": identity, "membership_snapshot": snapshot, "features": STRONG_FEATURES,
+              "candidate_limit": None, "m": recipe["m"], "grid": GRID, "recipe": recipe,
+              "boundary": boundary, "polarity": polarity, "group_space": payload,
+              "space_dir": identity["space_dir"], "group_space_sha256": digest(payload),
+              "promoted": promoted, "promotion_cv": {k: v for k, v in development.items() if k != "folds"}}
+    stats = {"kind": "TRAIN development, NOT E8", "change": 16, "attempt": 1, "identity": identity,
+             "teacher": summary, "train": mapping, "oracle": ceiling, "cv": development,
+             "attempt2_new_space_reference": reference, "final_selection": selection, "recipe": recipe,
+             "promoted": promoted, "named_train_fit": named, "group_space_sha256": digest(payload),
+             "space_dir": identity["space_dir"], "membership_snapshot": snapshot,
+             "token_forward_passes": token_passes, "memo": dict(memo.stats),
+             "excluded_token_candidates": sum(r["features"].excluded for r in examples),
+             "test": "PENDING after rebuild and frozen-recipe retrain"}
     if fingerprints(args) != identity:
         raise ValueError("Inputs changed during training; params not published")
-    write_json_atomic(args.output_dir / "params.json", params)
-    write_json_atomic(args.output_dir / "development.json", stats)
-    printable = {k: v for k, v in stats.items() if k not in {"margin_curve", "cv", "diagnostics", "identity"}}
-    printable["cv"] = {k: v for k, v in development.items() if k != "folds"}
-    print(json.dumps(printable, indent=2), flush=True)
+    artifact_names(args)  # Re-check just before writing: another run may have finished.
+    write_json_atomic(args.output_dir / params_name, params)
+    if promoted:
+        write_json_atomic(args.output_dir / "params.json", params)
+    write_json_atomic(args.output_dir / development_name, stats)
+    write_json_atomic(args.output_dir / "development.json", stats)  # Latest run; labelled copy above.
+    print("CHANGE16 RESULT: " + json.dumps({"cv": params["promotion_cv"], "recipe": recipe, "promoted": promoted,
+          "space_dir": params["space_dir"], "group_space_sha256": params["group_space_sha256"],
+          "reference": {k: v for k, v in reference.items() if k != "folds"} if reference else None,
+          "named_train_fit": named}), flush=True)
 
 
 def main(argv=None):
@@ -628,10 +787,15 @@ def main(argv=None):
     mode.add_argument("--train", action="store_true")
     mode.add_argument("--score-test", action="store_true")
     parser.add_argument("--input-dir", type=Path, default=ROOT / "data/processed/spotify_90d")
+    parser.add_argument("--space-dir", type=Path, default=ROOT / "data/processed/spotify_90d")
+    parser.add_argument("--retrain-recipe", type=Path, help="refit a promoted recipe on rebuilt space; no selection")
+    parser.add_argument("--label", help="change-16 artifact label (default attempt1, or retrained); never overwritten")
     parser.add_argument("--aspects-dir", type=Path, default=ROOT / "data/cache/aspects")
     parser.add_argument("--ratings", type=Path, default=ROOT / "data/raw/app_store/2026-10-21.jsonl")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     args = parser.parse_args(argv)
+    if args.retrain_recipe and not args.train:
+        parser.error("--retrain-recipe requires --train")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if (args.output_dir / "test.started.json").exists():
         raise FileExistsError("Test receipt exists: neither re-scoring nor refitting is permitted")
