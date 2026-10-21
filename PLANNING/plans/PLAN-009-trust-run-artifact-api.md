@@ -98,6 +98,8 @@ GitNexus impact check: not needed — new files only. Later edits to `api.py` by
 | Judges probe the trust score | pitch | Credibility | Hand-set label in the UI; citation quality weighted highest (SPEC-001 §4.4) |
 | S9 wording of `internal_consistency`, freshness reference time and "resolvable" `source_uri` | spec ambiguity | Formula choices | `[assumed]` readings in change 1; flag for SPEC-001 S9 |
 | E6 "cold start from cache" does not say which caches | spec ambiguity | Pass/fail depends on it | `[assumed]`: fresh process, raw + embedding + label caches present, models loaded from disk; the embedding-cache-empty time is recorded too |
+| A fresh embedding encode differs from the cache by ≤ 3e-7 in ~19% of rows, and UMAP/HDBSCAN turn that into a different theme set (`spotify_6w`: 18/17 → 19/14 themes/children), so every label cache lookup misses | result | Themes are reproducible only from the same embedding bytes; a cleared cache or another machine needs fresh labels (live calls) | Keep the embedding cache for the demo; follow-up: quantise embeddings before clustering and test a 1e-7 perturbation (PLAN-004/005) — see the E6 record |
+| E6 was measured on a 16-core desktop CPU, not a laptop | result | A slower laptop could take ~1.5–2× (round 0 is single-threaded UMAP) | Owner (2026-10-21): slower is acceptable; the 60 s bar is stricter than needed |
 
 ## 7. Deferred follow-ups
 
@@ -105,12 +107,17 @@ GitNexus impact check: not needed — new files only. Later edits to `api.py` by
 
 ## 8. Definition of done
 
-- [ ] `run_pipeline.py --dataset <primary> --offline` writes a `run.json` that validates as `RunArtifact`.
-- [ ] The three test files pass.
-- [ ] `scripts/serve.py` answers the four read endpoints with the network disabled (checked once by hand, noted in §9).
-- [ ] `docs/records/YYYY-MM-DD-eval-e6-end-to-end.md` records E6 ≤ 60 s with block count and commit hash.
+- [x] `run_pipeline.py --dataset <primary> --offline` writes a `run.json` that validates as `RunArtifact`.
+- [x] The three test files pass.
+- [x] `scripts/serve.py` answers the four read endpoints with the network disabled (checked once by hand, noted in §9).
+- [x] `docs/records/YYYY-MM-DD-eval-e6-end-to-end.md` records E6 ≤ 60 s with block count and commit hash.
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | Changes 1–7 (Sol) | Trust breakdown, `run.json` builder, pipeline runner, offline FastAPI, E6 script, fixture and tests | `unwrap-p009-sol-1` |
+| 2026-10-21 | Opus review → fixes (Sol) | FAIL (MAJOR: a re-clustered theme kept its id and could ship a stale `VERIFIED` badge). Fixes: re-verify final labels against current members with a FALLBACK on change, merge partial-run timings, build and write `run.json` once, refuse a busy E6 port, SDK-free `label/models.py`, top-level-only `/emerging`, lighter list payloads, a real offline-runner subprocess test. The orchestrator kept stored verification for small skipped children (no false FALLBACK) | `unwrap-p009-sol-2`; commit `52dfb0e` |
+| 2026-10-21 | Real pipeline | `run_pipeline.py --offline` on `spotify_90d` and `spotify_6w` wrote `run.json` files that validate as `RunArtifact` (90d: 20 top-level + 12 children, all `VERIFIED`; 6w: 18 + 17, all `VERIFIED` after labelling 6w live once: 35/35 first attempt, 50.9 s) | `data/processed/*/run.json` |
+| 2026-10-21 | Serve check by hand | `serve.py --dataset spotify_90d --offline`: `/themes`, `/themes/{id}`, `/emerging`, `/emerging?all=true`, `/records/{id}` all 200; `/ask` rehearsed 200 from cache, other questions 503 | E6 record |
+| 2026-10-21 | E6 | **PASS:** `spotify_6w` (19,923 blocks) 36.6–37.4 s over three runs (36.7 s at `e3921ba`) to the first `/themes` 200; `spotify_90d` (42,578 blocks) 54.9 s and 55.3 s. Empty embedding cache: 119.7 s (embed 85.8 s) and a different theme set (see §6). Desktop CPU; owner says slower is fine | `docs/records/2026-10-21-eval-e6-end-to-end.md`; commit `e3921ba` |
