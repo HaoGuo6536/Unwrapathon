@@ -87,6 +87,14 @@ def test_partial_matches_full_pair_and_preserves_extra_failures():
     ]
 
 
+def test_labelled_topic_without_verification_matches_theme_reason():
+    label = {"label": "Topic", "summary": "S.", "citations": [], "confidence": .5}
+    topic = {"topic_id": "grp_x", "label": label, "verification": None}
+    theme = {"theme_id": "t", "label": label, "verification": None}
+    assert app.classify_card(topic)["reason"] == app.classify_card(theme)["reason"] \
+        == "Not checked by the verifier."
+
+
 def test_unlabelled_uses_last_attempt_only():
     card = {"label": None, "label_attempts": [{"error": "old"}, {"error": "latest failure"}]}
     assert app.classify_card(card)["reason"] == "latest failure"
@@ -310,11 +318,74 @@ def test_fixture_topics_render_in_api_order(ui, run):
     assert not page.exception
     assert not any(item.value == app.TOPICS_FALLBACK for item in page.text)
     labels = [item.label for item in page.expander]
-    assert "1 member themes · open cards" in labels
+    assert "1 member theme · open cards" in labels
     assert "2 member themes · open cards" in labels
     member_calls = [path for _, path, _ in calls if path.startswith("/themes/")]
     assert member_calls == ["/themes/" + theme_id
                             for topic in run["topics"] for theme_id in topic["theme_ids"]]
+
+
+@pytest.mark.parametrize("explanation,attempts,expected", [
+    ("Group label failed verification", [{"error": "provider error"}],
+     "Group label failed verification"),
+    (None, [{"error": "old error"}, {"error": "latest error"}], "latest error"),
+    (None, [], "No label attempt recorded."),
+])
+def test_unlabelled_topic_title_and_reason(ui, run, explanation, attempts, expected):
+    page, _ = ui
+    topic = copy.deepcopy(run["topics"][0])
+    topic.update(label=None, verification={"explanation": explanation}, label_attempts=attempts)
+    run["topics"] = [topic]
+    page.run()
+    assert not page.exception
+    texts = [item.value for item in page.text]
+    assert f"Unlabelled topic · {topic['topic_id']}" in texts
+    assert "Unlabelled · answer" not in texts
+    assert expected in texts
+    if explanation:
+        assert "provider error" not in texts
+        assert "No label attempt recorded." not in texts
+
+
+@pytest.mark.parametrize("latest,counts,expected", [
+    (4, {"1": 2, "3": 4, "7": 99}, [0, 2, 0, 4, 0]),
+    (0, {"0": 0}, [0]),
+    (None, {"0": 2}, None),
+    (4, {}, None),
+    (4, None, None),
+])
+def test_topic_records_sparkline(ui, run, monkeypatch, latest, counts, expected):
+    page, _ = ui
+    topic = copy.deepcopy(run["topics"][0])
+    topic.update(bucket_counts=counts, state=None, theme_ids=[])
+    run["topics"] = [topic]
+    run["meta"].update(latest_bucket=latest, bucket_seconds=None, bucket_origin=None)
+    for theme in run["themes"]:
+        theme["state"]["emerging"] = False
+    charts = []
+    monkeypatch.setattr(app.st, "line_chart", lambda data: charts.append(data))
+    page.run()
+    assert not page.exception
+    assert charts == ([] if expected is None else [expected])
+    texts = [item.value for item in page.text]
+    assert ("Records per bucket (all member themes)" in texts) is (expected is not None)
+    assert "Strength over time" not in texts
+
+
+def test_topic_with_state_keeps_strength_sparkline(ui, run, monkeypatch):
+    page, _ = ui
+    topic = copy.deepcopy(run["topics"][0])
+    topic.update(state=run["themes"][0]["state"], theme_ids=[])
+    run["topics"] = [topic]
+    for theme in run["themes"]:
+        theme["state"]["emerging"] = False
+    charts = []
+    monkeypatch.setattr(app.st, "line_chart", lambda data: charts.append(data))
+    page.run()
+    assert not page.exception
+    assert charts == [topic["state"]["s"]]
+    assert any(item.value == "Strength over time" for item in page.text)
+    assert not any(item.value == "Records per bucket (all member themes)" for item in page.text)
 
 
 def test_stripped_unlabelled_history_and_empty_emerging(ui, run):

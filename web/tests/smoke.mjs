@@ -26,6 +26,7 @@ console.log(`Ports: API ${apiPort}, Vite ${uiPort}`)
 const temp = path.join(web, 'node_modules', '.cache', 'smoke-temp')
 await mkdir(temp, { recursive: true })
 const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: '',
+  HF_HUB_OFFLINE: '1',
   API_TARGET: `http://127.0.0.1:${apiPort}`, UI_BASE_URL: `http://127.0.0.1:${uiPort}`,
   TMP: temp, TEMP: temp, TMPDIR: temp }
 const children = []
@@ -59,13 +60,16 @@ async function run(command, args) {
   })
 }
 try {
-  const api = start(path.join(root, '.venv', 'Scripts', 'python.exe'), ['scripts/serve.py', '--dataset', 'fixture', '--run', 'tests/fixtures/run_fixture.json', '--offline', '--no-ask-model', '--port', String(apiPort)], root, 'api')
+  // Construct the fixture API directly: no dotenv loading, model loads or data/ access.
+  const api = start(path.join(root, '.venv', 'Scripts', 'python.exe'), ['-c',
+    'from pathlib import Path; import sys, uvicorn; from unwrapathon.report.api import create_app; uvicorn.run(create_app(Path("tests/fixtures/run_fixture.json")), host="127.0.0.1", port=int(sys.argv[1]))',
+    String(apiPort)], root, 'api')
   await ready(apiPort, api)
   const vite = start(process.execPath, ['node_modules/vite/bin/vite.js', '--port', String(uiPort)], web, 'vite')
   await ready(uiPort, vite)
   const fixture = JSON.parse(await readFile(path.join(root, 'tests', 'fixtures', 'run_fixture.json'), 'utf8'))
   const id = fixture.themes[0].theme_id
-  for (const [name, route, expected] of [['themes', '/themes', 200], ['theme-detail', `/themes/${id}`, 200], ['emerging', '/emerging', 200], ['topics', '/topics', 404], ['ask', '/ask', 503]]) {
+  for (const [name, route, expected] of [['themes', '/themes', 200], ['theme-detail', `/themes/${id}`, 200], ['emerging', '/emerging', 200], ['topics', '/topics', 200], ['topic-detail', `/topics/${fixture.topics[1].topic_id}`, 200], ['ask', '/ask', 503]]) {
     const file = path.join(out, `${name}.json`)
     const args = ['--silent', '--show-error', '--max-time', '10', '--output', file, '--write-out', '%{http_code}']
     if (name === 'ask') args.push('-X', 'POST', '-H', 'Content-Type: application/json', '--data', JSON.stringify({ question: 'What changed this week?' }))
@@ -73,11 +77,16 @@ try {
     const status = Number(await run('curl.exe', args))
     const body = JSON.parse(await readFile(file, 'utf8'))
     assert.equal(status, expected, JSON.stringify(body))
-    if (name === 'themes' || name === 'emerging') assert.equal(body.meta.dataset, fixture.dataset)
-    const summary = body.themes ? `themes=${body.themes.map((theme) => theme.theme_id).join(',')}` : body.theme_id ? `theme_id=${body.theme_id}; children=${body.children.map((theme) => theme.theme_id).join(',')}` : JSON.stringify(body)
+    if (['themes', 'emerging', 'topics'].includes(name)) assert.equal(body.meta.dataset, fixture.dataset)
+    if (name === 'topics') {
+      assert.deepEqual(body.topics.map((topic) => topic.topic_id), [...fixture.topics].reverse().map((topic) => topic.topic_id))
+      for (const topic of body.topics) assert.deepEqual(topic, fixture.topics.find((value) => value.topic_id === topic.topic_id))
+    }
+    if (name === 'topic-detail') assert.deepEqual(body, fixture.topics[1])
+    const summary = body.topics ? `topics=${body.topics.map((topic) => topic.topic_id).join(',')}` : body.topic_id ? `topic_id=${body.topic_id}; members=${body.theme_ids.join(',')}` : body.themes ? `themes=${body.themes.map((theme) => theme.theme_id).join(',')}` : body.theme_id ? `theme_id=${body.theme_id}; children=${body.children.map((theme) => theme.theme_id).join(',')}` : JSON.stringify(body)
     console.log(`curl ${name === 'ask' ? 'POST' : 'GET'} /api${route}: HTTP ${status}; ${summary}`)
   }
-  try { console.log(await run(process.execPath, ['tests/browser-smoke.mjs'])) }
+  try { console.log(await run(process.execPath, process.env.npm_execpath ? [process.env.npm_execpath, 'run', 'test:browser'] : ['tests/browser-smoke.mjs'])) }
   catch (error) { console.error(String(error)); throw error }
   console.log(`Evidence: ${out}`)
 } finally {

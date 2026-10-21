@@ -8,6 +8,7 @@ import { TrustHover } from './TrustHover'
 export interface Insight {
   label: ThemeLabel | null; verification: VerificationResult | null
   theme_id?: string; state?: TemporalState | null; trust?: TrustBreakdown
+  topic_id?: string; theme_ids?: string[]; bucket_counts?: Record<string, number>
   record_count?: number; label_attempts?: LabelAttempt[]; child_theme_ids?: string[]
   // Future: PLAN-013 change 9.
   drift?: { delta: number; p: number; shifting: boolean }; error?: string | null
@@ -27,17 +28,23 @@ export function InsightCard({ insight, meta, detail = false, kind }: { insight: 
   const last = attempts?.at(-1)
   const muted = !insight.label || !['VERIFIED', 'PARTIAL'].includes(insight.verification?.verdict ?? '')
   const state = insight.state
+  const latest = meta?.latest_bucket
+  const counts = kind === 'Topic' && !state && insight.bucket_counts && Object.keys(insight.bucket_counts).length &&
+    latest != null && Number.isInteger(latest) && latest >= 0
+    ? Array.from({ length: latest + 1 }, (_, bucket) => insight.bucket_counts![String(bucket)] ?? 0) : null
+  const countsLabel = 'Records per bucket (all member themes)'
   return <article className={`insight-card ${muted ? 'is-muted' : ''}`} data-verdict={insight.label ? insight.verification?.verdict ?? 'UNCHECKED' : 'UNLABELLED'}>
     <div className="card-heading">
       <div><p className="eyebrow">{kind ?? (insight.theme_id ? 'Theme' : 'Answer')}</p>
-        <h2>{insight.label?.label ?? `Unlabelled${insight.theme_id ? ` · ${insight.theme_id}` : kind ? ` ${kind.toLowerCase()}` : ' answer'}`}</h2>
+        <h2>{insight.label?.label ?? (kind === 'Topic' ? `Unlabelled topic · ${insight.topic_id}` : `Unlabelled${insight.theme_id ? ` · ${insight.theme_id}` : ' answer'}`)}</h2>
+        {kind === 'Topic' && insight.theme_ids && <p className="muted">{insight.theme_ids.length} member {insight.theme_ids.length === 1 ? 'theme' : 'themes'}</p>}
       </div>
       <span className={`verdict verdict-${insight.verification?.verdict.toLowerCase() ?? (insight.label ? 'unchecked' : 'unlabelled')}`}>{insight.label ? insight.verification?.verdict ?? 'UNCHECKED' : 'UNLABELLED'}</span>
     </div>
     {insight.label && <p>{insight.label.summary}</p>}
     {insight.verification && <p className="verification-note">{insight.verification.explanation}</p>}
     {insight.label && !insight.verification && <p className="verification-note">Not checked by the verifier.</p>}
-    {!insight.label && <p className="verification-note">{insight.error ?? last?.error ??
+    {!insight.label && !(kind === 'Topic' && insight.verification?.explanation) && <p className="verification-note">{insight.error ?? last?.error ??
       (last?.refusal_category ? `Provider refusal: ${last.refusal_category}` : null) ??
       (last?.verification?.explanation || historyError ||
         (attempts === undefined && insight.theme_id ? 'Loading last labelling attempt…' :
@@ -49,6 +56,7 @@ export function InsightCard({ insight, meta, detail = false, kind }: { insight: 
       {insight.drift?.shifting && <span className="tag">Shifting</span>}
     </div>
     {state && <div className="history"><span className="muted">Strength over time</span><Sparkline values={state.s} /></div>}
+    {counts && <div className="history"><span className="muted">{countsLabel}</span><Sparkline values={counts} label={countsLabel} /></div>}
     {insight.label && <p className="muted">Confidence: {insight.label.confidence.toFixed(2)} · model self-report</p>}
     <QuoteList label={insight.label} verification={insight.verification} />
     <div className="card-bottom">

@@ -39,7 +39,11 @@ def classify_card(card: dict) -> dict:
     reason = verification.get("explanation") or (
         "Not checked by the verifier." if label and card.get("verification") is None
         else "No verifier explanation.")
-    if not label:
+    if card.get("topic_id") and not label:
+        attempts = card.get("label_attempts") or []
+        last = attempts[-1] if attempts else {}  # Same rule as the React card: last attempt only.
+        reason = verification.get("explanation") or last.get("error") or "No label attempt recorded."
+    elif not label:
         attempts = card.get("label_attempts") or []
         last = attempts[-1] if attempts else {}
         reason = (card.get("error") or last.get("error")
@@ -216,11 +220,16 @@ def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=Fals
     with st.container(border=True):
         if muted:
             st.caption("Greyed · " + view["verdict"])
-        title = label.get("label") or "Unlabelled · " + card.get("theme_id", "answer")
+        title = label.get("label") or (
+            "Unlabelled topic · " + card["topic_id"] if card.get("topic_id")
+            else "Unlabelled · " + card.get("theme_id", "answer"))
         if muted:
             plain(title, muted=True)
         else:
             st.subheader(escape_markdown(title))
+        if card.get("topic_id"):
+            count = len(card.get("theme_ids") or [])
+            plain(f"{count} member {'theme' if count == 1 else 'themes'}", muted)
         plain(view["verdict"], muted)
         if label:
             plain(label.get("summary", ""), muted)
@@ -239,6 +248,12 @@ def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=Fals
         if state.get("s"):
             plain("Strength over time", muted)
             st.line_chart(state["s"])
+        elif card.get("topic_id") and card.get("state") is None:
+            latest = meta.get("latest_bucket")
+            counts = card.get("bucket_counts")
+            if isinstance(latest, int) and latest >= 0 and counts:
+                plain("Records per bucket (all member themes)", muted)
+                st.line_chart([counts.get(str(bucket), 0) for bucket in range(latest + 1)])
         if label:
             confidence = label.get("confidence")
             value = f"{confidence:.2f}" if confidence is not None else "unavailable"
@@ -274,7 +289,7 @@ def render_topics(payload: dict, fallback: bool, meta: dict, api: ApiClient):
     for index, topic in enumerate(topics):
         render_card(topic, meta, api, f"topic:{index}")
         ids = topic.get("theme_ids", [])
-        with st.expander(f"{len(ids)} member themes · open cards"):
+        with st.expander(f"{len(ids)} member {'theme' if len(ids) == 1 else 'themes'} · open cards"):
             # Preserve API topic/member order; never rank again in the UI.
             for member_index, theme_id in enumerate(ids):
                 try:

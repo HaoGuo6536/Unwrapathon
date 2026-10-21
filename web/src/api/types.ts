@@ -40,11 +40,12 @@ export interface Theme {
 }
 export type RunTheme = Theme
 export interface ThemeDetail extends Theme { children: Theme[] }
-// PLAN-012 change 7: prospective contract, not yet served by the current API.
 export interface Topic {
   topic_id: string; label: ThemeLabel | null; verification: VerificationResult | null
   theme_ids: string[]; bucket_counts: Record<string, number>; state: TemporalState | null
   trust: TrustBreakdown
+  // Future: PLAN-013 change 9; absent on current runs.
+  drift?: { delta: number; p: number; shifting: boolean }
 }
 export interface RunRecord { source_type: SourceType; source_uri: string; content_raw: string; timestamp_source: number }
 export interface RecordDetail extends RunRecord { record_id: string }
@@ -54,7 +55,7 @@ export interface Counts {
 }
 export interface Timings {
   ingest?: number | null; embed?: number | null; themes?: number | null
-  temporal?: number | null; label?: number | null; report?: number | null
+  temporal?: number | null; label?: number | null; group?: number | null; report?: number | null
 }
 export interface RunMeta {
   // Added by API list endpoints; optional for compatibility with older servers.
