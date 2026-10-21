@@ -108,6 +108,7 @@ def test_fixture_validates():
 
 
 def test_fixture_regenerates_identically(dataset, tmp_path):
+    add_group_fixture(dataset)
     target = tmp_path / "regenerated.json"
     artifact.write_run(artifact.build_run("fixture"), target)
     generated, stored = json.loads(target.read_text(encoding="utf-8")), json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -343,7 +344,7 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
         return SimpleNamespace(run_stage=lambda *a, **kw: calls.append((name, a, kw)))
     monkeypatch.setattr(runner.importlib, "import_module", imported)
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
-    assert runner.main(["--dataset", "fixture", "--until", "label", "--offline", "--embed-model", "embed-x",
+    assert runner.main(["--dataset", "fixture", "--until", "group", "--offline", "--embed-model", "embed-x",
                         "--label-model", "label-x", "--round0", "labelprop", "--bucket", "week",
                         "--provider", "anthropic"]) == 0
     assert calls[0][2] == {"raw_globs": ["fixture_raw.jsonl"], "window_days": 90}
@@ -351,6 +352,7 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
     assert calls[2][2] == {"round0": "labelprop"}
     assert calls[3][2] == {"bucket": "week"}
     assert calls[4][2] == {"model": "label-x", "provider": "anthropic", "offline": True}
+    assert calls[5][0] == "unwrapathon.group.stage" and calls[5][2] == calls[4][2]
     timings = json.loads((dataset / "pipeline_timings.json").read_text(encoding="utf-8"))
     assert timings["report"] is None and all(timings[s] >= 0 for s in runner.STAGES[:-1])
 
@@ -368,7 +370,7 @@ def test_partial_runner_preserves_timings_and_writes_report_once(dataset, monkey
     from unwrapathon.report import stage as report_stage
     runner = load_script("run_pipeline")
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
-    previous = dict(zip(runner.STAGES, [1., 2., 3., 4., 5., 6.], strict=True))
+    previous = {stage: float(i) for i, stage in enumerate(runner.STAGES, 1)}
     write_json_atomic(dataset / "pipeline_timings.json", previous)
     build = Mock(wraps=report_stage.build_run)
     write = Mock(wraps=report_stage.write_run)
@@ -489,3 +491,73 @@ def test_skipped_small_child_keeps_stored_verification(dataset):
     assert child.label == parent.label
     assert child.verification.verdict.value == "REJECTED" and child.verification.checked == 0
     assert not any(line.startswith("FALLBACK: label verification:") for line in run.meta.fallbacks)
+
+
+def add_group_fixture(directory):
+    """Two topics over the existing fixture; preserve all four theme-card states."""
+    from unwrapathon.themes.groups import ThemeGroup, group_id_for
+
+    run = artifact.build_run("fixture")
+    label = run.themes[0].label.model_copy(update={"label": "Downloads stop on screen lock"})
+    groups = [ThemeGroup(group_id=group_id_for(["partial", "verified"]),
+                         theme_ids=["partial", "verified"], label=label,
+                         verification=verify(label, list(run.records),
+                                             {rid: record.content_raw for rid, record in run.records.items()})),
+              ThemeGroup(group_id=group_id_for(["rejected"]), theme_ids=["rejected"])]
+    write_jsonl_atomic(directory / "groups.jsonl", sorted(groups, key=lambda group: group.group_id))
+
+
+def test_topics_round_trip_and_union_trust(dataset):
+    add_group_fixture(dataset)
+    run = artifact.build_run("fixture", timings={"group": .25})
+    assert len(run.topics) == 2 and run.meta.timings_s.group == .25
+    multi = next(topic for topic in run.topics if len(topic.theme_ids) == 2)
+    singleton = next(topic for topic in run.topics if len(topic.theme_ids) == 1)
+    assert multi.bucket_counts == {0: 1, 1: 1, 2: 1, 4: 1, 5: 1}
+    assert multi.state is None and multi.verification.verdict is Verdict.VERIFIED
+    assert multi.trust.corroboration == pytest.approx(1 - np.exp(-5 / 20))
+    assert multi.trust.temporal_freshness == pytest.approx(np.exp(-2.5 / 30))
+    assert multi.trust.internal_consistency == 1
+    assert singleton.label == run.themes[2].label and singleton.verification == run.themes[2].verification
+    assert singleton.trust == run.themes[2].trust
+    assert artifact.RunArtifact.model_validate_json(run.model_dump_json()) == run
+    old = run.model_dump(mode="json")
+    del old["topics"]
+    del old["meta"]["timings_s"]["group"]
+    legacy = artifact.RunArtifact.model_validate(old)
+    assert legacy.topics == [] and legacy.meta.timings_s.group is None
+
+
+def test_topic_reverification_revokes_stale_badge(dataset):
+    add_group_fixture(dataset)
+    records = artifact.read_jsonl(dataset / "records.jsonl", EvidenceRecord)
+    records[0].content_raw = "The old cited wording is no longer present here."
+    write_jsonl_atomic(dataset / "records.jsonl", records)
+    run = artifact.build_run("fixture")
+    multi = next(topic for topic in run.topics if len(topic.theme_ids) == 2)
+    assert multi.verification.verdict is Verdict.PARTIAL
+    assert multi.trust.citation_quality == pytest.approx(2 / 3)
+    assert any("topic verification: stale label" in message for message in run.meta.fallbacks)
+
+
+@pytest.mark.parametrize("changed", ["themes.jsonl", "labels.jsonl"])
+def test_stale_group_inputs_drop_topics_with_fallback(dataset, changed):
+    from unwrapathon.themes.groups import group_inputs
+
+    add_group_fixture(dataset)
+    write_json_atomic(dataset / "group_stats.json", {"inputs": group_inputs(dataset)})
+    assert len(artifact.build_run("fixture").topics) == 2
+    path = dataset / changed
+    path.write_bytes(path.read_bytes() + b"\n")
+    run = artifact.build_run("fixture")
+    assert run.topics == []
+    assert any(line.startswith("FALLBACK: topics: themes or labels changed") for line in run.meta.fallbacks)
+
+
+@pytest.mark.parametrize("members", [[], ["missing"], ["unlabelled"], ["partial", "partial"]])
+def test_invalid_topic_membership_rejected(dataset, members):
+    add_group_fixture(dataset)
+    run = artifact.build_run("fixture").model_dump(mode="json")
+    run["topics"][0]["theme_ids"] = members
+    with pytest.raises(ValueError, match="Topic members"):
+        artifact.RunArtifact.model_validate(run)

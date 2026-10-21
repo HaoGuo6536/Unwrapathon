@@ -1,0 +1,209 @@
+"""E7 (synthetic): group 24 planted topic/style themes with live labels, then score recovery.
+
+Themes are planted at the theme boundary from tests/fixtures/style_variants.py, so this
+measures grouping, not E2 clustering. Writes only under --scratch-root (gitignored by
+default). The live path needs GEMINI_API_KEY; --load-env loads it from .env into this
+process through config.load_env() without printing anything.
+"""
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SCRATCH = ROOT / "data" / "cache" / "e7"
+DATASET = "style_variants"
+STYLES_PER_TOPIC = 3
+
+
+def load_fixtures():
+    """Import tests/fixtures as a package via sys.modules (no sys.path edit)."""
+    if "fixtures" not in sys.modules:  # pytest may already have imported the package.
+        spec = importlib.util.spec_from_file_location(
+            "fixtures", ROOT / "tests" / "fixtures" / "__init__.py",
+            submodule_search_locations=[str(ROOT / "tests" / "fixtures")])
+        package = importlib.util.module_from_spec(spec)
+        sys.modules["fixtures"] = package
+        spec.loader.exec_module(package)
+    from fixtures.style_variants import make_corpus
+    from fixtures.synthetic_topics import TOPICS
+    return make_corpus, TOPICS
+
+
+def load_runner():
+    spec = importlib.util.spec_from_file_location("e7_pipeline", ROOT / "scripts" / "run_pipeline.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    return runner
+
+
+def prepare(scratch: Path, settings) -> None:
+    from unwrapathon.contracts import EvidenceRecord, RawItem, Theme
+    from unwrapathon.ingest.near_dupe import is_countable
+    from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+    from unwrapathon.paths import processed_dir
+    from unwrapathon.themes.identity import theme_id_for
+
+    make_corpus, topics = load_fixtures()
+    directory = processed_dir(DATASET)
+    if (directory / "themes.jsonl").exists():
+        print("Prepared input already exists; not overwriting it.")
+        return
+    rows = make_corpus()
+    raw = [RawItem(source_type="app_store", source_uri=f"https://example.org/e7/{i}",
+                   external_id=f"e7-{i}", author_hash=f"synthetic-{i}", text=row.text,
+                   source_timestamp=row.timestamp,
+                   metadata={"adapter": "synthetic-e7", "adapter_version": "1", "fetched_at": row.timestamp})
+           for i, row in enumerate(rows)]
+    raw_path = scratch / "raw" / f"{DATASET}.jsonl"
+    write_jsonl_atomic(raw_path, raw)
+    runner = load_runner()
+    args = argparse.Namespace(dataset=DATASET, raw=[str(raw_path)], window_days=None,
+                              embed_model=settings.embed_model, round0="umap_hdbscan", bucket="day",
+                              label_model=None, provider="gemini", offline=False)
+    timings = {}
+    for stage in ("ingest", "embed"):
+        started = perf_counter()
+        print(stage, json.dumps(runner.run_one(stage, args, settings)), flush=True)
+        timings[stage] = perf_counter() - started
+    records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    vectors = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+    ids = (directory / "block_ids.txt").read_text().splitlines()
+    by_block = dict(zip(ids, vectors, strict=True))
+    memberships = defaultdict(list)
+    for record in records:
+        row = rows[int(record.provenance.external_id.removeprefix("e7-"))]
+        memberships[(row.topic, row.style)].append(record)
+    themes, truth = [], {}
+    for (topic, style), members in sorted(memberships.items()):
+        block_ids = sorted(block.block_id for record in members for block in record.blocks)
+        matrix = np.asarray([by_block[bid] for bid in block_ids], dtype=float)
+        matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+        center = matrix.mean(axis=0)
+        center /= np.linalg.norm(center)
+        theme_id = theme_id_for(block_ids)
+        themes.append(Theme(theme_id=theme_id, member_record_ids=sorted(r.record_id for r in members),
+                            member_block_ids=block_ids, centroid=center.tolist()))
+        truth[theme_id] = {"topic": topic, "topic_name": topics[topic], "style": style,
+                           "records": len(members), "countable_records": sum(map(is_countable, members))}
+    # Below min_records a theme is not labelled, and E7 would measure the near-dupe rule.
+    starved = {tid: row for tid, row in truth.items() if row["countable_records"] < settings.min_records}
+    if starved:
+        raise SystemExit(f"planted themes below min_records countable: {json.dumps(starved)}")
+    embed = json.loads((directory / "embed_stats.json").read_text())
+    write_jsonl_atomic(directory / "themes.jsonl", sorted(themes, key=lambda theme: theme.theme_id))
+    write_json_atomic(directory / "themes_meta.json", {
+        "embedding_sha256": embed["embedding_sha256"], "round0_path": "E7 planted theme boundary (not clustering)",
+        "n_blocks": len(vectors), "n_themes": len(themes), "noise_frac": 0,
+        "fallbacks": ["E7 fixture: 24 planted topic/style themes; evaluates grouping, not E2 clustering"]})
+    write_json_atomic(scratch / "e7_truth.json", truth)
+    started = perf_counter()
+    runner.run_one("temporal", args, settings)
+    timings["temporal"] = perf_counter() - started
+    write_json_atomic(directory / "pipeline_timings.json", timings)
+    print(json.dumps({"prepared_themes": len(themes), "records": len(records),
+                      "min_countable": min(row["countable_records"] for row in truth.values())}), flush=True)
+
+
+def live(scratch: Path, settings) -> int:
+    from unwrapathon.group.stage import run_stage as group_stage
+    from unwrapathon.io import write_json_atomic
+    from unwrapathon.label.client import call_structured, make_sync_client
+    from unwrapathon.label.prompt import SYSTEM_PROMPT
+    from unwrapathon.label.schema import THEME_LABEL_SCHEMA
+    from unwrapathon.label.stage import run_stage as label_stage
+    from unwrapathon.paths import processed_dir
+    from unwrapathon.report.stage import run_stage as report_stage
+
+    if not os.environ.get("GEMINI_API_KEY"):
+        print("BLOCKED: GEMINI_API_KEY is not set (pass --load-env to load it from .env).", flush=True)
+        return 2
+    client = make_sync_client("gemini", settings)
+    try:  # One tiny call: is the key valid and the free-tier quota not exhausted?
+        result = call_structured(client, provider="gemini", model=settings.gemini_label_model,
+                                 system=SYSTEM_PROMPT,
+                                 user="Connectivity check only. Return label Ready, summary Ready, citations [], confidence 0.",
+                                 schema=THEME_LABEL_SCHEMA, max_tokens=256, thinking_level="low")
+    finally:
+        client.close()
+    preflight = {"status": "PASS" if result.parsed is not None else "BLOCKED", "error": result.error,
+                 "api_calls": result.api_calls, "model_served": result.model_served}
+    write_json_atomic(scratch / "e7_preflight.json", preflight)
+    print("preflight: " + json.dumps(preflight), flush=True)
+    if result.parsed is None:
+        return 2  # call_structured already backs off on 429; never start the batch on exhaustion.
+    directory = processed_dir(DATASET)
+    timings = json.loads((directory / "pipeline_timings.json").read_text())
+    for name, stage in [("label", label_stage), ("group", group_stage), ("report", report_stage)]:
+        started = perf_counter()
+        out = stage(DATASET, settings, **({"timings": timings} if name == "report" else {"provider": "gemini"}))
+        timings[name] = perf_counter() - started
+        write_json_atomic(directory / "pipeline_timings.json", timings)
+        print(name + ": " + json.dumps(out, default=str), flush=True)
+        if name == "label":
+            attempts = [json.loads(line) for line in (directory / "labels.jsonl").read_text().splitlines()]
+            if any("429" in (attempt["error"] or "") for attempt in attempts):
+                print("BLOCKED: persistent quota error; group stage not started.", flush=True)
+                return 2
+    return score(scratch)
+
+
+def score(scratch: Path) -> int:
+    from unwrapathon.io import write_json_atomic
+    from unwrapathon.paths import processed_dir
+    from unwrapathon.report.run_artifact import RunArtifact
+
+    _, topics = load_fixtures()
+    run = RunArtifact.model_validate_json((processed_dir(DATASET) / "run.json").read_text())
+    truth = json.loads((scratch / "e7_truth.json").read_text())
+    groups, recovered, mixed = [], set(), []
+    for group in run.topics:
+        counts = Counter(truth[tid]["topic"] for tid in group.theme_ids)
+        topic, count = counts.most_common(1)[0]
+        purity, coverage = count / len(group.theme_ids), count / STYLES_PER_TOPIC
+        if purity >= .9 and coverage >= .8:
+            recovered.add(topic)
+        if len(counts) > 1:
+            mixed.append(group.topic_id)
+        groups.append({"group_id": group.topic_id, "themes": group.theme_ids,
+                       "planted_topics": [topics[t] for t in sorted(counts)],
+                       "label": group.label.label if group.label else None,
+                       "verdict": group.verification.verdict.value if group.verification else None,
+                       "purity": purity, "coverage": coverage})
+    result = {"status": "PASS" if len(recovered) >= 7 and not mixed else "FAIL",
+              "recovered": len(recovered), "total_topics": len(topics), "mixed_groups": mixed, "groups": groups}
+    write_json_atomic(scratch / "e7_result.json", result)
+    print(json.dumps(result, indent=2), flush=True)
+    return 0 if result["status"] == "PASS" else 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scratch-root", type=Path, default=DEFAULT_SCRATCH)
+    parser.add_argument("--live", action="store_true", help="label, group, report and score (Gemini calls)")
+    parser.add_argument("--score", action="store_true", help="re-score an existing run.json only")
+    parser.add_argument("--load-env", action="store_true", help="load GEMINI_API_KEY from .env")
+    args = parser.parse_args(argv)
+    scratch = args.scratch_root.resolve()
+    os.environ["UNWRAPATHON_DATA_DIR"] = str(scratch)  # paths.data_dir() reads this per call.
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    if args.load_env:
+        from unwrapathon.config import load_env
+        load_env()
+    if args.score:
+        return score(scratch)
+    from unwrapathon.config import Settings
+    settings = Settings(label_concurrency=1)  # Production min_records; serial calls for the free tier.
+    prepare(scratch, settings)
+    return live(scratch, settings) if args.live else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

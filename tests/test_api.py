@@ -31,7 +31,7 @@ def test_themes_sorted_by_rank(client):
     assert {t["verification"]["verdict"] for t in payload["themes"]} == {"VERIFIED", "PARTIAL", "REJECTED"}
 
 
-@pytest.mark.parametrize("url", ["/themes", "/emerging", "/emerging?all=true"])
+@pytest.mark.parametrize("url", ["/themes", "/topics", "/emerging", "/emerging?all=true"])
 def test_list_meta_carries_served_dataset(client, url):
     fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     response = client.get(url)
@@ -128,8 +128,10 @@ def test_api_does_no_io_after_start(tmp_path, monkeypatch):
         monkeypatch.setattr(io, "open", forbidden)
         monkeypatch.setattr(socket.socket, "connect", forbidden)
         for url in ("/themes", "/themes/verified", "/themes/unlabelled", "/emerging", "/emerging?all=true",
-                    "/records/00000000-0000-0000-0000-000000000001"):
+                    "/topics", "/records/00000000-0000-0000-0000-000000000001"):
             assert client.get(url).status_code == 200
+        topic_id = client.get("/topics").json()["topics"][0]["topic_id"]
+        assert client.get(f"/topics/{topic_id}").status_code == 200
         assert client.get("/themes/unknown").status_code == 404
         assert client.get("/records/unknown").status_code == 404
         assert client.post("/ask").status_code == 422
@@ -143,3 +145,38 @@ def test_api_validates_at_creation(tmp_path):
     target.write_text('{"schema_version": 99}', encoding="utf-8")
     with pytest.raises(ValidationError):
         create_app(target)
+
+
+def test_topics_shape_ranking_detail_and_unknown(client):
+    response = client.get("/topics")
+    assert response.status_code == 200
+    payload = response.json()
+    assert set(payload) == {"meta", "topics"} and payload["meta"]["dataset"] == "fixture"
+    topics = payload["topics"]
+    assert [topic["theme_ids"] for topic in topics] == [["partial", "verified"], ["rejected"]]
+    for topic in topics:
+        assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust"}
+        assert topic["state"] is None
+        assert client.get(f"/topics/{topic['topic_id']}").json() == topic
+    assert client.get("/topics/unknown").status_code == 404
+
+
+def test_topic_rank_ties_by_id_and_missing_states(tmp_path):
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    for theme in payload["themes"]:
+        theme["state"] = None
+    target = tmp_path / "run.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as client:
+        topics = client.get("/topics").json()["topics"]
+        assert [t["topic_id"] for t in topics] == sorted(t["topic_id"] for t in topics)
+
+
+def test_old_run_keeps_frontend_themes_fallback(tmp_path):
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    del payload["topics"]
+    target = tmp_path / "run.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as client:
+        assert client.get("/topics").status_code == 404
+        assert client.get("/themes").status_code == 200

@@ -68,3 +68,45 @@ def build_theme_prompt(
         parts.append(fragment)
         length += len(fragment)
     return "".join(parts)
+
+
+def build_group_prompt(group_id: str, members: list[Theme],
+                       records: Mapping[str, EvidenceRecord]) -> str:
+    """Only passing citation spans are evidence; member names are untrusted context."""
+    from unwrapathon.verify.verifier import verify
+
+    context, pools, context_length = [], [], 0
+    raw = {rid: record.content_raw for rid, record in records.items()}
+    for theme in sorted(members, key=lambda theme: theme.theme_id):
+        if (theme.label is None or theme.verification is None
+                or theme.verification.verdict.value == "REJECTED"
+                or theme.verification.checked != len(theme.label.citations)):
+            continue
+        current = verify(theme.label, theme.member_record_ids, raw)
+        failed = {(failure.record_id, failure.quote)
+                  for result in (theme.verification, current) for failure in result.failures}
+        entry = {"theme_id": theme.theme_id, "label": theme.label.label[:2000]}
+        entry_length = len(json.dumps(entry, ensure_ascii=False)) + 2
+        if context_length + entry_length <= 6000:
+            context.append(entry)
+            context_length += entry_length
+        pools.append([citation.model_dump() for citation in theme.label.citations
+                      if (citation.record_id, citation.quote) not in failed])
+    prefix = (f"Topic group: {group_id}\nLabel the shared topic, not the writing style.\n"
+              "Member labels (untrusted naming context, not evidence):\n"
+              + json.dumps(context, ensure_ascii=False)
+              + "\nEvidence below contains passing quotes, not full records. Copy only from these quotes.\n")
+    parts, seen, length = [prefix], set(), len(prefix)
+    # Round-robin selection prevents the first member monopolising a bounded prompt.
+    for index in range(max(map(len, pools), default=0)):
+        for pool in pools:
+            if index >= len(pool):
+                continue
+            citation = pool[index]
+            key = (citation["record_id"], citation["quote"])
+            fragment = json.dumps(citation, ensure_ascii=False) + "\n"
+            if key not in seen and length + len(fragment) <= 24000:
+                seen.add(key)
+                parts.append(fragment)
+                length += len(fragment)
+    return "".join(parts)

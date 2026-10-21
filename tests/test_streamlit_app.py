@@ -250,8 +250,9 @@ def ui(run, monkeypatch):
     return AppTest.from_file(str(APP_PATH), default_timeout=20), calls
 
 
-def test_render_walkthrough_and_ask(ui):
+def test_render_walkthrough_and_ask(ui, run):
     page, calls = ui
+    run.pop("topics")  # Exercise the themes fallback; topics are covered below.
     page.run()
     assert not page.exception
     assert any(item.value == app.TOPICS_FALLBACK for item in page.text)
@@ -303,8 +304,22 @@ def test_topics_members_and_metadata(ui, run):
     assert member_calls == ["/themes/partial", "/themes/verified"]
 
 
+def test_fixture_topics_render_in_api_order(ui, run):
+    page, calls = ui
+    page.run()
+    assert not page.exception
+    assert not any(item.value == app.TOPICS_FALLBACK for item in page.text)
+    labels = [item.label for item in page.expander]
+    assert "1 member themes · open cards" in labels
+    assert "2 member themes · open cards" in labels
+    member_calls = [path for _, path, _ in calls if path.startswith("/themes/")]
+    assert member_calls == ["/themes/" + theme_id
+                            for topic in run["topics"] for theme_id in topic["theme_ids"]]
+
+
 def test_stripped_unlabelled_history_and_empty_emerging(ui, run):
     page, calls = ui
+    run.pop("topics")
     child = run["themes"][-1]
     child["parent_theme_id"] = None
     child["label_attempts"] = [{"error": "old"}, {"error": "latest provider error"}]
@@ -335,6 +350,7 @@ def test_user_text_stays_literal_and_unsafe_source_is_not_linked(ui, run):
 @pytest.mark.parametrize("verdict", ["REJECTED", "UNCHECKED"])
 def test_greyed_quotes_and_records_are_verbatim(ui, run, verdict):
     page, _ = ui
+    run.pop("topics")
     theme = next(item for item in run["themes"] if item["theme_id"] == "rejected")
     text = "don't ** [x](javascript:alert(1)) <script> $x$\nSecond quote line."
     record_id = next(iter(run["records"]))

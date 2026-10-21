@@ -8,7 +8,7 @@ from time import perf_counter
 
 from unwrapathon import config
 
-STAGES = ("ingest", "embed", "themes", "temporal", "label", "report")
+STAGES = ("ingest", "embed", "themes", "temporal", "label", "group", "report")
 
 
 def stage_range(first: str, last: str) -> tuple[str, ...]:
@@ -40,7 +40,7 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"round0": args.round0}
     elif stage == "temporal":
         kwargs = {"bucket": args.bucket}
-    elif stage == "label":
+    elif stage in {"label", "group"}:
         kwargs = {"model": args.label_model, "provider": args.provider, "offline": args.offline}
     elif stage == "report":
         kwargs = {"timings": timings}

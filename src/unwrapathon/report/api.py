@@ -60,6 +60,10 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     ranked = sorted(roots, key=lambda t: (-(t.state.rank_score or 0) if t.state else 0, t.theme_id))
     by_emergence = sorted(roots,
                           key=lambda t: (-t.state.emerging_score if t.state else 0, t.theme_id))
+    topics_by_id = {topic["topic_id"]: topic for topic in payload["topics"]}
+    rank_by_id = {theme.theme_id: (theme.state.rank_score or 0) if theme.state else 0 for theme in roots}
+    ranked_topics = sorted(run.topics, key=lambda topic: (
+        -max((rank_by_id[tid] for tid in topic.theme_ids), default=0), topic.topic_id))
     app.state.run = run
     app.state.ask_embedder = embedder
     app.state.ask_client = client
@@ -69,6 +73,19 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     @app.get("/themes")
     def themes():
         return {"meta": meta, "themes": [summaries[t.theme_id] for t in ranked]}
+
+    @app.get("/topics")
+    def topics():
+        if not run.topics and roots:
+            # Keep the existing React /themes fallback working for pre-group runs.
+            raise HTTPException(404, "Topics unavailable; rerun the group and report stages")
+        return {"meta": meta, "topics": [topics_by_id[topic.topic_id] for topic in ranked_topics]}
+
+    @app.get("/topics/{topic_id}")
+    def topic_detail(topic_id: str):
+        if topic_id not in topics_by_id:
+            raise HTTPException(404, "Unknown topic")
+        return topics_by_id[topic_id]
 
     @app.get("/themes/{theme_id}")
     def theme_detail(theme_id: str):

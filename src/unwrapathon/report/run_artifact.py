@@ -9,7 +9,15 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from unwrapathon.contracts import EvidenceRecord, SourceType, Theme, TrustBreakdown
+from unwrapathon.contracts import (
+    EvidenceRecord,
+    SourceType,
+    TemporalState,
+    Theme,
+    ThemeLabel,
+    TrustBreakdown,
+    VerificationResult,
+)
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.io import read_jsonl, write_json_atomic
 from unwrapathon.label.models import LabelAttempt
@@ -39,6 +47,7 @@ class Timings(BaseModel):
     themes: float | None = None
     temporal: float | None = None
     label: float | None = None
+    group: float | None = None
     report: float | None = None
 
 
@@ -77,6 +86,16 @@ class RunRecord(BaseModel):
     timestamp_source: float
 
 
+class RunTopic(BaseModel):
+    topic_id: str
+    label: ThemeLabel | None = None
+    verification: VerificationResult | None = None
+    theme_ids: list[str]
+    bucket_counts: dict[int, int] = Field(default_factory=dict)
+    state: TemporalState | None = None
+    trust: TrustBreakdown
+
+
 class RunArtifact(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1] = 1
@@ -86,6 +105,7 @@ class RunArtifact(BaseModel):
     meta: RunMeta
     themes: list[RunTheme]
     records: dict[str, RunRecord]
+    topics: list[RunTopic] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_indexes(self):
@@ -109,6 +129,22 @@ class RunArtifact(BaseModel):
                     raise ValueError("Invalid theme hierarchy")
                 ancestors.add(parent)
                 parent = themes[parent].parent_theme_id
+        return self
+
+    @model_validator(mode="after")
+    def check_topics(self):
+        if len({topic.topic_id for topic in self.topics}) != len(self.topics):
+            raise ValueError("Duplicate topic IDs in run artifact")
+        roots = {theme.theme_id for theme in self.themes if theme.parent_theme_id is None}
+        seen = set()
+        for topic in self.topics:
+            members = set(topic.theme_ids)
+            if (not members or len(members) != len(topic.theme_ids)
+                    or not members <= roots or seen & members):
+                raise ValueError("Topic members must be disjoint, nonempty top-level theme IDs")
+            seen.update(members)
+        if self.topics and seen != roots:
+            raise ValueError("Topics must cover all top-level themes")
         return self
 
 
@@ -215,6 +251,11 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
                                         for message in stats.get("fallbacks", [])))
     fallback_union.extend(verification_fallbacks)
     temporal_meta = temporal.get("meta", {})
+    group_stats = _optional(directory / "group_stats.json")
+    fallback_union.extend(message for message in group_stats.get("fallbacks", [])
+                          if message not in fallback_union)
+    topics = _build_topics(directory, merged, records, embeddings, source, latest,
+                           {**group_stats, **temporal_meta}, fallback_union)
     noise_frac, n_blocks = clustering.get("noise_frac"), clustering.get("n_blocks")
     commit, dirty = _git_state()
     meta = RunMeta(
@@ -222,7 +263,9 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
         embedding_sha256=source_hash,
         round0_path=clustering.get("round0_path"), hdbscan_impl=clustering.get("hdbscan_impl"),
         gate_source=temporal_meta.get("gate_source"),
-        label_models_served=sorted(label["models_served"]) if "models_served" in label else None,
+        label_models_served=(sorted(set(label.get("models_served", {}))
+                                    | set(group_stats.get("models_served", {})))
+                             if "models_served" in label or "models_served" in group_stats else None),
         bucket_seconds=temporal_meta.get("bucket_seconds"), bucket_origin=temporal_meta.get("origin"),
         latest_bucket=temporal_meta.get("latest_bucket"),
         counts=Counts(
@@ -240,7 +283,56 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
     return RunArtifact(
         dataset=dataset, source_type=source, generated_at=datetime.now(UTC), meta=meta, themes=merged,
         records={rid: RunRecord.model_validate(records[rid].model_dump()) for rid in sorted(member_ids)},
+        topics=topics,
     )
+
+
+def _build_topics(directory, themes, records, embeddings, source, latest, grid, fallbacks):
+    if not (directory / "groups.jsonl").exists():
+        return []  # Legacy artifacts do not require a grouping stage.
+    # Keep the offline API/report import path free of clustering and SDK dependencies.
+    from unwrapathon.themes.groups import (
+        ThemeGroup,
+        group_bucket_counts,
+        group_inputs,
+        union_theme,
+    )
+
+    inputs = _optional(directory / "group_stats.json").get("inputs")
+    if inputs is not None and inputs != group_inputs(directory):
+        # Re-clustered or relabelled since grouping: a now-REJECTED member must not stay grouped.
+        fallbacks.append("FALLBACK: topics: themes or labels changed since the group stage; "
+                         "topics dropped, rerun group")
+        return []
+    by_id = {theme.theme_id: theme for theme in themes}
+    raw = {rid: record.content_raw for rid, record in records.items()}
+    topics = []
+    for group in read_jsonl(directory / "groups.jsonl", ThemeGroup):
+        if not group.theme_ids or any(tid not in by_id for tid in group.theme_ids):
+            raise ValueError("Stale topic membership; rerun group stage")
+        union = union_theme(group, by_id, embeddings)
+        if len(group.theme_ids) == 1:
+            member = by_id[group.theme_ids[0]]
+            label, verification = member.label, member.verification
+        else:
+            label = group.label
+            verification = verify(label, union.member_record_ids, raw) if label else group.verification
+            fields = {"verdict", "passed", "checked", "failures"}
+            if (label is not None and (group.verification is None
+                    or verification.model_dump(include=fields) != group.verification.model_dump(include=fields))):
+                fallbacks.append(f"FALLBACK: topic verification: stale label for {group.group_id} re-verified")
+        if grid.get("bucket_seconds") is None or grid.get("origin") is None:
+            raise ValueError("Topic counts require the group or temporal bucket grid")
+        counts = group_bucket_counts(union.member_record_ids, records, grid["bucket_seconds"], grid["origin"])
+        # S9 uses distinct union blocks and their mean unit-vector centroid, not
+        # an average of member trusts. Existing meta.trust_formulas remain exact.
+        topics.append(RunTopic(
+            topic_id=group.group_id, label=label, verification=verification,
+            theme_ids=group.theme_ids, bucket_counts=counts,
+            # Change 6 plugs the gate's union-count TemporalState in here later.
+            state=None, trust=trust_breakdown(union, records, verification, source, latest,
+                                             block_embeddings=embeddings)))
+    return topics
 
 
 def write_run(run: RunArtifact, path: str | Path) -> None:
