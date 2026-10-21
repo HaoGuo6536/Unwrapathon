@@ -4,7 +4,7 @@ type: plan
 title: Cached raw items become deduplicated, segmented evidence records
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -55,7 +55,7 @@ A dataset holds one `source_type` `[assumed]`; `dataset.json.source_type` is wha
 1. Change 7, then change 1 + `tests/test_normalise.py`; commit.
 2. Changes 2–3 + `tests/test_ingest.py`; commit.
 3. Changes 4–5 + `tests/test_segment.py`; commit.
-4. Change 6; run `.venv/Scripts/python -m unwrapathon.ingest --dataset <slug> --raw "data/raw/reddit/*.jsonl"`
+4. Change 6; run `.venv/Scripts/python -m unwrapathon.ingest --dataset <slug> --raw "data/raw/app_store/*.jsonl"`
    on the real cache; copy `records`, `blocks`, `dupe_rate` and the histogram into §9.
 
 GitNexus impact check: not needed — new files only.
@@ -81,7 +81,8 @@ GitNexus impact check: not needed — new files only.
 
 | Item | Type | Impact | Mitigation / owner |
 |------|------|--------|--------------------|
-| Sentence splitter quality on Reddit text | technical | Odd block sizes | Simple regex first; adjust only if the distribution log looks wrong |
+| Sentence splitter quality on review text (missing punctuation, emoji, all caps) | technical | Odd block sizes | Simple regex first; adjust only if the distribution log looks wrong |
+| Many Google Play reviews are one-liners ("great app") | data | High `too_short` share, thin themes | `too_short` is logged in `ingest_stats.json`; pull a longer window or a busier app if the share is high |
 | Offsets drift after normalisation | technical | Quotes cannot be shown in context | Offsets are into `content`; the verifier (PLAN-007) matches `content_raw` |
 | S1 step 1 "collapse whitespace" vs S2 "split on paragraph breaks" | spec ambiguity | Collapsing every newline removes paragraph breaks | Change 1 keeps `\n\n` `[assumed]`; flag for SPEC-001 S1 wording |
 | D1 says `record_id` is a generated UUID | spec gap | Random ids break E1 re-ingest and E2 stability | UUID5 from `(source_type, external_id)` `[assumed]` |

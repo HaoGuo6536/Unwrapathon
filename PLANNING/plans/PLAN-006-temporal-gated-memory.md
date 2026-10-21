@@ -4,7 +4,7 @@ type: plan
 title: Per-theme gated memory flags emerging and fading themes
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -35,8 +35,9 @@ FGDN-inspired (fine-grained gated decay network) part of the project.
   (PLAN-004), `dataset.json.source_type` (PLAN-003), `TemporalState` and `Settings` (PLAN-001).
 - The synthetic half (changes 1–5) needs only `numpy` and `scipy` and can start right after
   PLAN-001.
-- Bucket size per source is open (SPEC-001 §5); defaults are 1 day for Reddit/YouTube, 1 week
-  for app reviews, 1 day for support tweets `[assumed]`.
+- Bucket size per source is open (SPEC-001 §5); defaults are 1 week for app reviews (the primary
+  source since 2026-10-21; SPEC-001 §2.3), 1 day for YouTube, Reddit and support tweets `[assumed]`. A busy
+  app may have enough daily volume for day buckets; step 3 decides from the measured `N_t`.
 
 ## 3. Changes
 

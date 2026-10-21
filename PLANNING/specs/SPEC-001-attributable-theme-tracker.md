@@ -4,7 +4,7 @@ type: spec
 title: Attributable theme tracker prototype
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 supersedes: none
 superseded_by: none
@@ -35,7 +35,7 @@ UT-DOM hierarchical diffusion reasoning spine), SAI (its sparse attention interf
 ## 1. Subject and scope
 
 This spec governs a small, demo-able system that takes a large pile of public text
-(subreddit posts, app-store reviews, YouTube comments, customer-support tweets), finds the
+(app-store reviews, YouTube comments, customer-support tweets, subreddit posts), finds the
 themes in it, tracks which themes are **emerging** over time, labels each theme with an LLM,
 and — the part that matters — makes every label **attributable**: each insight carries the
 record IDs it was built from, the verbatim quotes that support it, and a verifier badge that
@@ -77,7 +77,7 @@ verbatim quotes you can click through to the source."
 
 **What the judges see (3-minute demo).**
 
-1. Pick a dataset (e.g. r/UCSantaBarbara last 90 days, or one app's reviews).
+1. Pick a dataset (e.g. one well-known app's Google Play reviews, last 90 days).
 2. A ranked list of themes appears, each as an **insight card**: label, one-paragraph
    summary, record count, a sparkline of theme strength over time, and 3–5 quotes.
 3. Each quote shows a **✓ verified** badge (verbatim substring of a record that belongs to
@@ -92,10 +92,10 @@ verbatim quotes you can click through to the source."
 
 ```
  sources ──► ingest ──► dedupe ──► segment ──► embed ──► kNN graph
- (Reddit,   (records   (sha256 +  (blocks)   (bge-small  (k=15,
-  reviews,   with       near-dup)              /MiniLM)    cosine)
-  YouTube,   provenance)                                     │
-  Kaggle)                                                    ▼
+ (reviews,  (records   (sha256 +  (blocks)   (bge-small  (k=15,
+  YouTube,   with       near-dup)              /MiniLM)    cosine)
+  Kaggle,    provenance)                                     │
+  Reddit)                                                    ▼
                                                    iterative theme
                                                    consolidation
                                                    (HDBSCAN rounds)
@@ -117,14 +117,17 @@ verbatim quotes you can click through to the source."
 
 ### 2.3 Data sources
 
-All public. Credentials must exist **before** the event; Reddit API approval can take days.
+All public. **Primary source: Google Play reviews of one well-known app.** It needs no key or
+approval, and a test pull on 2026-10-21 returned same-day reviews. Every other source is
+optional. Reddit closed self-service API access in November 2025 (new apps need approval under
+its Responsible Builder Policy), so it cannot be relied on before the event.
 
-| Source | Access | Unit record | Timestamp | Notes |
-|---|---|---|---|---|
-| Reddit (e.g. r/UCSantaBarbara, r/UCLA, r/CalPoly) | PRAW with OAuth script app | post or top-level comment | `created_utc` | relatable demo data; last year's winner used this |
-| App-store reviews (one well-known app) | `app-store-scraper` / `google-play-scraper` style libraries, or a Kaggle dump | one review | review date | mirrors Unwrap's own homepage demo |
-| YouTube comments (one channel or a few videos) | YouTube Data API v3 `commentThreads.list` | one comment | `publishedAt` | needs API key, generous quota |
-| Kaggle "Customer Support on Twitter" | Kaggle CLI download | one tweet (customer side) | tweet timestamp | fits a SupportIQ-style angle; verify availability |
+| Source | Role | Access | Unit record | Timestamp | Notes |
+|---|---|---|---|---|---|
+| Google Play reviews (one well-known app) | **primary** | `google-play-scraper` (no key); Apple's public iTunes RSS reviews feed (no key, ~500 most recent only) or a Kaggle dump as extras | one review | review `at` date | mirrors Unwrap's own homepage demo; fields include `appVersion`, so a release can be lined up against emerging themes |
+| YouTube comments (one channel or a few videos) | optional | YouTube Data API v3 `commentThreads.list` | one comment | `publishedAt` | needs API key, generous quota |
+| Kaggle "Customer Support on Twitter" | optional | Kaggle CLI download | one tweet (customer side) | tweet timestamp | fits a SupportIQ-style angle; verify availability |
+| Reddit (e.g. r/UCSantaBarbara, r/UCLA, r/CalPoly) | optional, only if API access is approved | PRAW with OAuth script app | post or top-level comment | `created_utc` | relatable demo data; last year's winner used this |
 
 **Ingestion contract.** Every source adapter yields `RawItem(source_type, source_uri,
 external_id, author_hash, text, source_timestamp, metadata)`. `author_hash` is a salted
@@ -427,7 +430,7 @@ src/unwrapathon/
   verify/      # the verifier (pure functions) + failure reasons
   report/      # trust breakdown, run.json writer, FastAPI app
 tests/         # unit tests per module; adversarial verifier set; synthetic topics
-scripts/       # pull_reddit.py, pull_reviews.py, run_pipeline.py, train_gate.py
+scripts/       # pull_reviews.py, pull_reddit.py (optional), run_pipeline.py, train_gate.py
 data/          # raw/ cache/ processed/  (gitignored)
 web/           # React app (added at the event)
 ```
@@ -507,7 +510,8 @@ labelled hand-set so judges cannot mistake it for a learned score.
 
 | Risk | Design response |
 |---|---|
-| Reddit API approval not granted in time | apply early; fall back to Pushshift-style public dumps or app-store reviews |
+| Reddit API access not granted in time | Reddit is no longer on the critical path: Google Play reviews are the primary source and need no credentials |
+| Google Play scraping breaks or is rate-limited | pull once before the event into the offline cache; fall back to Apple's iTunes RSS feed or a Kaggle app-review dump |
 | LLM paraphrases instead of quoting | structured output + explicit copy rule + verifier retry; API citations as an aid |
 | HDBSCAN labels most blocks as noise | lower `min_cluster_size`, raise `τ_adopt`, or switch to label propagation |
 | Themes unstable between runs | seed UMAP/HDBSCAN; derive ids from founding members |
@@ -522,7 +526,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 
 | Question | Why it matters | Owner | Needed by |
 |----------|----------------|-------|-----------|
-| Primary demo dataset: campus subreddit vs. one app's reviews? Recommendation: subreddit for the main demo, reviews as a second tab if time allows. | Drives which adapters (PLAN-002) must be solid and what the demo story says | Hao Guo | 2026-10-23 (event hour 0) |
+| ~~Primary demo dataset: campus subreddit vs. one app's reviews?~~ **Resolved 2026-10-21:** Google Play reviews of one app are primary; Reddit is optional (§2.3). Still open: which app. | Drives which adapters (PLAN-002) must be solid and what the demo story says | Hao Guo | which app: 2026-10-23 (event hour 0) |
 | Frontend: React + TypeScript from the start, or Streamlit first? Recommendation: React from the start, Streamlit fallback at event hour 22. | Largest schedule risk (PLAN-010) | Hao Guo | 2026-10-23 (event hour 0) |
 | Bucket size per source (day vs. week)? | Sets S6.1 inputs and the emerging thresholds | Hao Guo | after first real pull is ingested (PLAN-006) |
 | Run the optional FGDN layer (S6.4)? Default no. | Only path that would execute reference-repo code; depends on the rules on pre-existing code | Hao Guo | 2026-10-23, after reading the rules |
@@ -550,3 +554,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 |------|--------|----|
 | 2026-10-20 | Written as `docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md` (status ACTIVE). | Hao Guo |
 | 2026-10-20 | Migrated to `PLANNING/specs/` as SPEC-001 by `/docs-plans`. Restructured into the spec template: sections renumbered (old §5 → D1–D6, §6 → S1–S10, §9 → E1–E6, §7/§8/§12 → §3, §11 → §4.5, §13 → §5); `content_raw` added to D1 (it was required by S1/S8 but missing from the table); the 36-hour schedule (old §10) and pre-event tasks moved to PLAN-011; work decomposed into PLAN-001 to PLAN-011. No design decision changed. | Claude (docs-plans) |
+| 2026-10-21 | Primary source changed from Reddit to Google Play reviews (§2.1, §2.2, §2.3, §3 layout, §4.5, §5) because Reddit closed self-service API access; Reddit kept as an optional source. Approved by Hao Guo. | Claude |
