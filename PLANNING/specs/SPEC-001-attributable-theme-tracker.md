@@ -315,10 +315,13 @@ This is where the novelty budget goes. It is deliberately tiny.
   `.npz` files only, never imports the clone or the runner, and never vendors its code.
 
 *Acceptance.* On held-out synthetic series: recall ≥ 0.9 and detection delay ≤ 1 bucket after
-onset on **guard-eligible** persistent spikes (expected count ≥ `emerging_min_n` = 5 at onset
-and onset + 1, pre-registered by the generator), with all-event recall reported alongside;
-FPR ≤ 0.1 on blips. Scoped 2026-10-21: the `n ≥ 5` two-bucket guard caps any detector at 0.54
-recall over all events (E3 record). On real data: the top-3 Emerging themes for a
+onset on **guard-eligible** persistent spikes, the ones the `n ≥ 5` two-bucket guard can see:
+observed count ≥ `emerging_min_n` = 5 at onset and onset + 1. Recall on events whose *expected*
+count meets that floor, and recall over all events, are reported alongside. FPR ≤ 0.1 on
+blips. Scoped 2026-10-21: the `n ≥ 5` two-bucket guard caps any detector at 0.54 recall over
+all events (E3 record). Eligibility corrected the same day from expected to observed counts:
+with expected counts even a label-aware detector that obeys the guard reaches only 0.86–0.89
+(pooled over 40 seeds), so the bar could not be met. On real data: the top-3 Emerging themes for a
 known week make sense to a human (e.g. finals week → "study spaces", move-in → "parking").
 
 **S7 LLM labelling**
@@ -422,7 +425,7 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 |---|---|---|---|
 | E1 | Dedupe | planted exact + paraphrase dupes | both caught; re-ingest adds 0 |
 | E2 | Clustering | 8 planted topics + 20% noise | ≥ 7 recovered, purity ≥ 0.9, stable ids |
-| E3 | Temporal gate | synthetic spikes/blips/ramps | on guard-eligible persistent events: recall ≥ 0.9, delay ≤ 1 bucket (all-event recall reported); FPR ≤ 0.1 blips; beats EMA baseline |
+| E3 | Temporal gate | synthetic spikes/blips/ramps | on guard-eligible persistent events (observed n ≥ 5 at onset and onset + 1): recall ≥ 0.9, delay ≤ 1 bucket (expected-count and all-event recall reported); FPR ≤ 0.1 blips; beats EMA baseline |
 | E4 | Verifier | adversarial citation set (S8) | 100% of bad citations caught, 100% of good pass |
 | E5 | Labelling | 20 themes on real data | ≥ 80% `VERIFIED` after one retry |
 | E6 | End-to-end | cold start from cache | **informational** (since 2026-10-21): report the time to cards for about 20k blocks and the machine used; no pass bar (was ≤ 60 s on a laptop CPU) |
@@ -604,3 +607,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | S1 step 3 and S3 amended (A4): mostly non-Latin texts collapse only on exact duplicates, not embedding near-duplicates (E1 record). Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | S10 `/ask` amended (A5): the verified evidence pool adds child themes' passing citations, and each record's date goes into the prompt for time windows. Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | §5 frontend and FGDN questions closed; §1.1, §3.5 and S6.4 reworded for the approved separate-clone FGDN run (A6). Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | E3 guard-eligibility corrected from expected to observed counts (S6 acceptance, §2.6), matching the approved wording "events the n ≥ 5 guard can see". The expected-count reading capped a label-aware guarded detector at 0.86–0.89 pooled recall, below the 0.9 bar (Opus review of PLAN-013 Part A). Expected-count recall stays reported. Orchestrator correction, listed for the owner's batched sign-off. | Claude |
