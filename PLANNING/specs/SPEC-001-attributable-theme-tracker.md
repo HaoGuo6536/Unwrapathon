@@ -300,20 +300,32 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
 
 **S7 LLM labelling**
 
-- **Provider / model.** Anthropic SDK, `claude-opus-5-5` by default; `claude-haiku-5-5` for
-  bulk relabelling passes if cost or latency bites. Adaptive thinking (the default) with
-  `output_config.effort` set explicitly (`medium` is enough for labelling). Include
-  `fallbacks: "default"` with the server-side-fallback beta header so a safety refusal on one
-  theme does not kill the batch. No forced `tool_choice`; the 5.5 models reject it.
-  **Structured outputs** (`output_config.format`) with the D4 schema so the response is
-  parsed, not regexed.
+- **Provider switch.** `Settings.label_provider ∈ {gemini, anthropic}`. **Gemini is the
+  default** (owner decision, 2026-10-21: the project has a Gemini API key on the Google free
+  developer tier and no Anthropic key).
+  - **Gemini (default).** `google-genai` SDK; `gemini-3.8-flash` for labelling and
+    `gemini-3.5-flash-lite` for bulk relabelling passes. Thinking level `low` by default.
+    Structured output via `response_mime_type="application/json"` plus `response_json_schema`
+    with the D4 schema, so the response is parsed, not regexed. The system rules go in
+    `system_instruction`. Gemini has no server-side fallback chain, so a safety block on one theme
+    is recorded as a refusal for that theme and never kills the batch. Prompt caching is implicit
+    (no `cache_control`); keep the static system rules first so repeated prefixes can be reused.
+    HTTP 429 (quota) is retried with backoff and, if it persists, recorded per theme. Verified on
+    2026-10-21 against the project's key: both models return D4-shaped JSON with 3 citations.
+  - **Anthropic (selectable).** Anthropic SDK, `claude-opus-5-5` by default; `claude-haiku-5-5`
+    for bulk relabelling passes if cost or latency bites. Adaptive thinking (the default) with
+    `output_config.effort` set explicitly (`medium` is enough for labelling). Include
+    `fallbacks: "default"` with the server-side-fallback beta header so a safety refusal on one
+    theme does not kill the batch. No forced `tool_choice`; the 5.5 models reject it.
+    **Structured outputs** (`output_config.format`) with the D4 schema so the response is
+    parsed, not regexed.
 - **Input per theme.** The theme's top-N member records by centroid proximity (N = 25,
   truncated to ~6k tokens), each prefixed by its `record_id`, plus the bucket histogram and
   the parent theme label if any. Instruction: label, summary, 3–5 citations where each quote
   is **copied character-for-character** from one listed record, never paraphrased, never
   spanning two records, ≥ 25 characters.
-- **Prompt caching.** The system prompt and output schema are static; they go first and are
-  marked with `cache_control`. Theme content varies and goes after the breakpoint.
+- **Prompt caching.** The system prompt and output schema are static; they go first (on the
+  Anthropic path they are marked with `cache_control`). Theme content varies and goes after them.
 - **Batching.** All themes labelled concurrently with a small semaphore (4–8). The Message
   Batches API halves cost for one-shot overnight runs over many datasets; not needed for the
   demo.
@@ -411,7 +423,7 @@ any of it at the event.
 | Clustering | `umap-learn` + `hdbscan` | scikit-learn `AgglomerativeClustering` + label propagation on the kNN graph |
 | Graph | `networkx` + `scipy.sparse` | — |
 | Temporal gate | `numpy` (+ `torch` only if the S6.4 optional path is used) | — |
-| LLM | `anthropic` SDK, `claude-opus-5-5` | `claude-haiku-5-5` for bulk |
+| LLM | `google-genai`, `gemini-3.8-flash` (default since 2026-10-21); `anthropic` SDK, `claude-opus-5-5` selectable | `gemini-3.5-flash-lite` / `claude-haiku-5-5` for bulk |
 | API | FastAPI + uvicorn | — |
 | Frontend | React + TypeScript (Vite) | Streamlit, if the frontend eats more than 4 hours at the event |
 | Data | `pandas`/`polars`, JSONL on disk | — |
@@ -530,7 +542,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | Frontend: React + TypeScript from the start, or Streamlit first? Recommendation: React from the start, Streamlit fallback at event hour 22. | Largest schedule risk (PLAN-010) | Hao Guo | 2026-10-23 (event hour 0) |
 | Bucket size per source (day vs. week)? | Sets S6.1 inputs and the emerging thresholds | Hao Guo | after first real pull is ingested (PLAN-006) |
 | Run the optional FGDN layer (S6.4)? Default no. | Only path that would execute reference-repo code; depends on the rules on pre-existing code | Hao Guo | 2026-10-23, after reading the rules |
-| Label model per pass: Opus 5.5 throughout vs. Haiku 5.5 for bulk and Opus for the final 20? | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | after measuring E5 on each (PLAN-008) |
+| ~~Label provider: Anthropic vs. Gemini?~~ **Resolved 2026-10-21:** Gemini by default behind a provider switch (S7). Still open: label model per pass (Gemini 3.8 Flash throughout vs. Flash-Lite for bulk), decided from E5. | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | after measuring E5 on each (PLAN-008) |
 
 ---
 
@@ -555,3 +567,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-20 | Written as `docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md` (status ACTIVE). | Hao Guo |
 | 2026-10-20 | Migrated to `PLANNING/specs/` as SPEC-001 by `/docs-plans`. Restructured into the spec template: sections renumbered (old §5 → D1–D6, §6 → S1–S10, §9 → E1–E6, §7/§8/§12 → §3, §11 → §4.5, §13 → §5); `content_raw` added to D1 (it was required by S1/S8 but missing from the table); the 36-hour schedule (old §10) and pre-event tasks moved to PLAN-011; work decomposed into PLAN-001 to PLAN-011. No design decision changed. | Claude (docs-plans) |
 | 2026-10-21 | Primary source changed from Reddit to Google Play reviews (§2.1, §2.2, §2.3, §3 layout, §4.5, §5) because Reddit closed self-service API access; Reddit kept as an optional source. Approved by Hao Guo. | Claude |
+| 2026-10-21 | S7, §3.2 and §5 amended in place: labelling goes through a provider switch with Gemini (`gemini-3.8-flash`, bulk `gemini-3.5-flash-lite`) as the default and the Anthropic path kept as specified; prompt-caching wording made provider-neutral. Owner decision by Hao Guo. | Claude |

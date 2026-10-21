@@ -54,6 +54,11 @@ class Settings:
     quote_min_chars: int = 25
     label_max_words: int = 8
     summary_max_words: int = 60
+    # Provider switch (SPEC-001 S7, amended 2026-10-21): Gemini by default, Anthropic selectable.
+    label_provider: str = "gemini"
+    gemini_label_model: str = "gemini-3.8-flash"
+    gemini_bulk_model: str = "gemini-3.5-flash-lite"
+    gemini_thinking_level: str = "low"
     source_reliability: dict[str, float] = field(default_factory=lambda: {
         "twitter_support": 0.8, "app_store": 0.7, "reddit": 0.6, "youtube": 0.5,
     })

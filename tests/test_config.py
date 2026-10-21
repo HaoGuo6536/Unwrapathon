@@ -35,6 +35,8 @@ def test_settings_match_spec() -> None:
         "label_effort": "medium", "label_top_n": 25, "label_prompt_tokens": 6000,
         "label_concurrency": 4, "citations_min": 3, "citations_max": 5,
         "quote_min_chars": 25, "label_max_words": 8, "summary_max_words": 60,
+        "label_provider": "gemini", "gemini_label_model": "gemini-3.8-flash",
+        "gemini_bulk_model": "gemini-3.5-flash-lite", "gemini_thinking_level": "low",
         "source_reliability": {
             "twitter_support": 0.8, "app_store": 0.7, "reddit": 0.6, "youtube": 0.5,
         },
