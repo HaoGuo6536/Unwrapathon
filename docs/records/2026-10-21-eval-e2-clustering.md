@@ -100,3 +100,20 @@ merge greedily highest-first under centroid linkage with the every-founder const
 constraint, some pairs ≥ τ_merge are deliberately left unmerged. Use centred τ_merge = τ_adopt =
 0.6, noting that it was chosen after the pre-registered 1/√2 failed. Raw mode (0.85) stays
 selectable with `Settings(consolidation_space="raw")`.
+
+## 2026-10-21 — owner decision R3 re-run
+
+Production now uses exact cosine kNN into UMAP plus the fixed 10% HDBSCAN size cap. The
+unchanged 2,000-text E2 fixture **passes: 8/8 recovered, minimum topic purity 1.000000,
+coverage 0.8–1.0, 15 final top-level themes; full theme payloads and stable ids match across
+two runs** (22.162 s for both clustering/build runs, excluding encoding). Original purity,
+coverage and recovery bars are unchanged. No network or real processed-data writes.
+
+Evidence: `data/cache/e9/third-attempt/e2-production.log`; implementation, commands and E9
+results are in `2026-10-21-eval-e9-reproducibility.md`, "Third attempt: owner decision R3".
+The separate Gaussian-blob diagnostic regresses to 6/8 under the fixed cap. Each blob is
+exactly the cap, so HDBSCAN rejects it whole once noise attaches. The test keeps its old
+assertions on the old settings and pins the production result at ≥ 6/8. E2's own fixture
+does not exercise the cap: its largest round-0 cluster is about 40 blocks, against a cap of
+200. The cap's risk to compact topics above 10% of the blocks is in the E9 record's third-attempt
+Review notes. The `tests/test_config.py` snapshot was updated by the orchestrator.

@@ -240,8 +240,19 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
 
 **S5 Iterative theme consolidation ("denoising rounds")**
 
-- **S5.1 Round 0.** UMAP (n_components = 10, n_neighbors = 15, metric = cosine) → HDBSCAN
-  (min_cluster_size = max(8, 0.5% of blocks), min_samples = 5). Noise label −1 stays noise.
+- **S5.1 Round 0** (amended 2026-10-21, owner decision R3). UMAP (n_components = 10,
+  n_neighbors = 15, metric = cosine), fed the **exact** cosine kNN of the unit block vectors
+  (S4 neighbours, self first) instead of UMAP's approximate search → HDBSCAN
+  (min_cluster_size = max(8, 0.5% of blocks), min_samples = 5, EOM selection) with a
+  **size cap of 10% of the blocks** (`max_cluster_size = max(1, ⌊0.1 n⌋)`). The cap is
+  skipped when it falls below min_cluster_size, which happens only under 80 blocks, where it
+  would forbid every cluster. Noise label −1 stays noise. The cap stops round 0 collapsing
+  most blocks into one mega-cluster (the uncapped search did so on 2/10 and 6/10 tiny-noise
+  seeds); its cost is that a compact topic larger than 10% of the blocks can be rejected
+  whole as noise (E9 record, third attempt). Reproducibility is gated on same-machine
+  cold/warm sameness; under input noise, a collapse guard holds (every seed: the largest
+  final top-level theme ≤ 20% of assigned blocks, and the theme count within ±25% of the
+  control), and the perturbation ARI (about 0.7) is reported, not gated.
   Alternative when UMAP is too slow: label propagation on the kNN graph (S4) seeded by
   HDBSCAN on a 20% sample.
 - **S5.2 Rounds 1..R** (amended 2026-10-21 to the shipped design). Similarities are computed
@@ -608,3 +619,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | S10 `/ask` amended (A5): the verified evidence pool adds child themes' passing citations, and each record's date goes into the prompt for time windows. Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | §5 frontend and FGDN questions closed; §1.1, §3.5 and S6.4 reworded for the approved separate-clone FGDN run (A6). Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | E3 guard-eligibility corrected from expected to observed counts (S6 acceptance, §2.6), matching the approved wording "events the n ≥ 5 guard can see". The expected-count reading capped a label-aware guarded detector at 0.86–0.89 pooled recall, below the 0.9 bar (Opus review of PLAN-013 Part A). Expected-count recall stays reported. Orchestrator correction, listed for the owner's batched sign-off. | Claude |
+| 2026-10-21 | S5.1 round 0 amended (owner decision R3): exact cosine kNN into UMAP and a 10% HDBSCAN size cap (skipped below the cluster floor), with E9 gated on cold/warm sameness plus a collapse guard and the perturbation ARI reported only. Its compact-topic risk is recorded (E9 record, third attempt). Owner decision by Hao Guo. | Claude |

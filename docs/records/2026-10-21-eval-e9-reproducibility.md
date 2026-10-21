@@ -378,3 +378,228 @@ environment:
 
 Label propagation passes the bars only by producing 2–3 themes. Adopting the size cap changes the
 real `themes.jsonl`, so it needs a relabel (about 70 calls) and an S5.1 amendment.
+
+## Third attempt: owner decision R3
+
+**2026-10-21 — E2 PASS; amended E9 PASS on both datasets, measured on the single-pass
+(`--no-split`) pipeline.** The production default is now two-pass, so a two-pass cold/warm
+re-run follows the rebuild (see Review notes). The settings-snapshot failure noted below
+was fixed by the orchestrator. R3 is
+the final owner decision in `2026-10-21-owner-decisions.md`, not a new threshold search.
+Starting/current measurement HEAD: `869acca98fb6bf10b9be2646745d825615097240` plus these edits
+and concurrent splitter work. No commit or push was made.
+
+### Implementation and impact checks
+
+- `Settings.round0_exact_knn=True` and `round0_max_cluster_share=0.1` implement R3. Production
+  `round0()` resolves `precomputed_exact` from settings, calls `exact_umap_knn`, and passes
+  `max_cluster_size=max(1, int(n * share))` to HDBSCAN: at the fixed 0.1 share this is
+  `max(1, n // 10)`, with n the number of blocks in that fit. The real caps were 1,992 and
+  4,257. No consolidation, minimum-size, seed, grid or cap tuning occurred.
+- Both installed constructors accept `max_cluster_size`. Inspected hdbscan 0.8.44 source
+  documents an EOM selection limit, with default 0; sklearn 1.9.1 documents default None as
+  no limit. The disabled path omits the keyword, preserving each backend's native default.
+  Leaf selection would ignore the limit; production retains EOM. This is a selection cap,
+  not a guarantee after consolidation/adoption.
+- Actual `umap_knn`, `max_cluster_size` and `max_cluster_share` flow through the existing
+  caller-owned metadata dictionary into `themes_meta.json`; `themes/stage.py` needed no edit.
+  Tiny inputs retain the old all-noise early return without fitting either estimator.
+- Label-propagation seed HDBSCAN stays uncapped: R3 adopts the measured UMAP combination,
+  not a changed sampled-seed algorithm, and propagation could outgrow a seed cap anyway.
+  Its metadata explicitly records `umap_knn="not_used"` and null cap fields. This fallback
+  is not a demonstrated collapse-safe alternative.
+- The E9 CLI defaults to `production` in both cold/warm and perturbation paths. Historical
+  `baseline` explicitly sets exact off and cap None; `precomputed_knn` explicitly sets exact
+  on and cap None for comparison only; `precomputed_knn+size_cap` uses production's helper
+  with exact on and share 0.1. Labelprop and consensus5 remain runnable. Scratch-path checks
+  and the consensus cost gate remain in place.
+- GitNexus upstream checks (`-r Unwrapathon`, file-disambiguated): `round0` LOW (3), `_hdbscan`
+  LOW (4), `round0_labelprop` LOW (4), `themes.stage.run_stage` LOW (2; inspected, unchanged),
+  `variant_round0` LOW (4), `perturbations` LOW (4), `measure_variant` LOW (2), `measure` LOW
+  (2), `main` LOW (1), and `pipeline` LOW (3). `Settings` was CRITICAL (44 upstream hits,
+  31 direct imports); the warning was given before editing, and its change is only the two
+  new fields and their R3 comment. Changed tests had zero callers: UNKNOWN, not safe.
+  ast-grep confirmed definitions, pytest fixture uses, round0/alias calls and measurement
+  calls; pytest exercised the dynamically discovered tests. No plan file was edited.
+
+### Definitions, protocol and custody
+
+- `themes` counts final strong top-level themes (parents only), not round-0 labels or
+  hierarchy children. Existing `round0_largest_share` and `largest_theme_share` divide the
+  respective largest cluster/theme block count by **all input blocks**; both are preserved.
+  New `largest_assigned_share` divides the largest final parent's block count by the distinct
+  blocks assigned to any final parent, excluding noise and children. Parents are disjoint;
+  independent readback asserts this. **The R3 guard gates on final parents and this new
+  assigned-block share**, not on round-0 labels or the historical all-input denominator.
+- Every noise seed must independently have `largest_assigned_share <= 0.2` and final theme
+  count within inclusive ±25% of its unperturbed control. Integer cross-products implement
+  the count test without rounding the bounds. Empty final/reference theme sets fail.
+  ARI (including noise) and one-to-one maximum-Jaccard >=0.8 matched/reference share are
+  figures only. There is no ARI or Jaccard pass threshold in the amended verdict.
+- Cold1 and cold2 each copied raw files and existing label/gate caches to fresh directories,
+  without embedding caches or processed outputs. Warm reused cold1 and encoded zero rows.
+  `--no-split` explicitly keeps this round-0 experiment single-pass, isolated from the
+  concurrent splitter/artifact changes. The full pipeline runs offline with cache-only
+  labels; all four cold/warm artifact directories report zero label API calls. No relabel,
+  network, real processed-data write, reference-repo import or `.env` read occurred.
+- All measurement artifacts/logs are under `data/cache/e9/third-attempt/`. Both full E9
+  commands exited 0. The control independently reproduced its pipeline membership exactly.
+  Readback of all 22 saved control/seed snapshots independently reproduced ARI, matching,
+  final theme counts, both final share denominators and every guard verdict, and checked
+  hashes, actual cap metadata and zero API calls (`independent-readback.log`, checker
+  `check_results.py`). Failed test logs were retained, not overwritten.
+- Environment: Windows 11 10.0.26200, Python 3.13.7, NumPy 2.5.4, umap-learn 0.5.12,
+  hdbscan 0.8.44, sklearn 1.9.1, sentence-transformers 6.1.0, torch 2.14.1. Shell exports:
+  `PYTHONPATH=`; `HF_HUB_OFFLINE=1`; `PYTHON_DOTENV_DISABLED=1`;
+  `OMP_NUM_THREADS=OPENBLAS_NUM_THREADS=MKL_NUM_THREADS=NUMBA_NUM_THREADS=2`.
+  UMAP/numba search and HDBSCAN workers remain 1. The dataset jobs ran concurrently with
+  tests and another agent's work; these are shared-CPU wall times, not isolated benchmarks.
+
+Commands from the execution root (exports above apply):
+
+```text
+HF_HUB_OFFLINE=1 .venv/Scripts/python -u scripts/measure_e9.py --dataset spotify_6w --output data/cache/e9/third-attempt/spotify_6w
+HF_HUB_OFFLINE=1 .venv/Scripts/python -u scripts/measure_e9.py --dataset spotify_90d --output data/cache/e9/third-attempt/spotify_90d
+HF_HUB_OFFLINE=1 .venv/Scripts/python -m pytest -q -s tests/test_measure_e9.py::test_e2_variant_diagnostic[production] tests/test_themes.py::test_e2_synthetic_text
+.venv/Scripts/python data/cache/e9/third-attempt/check_results.py
+```
+
+### E2 re-run
+
+Unchanged `make_corpus(seed=42)`: 2,000 distinct texts, 8 × 200 planted topic sentences and
+400 noise sentences, cached real bge-small model. Scoring is unchanged: final parents only,
+purity >=0.9 and coverage >=0.5, at least 7/8 recovered, stable ids across two runs.
+
+| Production variant | Recovered | Minimum topic purity | Coverage range | Final themes | Stable ids / complete payloads | Verdict |
+|---|---:|---:|---|---:|---|---|
+| exact kNN + 10% cap | 8/8 | 1.000000 | 0.8–1.0 | 15 | identical across two runs | PASS |
+
+Two clustering/consolidation/build runs took 22.162 s, excluding fixture embedding. The
+separate original text E2 test also passes (encode 46.507 s; round0 1.868 s; total clustering
+1.946 s). Evidence: `e2-production.log`, 2 passed.
+
+The initial targeted run exposed a separate Gaussian-blob default pin: R3 recovers 6/8 final
+topics (offline downloads and podcasts lack surviving seeds), versus 8/8 on the uncapped old
+path. Each planted blob already has n/10 blocks before contaminating noise, so this is a real
+selection-cap limitation, not something tuned away. `test_e2_blobs_fast` still prints the
+production diagnostic, but its old recovery assertions now explicitly run the old settings.
+The blob fixture and shuffled-input byte-identity test still exercise production. The text
+E2 fixture and full-payload stable-id check use production, unchanged bars. Evidence:
+`targeted-initial.log` (1 failed/73 passed), `blobs-diagnostic.log` (both paths printed).
+
+### E9 cold/warm gate
+
+Each dataset's three runs had identical `themes.jsonl` bytes and agreed embed/themes/run
+embedding hashes. The theme hash per dataset is shown once below; it applies to all runs.
+
+| Dataset | Blocks | cold1 seconds / new vectors | cold2 seconds / new vectors | warm seconds / new vectors | Identity |
+|---|---:|---|---|---|---|
+| spotify_6w | 19,923 | 327.633110 / 21,606 | 315.717826 / 21,606 | 31.930500 / 0 | PASS |
+| spotify_90d | 42,578 | 647.849792 / 46,231 | 394.395399 / 46,231 | 52.778035 / 0 | PASS |
+
+- 6w theme SHA-256: `6cc1963f56d0c608f41983379ce8c504691427e3874b896b324912038535dda7`
+- 90d theme SHA-256: `880a34fdadb86e5fb8cebd7bbb6a81bda3413aa76db69ef9b4052951337475fe`
+- Embedding hashes are unchanged from the earlier canonical-input measurements:
+  6w `681ecfb4cf394d2a68675a6a711fb4259d6e21dff8db445530bc8ccdbbdbcb88`;
+  90d `2f55a55fb03aee045ab8da55439bc4f9ad099efa2abc486613aa56cc3820c08b`.
+
+### E9 perturbation figures and final-theme collapse guard
+
+Same independent Gaussian sigma 3e-7 seeds 0–9 on canonical unrounded rows, then fixed 1e-4
+rounding, seeded production round0, unchanged consolidation and strong-theme construction.
+`Largest/all` is retained for comparison; **`Largest/assigned` is the gated share**. Count and
+share columns show the two guard parts separately; both must pass on every seed.
+
+| Dataset | Seed | ARI (figure) | Jaccard >=0.8 share (figure) | Final themes | Largest/all | Largest/assigned | Count guard | Share guard | Seconds |
+|---|---|---:|---:|---:|---:|---:|---|---|---:|
+| 6w | control | 1.000000 | 1.000000 | 19 | 0.083672 | 0.117386 | PASS | PASS | 23.108 |
+| 6w | 0 | 0.705418 | 0.684211 | 18 | 0.081413 | 0.116056 | PASS | PASS | 11.699 |
+| 6w | 1 | 0.720956 | 0.631579 | 19 | 0.082317 | 0.117605 | PASS | PASS | 11.809 |
+| 6w | 2 | 0.702197 | 0.684211 | 19 | 0.083572 | 0.119518 | PASS | PASS | 12.008 |
+| 6w | 3 | 0.665574 | 0.578947 | 18 | 0.103699 | 0.142443 | PASS | PASS | 11.217 |
+| 6w | 4 | 0.636785 | 0.578947 | 17 | 0.100487 | 0.145791 | PASS | PASS | 11.666 |
+| 6w | 5 | 0.750033 | 0.631579 | 19 | 0.078552 | 0.109987 | PASS | PASS | 11.788 |
+| 6w | 6 | 0.623725 | 0.631579 | 18 | 0.105757 | 0.151659 | PASS | PASS | 11.634 |
+| 6w | 7 | 0.692810 | 0.684211 | 17 | 0.103097 | 0.142967 | PASS | PASS | 11.474 |
+| 6w | 8 | 0.656622 | 0.631579 | 18 | 0.108468 | 0.151479 | PASS | PASS | 11.501 |
+| 6w | 9 | 0.671716 | 0.631579 | 17 | 0.114993 | 0.155691 | PASS | PASS | 11.426 |
+| 90d | control | 1.000000 | 1.000000 | 19 | 0.095237 | 0.124877 | PASS | PASS | 28.725 |
+| 90d | 0 | 0.760642 | 0.736842 | 18 | 0.089671 | 0.121856 | PASS | PASS | 22.813 |
+| 90d | 1 | 0.732714 | 0.789474 | 20 | 0.085326 | 0.119786 | PASS | PASS | 20.360 |
+| 90d | 2 | 0.670443 | 0.631579 | 19 | 0.104631 | 0.145081 | PASS | PASS | 20.496 |
+| 90d | 3 | 0.709858 | 0.736842 | 19 | 0.104162 | 0.145110 | PASS | PASS | 20.649 |
+| 90d | 4 | 0.732413 | 0.736842 | 18 | 0.096717 | 0.124924 | PASS | PASS | 23.331 |
+| 90d | 5 | 0.668918 | 0.631579 | 21 | 0.102071 | 0.144117 | PASS | PASS | 21.174 |
+| 90d | 6 | 0.804613 | 0.894737 | 19 | 0.093640 | 0.123847 | PASS | PASS | 21.144 |
+| 90d | 7 | 0.688512 | 0.684211 | 19 | 0.112241 | 0.158797 | PASS | PASS | 21.703 |
+| 90d | 8 | 0.707903 | 0.736842 | 18 | 0.120743 | 0.165030 | PASS | PASS | 23.379 |
+| 90d | 9 | 0.679434 | 0.578947 | 19 | 0.114754 | 0.160212 | PASS | PASS | 22.766 |
+
+| Dataset | ARI mean / min | Matched share mean / min | Control / seed theme range | Worst assigned share | Seeds passing guard | Perturbation seconds (incl. control) | Entire E9 seconds | Verdict |
+|---|---|---|---|---:|---|---:|---:|---|
+| 6w | 0.682583 / 0.623725 | 0.636842 / 0.578947 | 19 / 17–19 | 0.155691 | 10/10 | 139.330 | 817.687 | PASS |
+| 90d | 0.715545 / 0.668918 | 0.715789 / 0.578947 | 19 / 18–21 | 0.165030 | 10/10 | 246.540 | 1344.272 | PASS |
+
+**Amended E9 verdict: PASS (single-pass, `--no-split`) — same-machine, same-thread cold/warm
+identity and every seed's final-theme collapse guard pass on both datasets.** This is not high-ARI stability or
+cross-machine reproducibility, and it does not claim semantic quality from the size cap.
+Real-cache rebuild, relabel and S5.1/E9 spec/plan text remain with the orchestrator.
+
+### Verification and remaining scope blocker
+
+- Required targeted command: `HF_HUB_OFFLINE=1 .venv/Scripts/python -m pytest -q
+  tests/test_themes.py tests/test_measure_e9.py` → **50 passed, 20 warnings in 164.05s**
+  (`targeted-required.log`). Existing old-default pins updated: the round0 constructor test,
+  measurement-only cap comparison test, and the Gaussian recovery assertions described
+  above. The production variant was added to the existing E2 diagnostic parametrization.
+- New `tests/test_round0_r3.py`: **24 passed in 8.26s**. It checks both real backend constructor
+  interfaces (cap/no cap), stage metadata readback, uncapped labelprop seeds, tiny inputs,
+  inclusive 0.2 and ±25% boundaries, empty sets, noise/child exclusion, and the production
+  measurement default with low ARI/Jaccard figures not used as gates.
+- Required full suite: **1 failed, 1054 passed, 1 skipped, 20 warnings in 274.92s**
+  (`full-suite.log`). Sole failure: `tests/test_config.py::test_settings_match_spec` compares
+  `asdict(Settings())` to an exact dictionary without the two required new fields. Its diff
+  is only `round0_exact_knn=True` and `round0_max_cluster_share=0.1`. This is caused by the
+  intentional settings addition, not concurrent splitter work. `tests/test_config.py` is
+  outside the explicit allowlist and was not edited or bypassed. The orchestrator must add
+  those two expected values and rerun the full suite; **do not claim all-green regression**.
+- Required `.venv/Scripts/python -m ruff check src scripts tests`: **All checks passed!**
+- Required `ast-grep run -l python -p 'sys.path.$M($$$)' src/ scripts/`: no matches, exit 1
+  (the expected no-match status). `git diff --check` passed. Warnings are UMAP's fit-only
+  missing transform index and sklearn's upcoming copy-default change, not test failures.
+- Splitter/PLANNING/AGENTS/real processed data/verifier files were left untouched. Shared
+  checkout changes in the final git report belong to their other writer where noted.
+
+### Review notes, third attempt (Opus, 2026-10-21)
+
+Verdict: **PASS WITH FIXES**, with no blockers. The reviewer verified:
+
+- **Cap formula.** `max(1, int(n * 0.1))` equals `max(1, n // 10)` for every n from 1 to 2,000,000.
+- **Same call as measured.** The cap is applied to the UMAP-reduced rows, with the measured variant's HDBSCAN and UMAP arguments.
+- **Byte-identity.** All 22 third-attempt snapshots (control plus seeds 0–9, both datasets) are byte-identical to the second attempt's `precomputed_knn+size_cap` snapshots. This is the strongest evidence that production is exactly what the owner approved.
+- **Backend semantics.** hdbscan treats a cap ≤ 0 as off, and sklearn treats None as off. Both apply the cap only in EOM selection.
+- **Recomputation.** Every E9 figure, guard verdict and worst share was recomputed from the saved artifacts and matches this record.
+- **Untouched files.** Nothing under `data/processed/` changed, and the verifier is untouched.
+
+**Fixed by the orchestrator:**
+- **The cap is skipped when it is below `min_cluster_size`.** Below n = 80, a 10% cap is smaller than the cluster floor of 8 and forbids every cluster, so a small dataset came out entirely noise. The guard only acts there, so the measured datasets (caps 1,992 and 4,257) are unchanged. The skip is recorded in `themes_meta.json` as `max_cluster_cap_skipped`.
+- **Tiny inputs** now record `umap_knn: "not_fitted"` and the configured cap share.
+- **E9's pipeline mode is a CLI option.** `--two-pass` is available, single-pass `--no-split` is the default, and `results.json` records which was used.
+- **Restored replay check.** A reused input must be reproduced by the round-0 variant that wrote it, read from its copied `themes_meta.json`; pre-R3 inputs count as baseline.
+- **Shared share helper.** `largest_assigned_share` is shared by the guard and its test. Each row also reports `assigned_fraction`.
+- **Pinned blob result.** The Gaussian-blob test now asserts the production result (at least 6/8) as well as the legacy one.
+- **Tests and settings.** The constructor tests check `min_cluster_size`, `min_samples` and the job count. `tests/test_config.py` gained the two R3 fields.
+
+**Risk recorded: the cap can drop a compact topic larger than 10% of the blocks.**
+- **Mechanism.** EOM selection rejects any condensed-tree node over the cap. It only substitutes the node's children, and a tight topic usually has no child at the minimum cluster size. The whole topic then becomes noise, and consolidation cannot bring it back, because adoption only grows existing seeds.
+- **Blobs.** Each Gaussian blob is exactly the cap (200 of 2,000 rows), so attached noise pushes it over: round 0 is 81% noise, two topics get no seed, and recovery is 6/8.
+- **Small inputs.** In the reviewer's scratch runs, 4 blobs × 50 (200 rows) came out 95% noise, and 5 × 100 with 50 noise rows came out 72% noise.
+- **E2 doesn't exercise the cap.** Its round 0 has about 97 small clusters, the largest pure one about 40 blocks, far under the 200 cap.
+- **Real Spotify data is fine for now.** On 6w the cap does not bind on the control (all 19 themes contained exactly). On 90d it is what prevents the 94% collapse, and no theme of the previous production run disappears.
+- **Noise fraction.** The assigned fraction fell from 76.3% to 71.3% (6w) and from 78.3% to 76.3% (90d). The share guard, which divides by assigned blocks, cannot see a noise blow-up, so `assigned_fraction` is now reported beside it.
+- A stronger guard (keep a node rejected only for the cap when it has no selected descendants) would change S5.1 again, so it goes to the owner's review page and is not implemented.
+
+**Denominator.** The guard divides by assigned blocks, which is stricter than the all-blocks figure in R3's evidence table (11.5% / 12.1%). Both pass, and the SPEC-001 S5.1/E9 text names the assigned-block share.
+
+**Two-pass re-run.** E9 here measures the single-pass pipeline. After the rebuild has warm pass-1 and pass-2 label caches, the orchestrator re-runs `measure_e9.py --two-pass` on both datasets and appends the result.
+
