@@ -8,7 +8,31 @@ while they wait; each plan waits only on its own items. Status: **collecting** (
 | 1 | PLAN-013 / PLAN-006 | E3 guard-eligibility reading | SPEC-001 now scores E3 recall on events with an **observed** count ≥ 5 at onset and onset + 1, not an expected count. Your approved wording was "events the n ≥ 5 guard can see"; the expected-count wording I first wrote capped even a label-aware detector at 0.86–0.89 pooled recall, below the 0.9 bar. Expected-count recall stays reported. Approve, or revert to expected counts (then E3 cannot pass) | commit `4caefef`; Opus review of PLAN-013 Part A | pending |
 | 2 | PLAN-012 | Topic-group list on `spotify_90d` | Each group is one real topic; no crash × shuffle or crash × widget merges | `docs/records/…-eval-e7-grouping.md` (to come) | not ready |
 | 3 | PLAN-012 | 30 teacher annotations | Spans, polarity and gists are right | `docs/records/…` (to come) | not ready |
-| 4 | PLAN-013 | Shifting themes on real data | Each flagged theme's quotes show a real content shift. E10 passed on synthetic data, but its threshold was calibrated there and flags 20–31% of real theme-buckets, so judge the real list on its quotes | `docs/records/2026-10-21-eval-e10-drift.md`; change 9 readout (to come) | not ready |
+| 4 | PLAN-013 | Shifting themes on real data | Each flagged theme's quotes show a real content shift. E10 passed on synthetic data, but its threshold was calibrated there and flags 20–31% of real theme-buckets, so judge the real list on its quotes | `docs/records/2026-10-21-eval-e10-drift.md`; `docs/records/2026-10-21-temporal-shifting-readout.md` (full quotes); preview list below | preview ready; final list after the rebuild (PLAN-013 step 7) |
 | 5 | PLAN-010 | Card-state walkthrough and the five §2.1 steps | Screenshots of VERIFIED / PARTIAL / REJECTED / unlabelled cards, topics, Emerging, ask; React and Streamlit | `docs/records/…-frontend-walkthrough.md` (to come) | not ready |
 | 6 | PLAN-012 | Round-0 robustness (S5.1) | Tiny noise collapses themes. All four options were measured over 10 noise seeds on both datasets, and none passes E9's bar (every seed ARI ≥ 0.95) with usable themes: exact kNN + 10% HDBSCAN size cap gives 19/19 themes, largest share ≤ 12%, and ARI 0.62–0.81 with no collapses; label propagation passes only by producing 2–3 themes; consensus of 5 still collapses and is 5–8× slower; the baseline collapses on 2/10 (6w) and 6/10 (90d) seeds. **Recommended:** exact kNN + size cap as S5.1's round 0, keep same-machine cold/warm sameness as the E9 gate, report the perturbation ARI as a figure, and add a collapse guard (every seed: largest share ≤ 0.2, theme count within ±25% of the control). Adopting it amends S5.1, re-runs E2, and needs the rebuild + relabel (about 70 calls). Choose: accept the recommendation, keep the baseline with a reported-only figure, or another option | `docs/records/2026-10-21-eval-e9-reproducibility.md` (second attempt and its Review notes) | pending |
 | 7 | PLAN-013 / PLAN-006 | E3 after two attempts | Best detector: recall 0.862 [0.83, 0.89] against ≥ 0.9, blip FPR 0.128 against ≤ 0.1, F1 0.75 against EMA's 0.23. Choose: (a) accept E3 as failed, document it, and close PLAN-006 item 2 as failed; (b) approve a third attempt (a ramp-sensitive feature, more than 1,000 validation blips, sign-free gate bounds, new held-out seeds 5000–5063); or (c) amend the bar (ramp onset, persistence window or event density), pre-registered | `docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md` (Review notes) | pending |
+
+## Item 4 detail: Shifting themes (pre-rebuild preview)
+
+This list comes from the frozen E10 model on today's pre-rebuild memberships (commit `022e210`). The threshold θ was calibrated on synthetic data and flags 20% (`spotify_90d`) and 31% (`spotify_6w`) of real theme-buckets.
+
+Each theme is read at its own latest scored bucket, so the readout date can be before the data's last day. The cards say "Shifting · as of <date>".
+
+The ranked quotes are the blocks nearest the new centroid and farthest from the old memory. For the two ads themes they are generic praise. That reflects loose membership, not a new complaint; the review checked it numerically.
+
+The list is re-run after the rebuild. Please judge that re-run list, not this one.
+
+| Dataset | Theme | Label | As of | p |
+|---|---|---|---|---|
+| spotify_90d | `th_07c84b34afc85f2c` | App Crashing and Failing to Load | 2026-10-19 | 0.56 |
+| spotify_90d | `th_0fd25c1635a510f4` | Excessive and Annoying Advertisements in App | 2026-10-18 | 0.88 |
+| spotify_90d | `th_4df2a40be5f93963` | AI DJ and AI Feature Feedback | 2026-10-03 | 0.96 |
+| spotify_90d | `th_61fca6078458a1b9` | Appreciation for Music App Despite Frequent Ads | 2026-10-18 | 0.87 |
+| spotify_90d | `th_917400b34fb33c5d` | Best Music Streaming App Feedback | 2026-10-13 | 0.97 |
+| spotify_6w | `th_15fc823da3204e8f` | Spotify Premium Value and Experience | 2026-10-18 | 0.90 |
+| spotify_6w | `th_3a26bd0f1653e9cc` | Excessive and Annoying Ads | 2026-10-18 | 0.93 |
+| spotify_6w | `th_7c53004f6a3e5316` | Frustration with Podcast Ads and Playback | 2026-10-18 | 0.71 |
+| spotify_6w | `th_bcd00ad9221e0e98` | Best Music Streaming App Feedback | 2026-10-06 | 0.93 |
+| spotify_6w | `th_d12228223c77fce0` | Unable to Log In After Recent App Update | 2026-10-18 | 0.60 |
+| spotify_6w | `th_fe02cf340ee94c4b` | Great App for Music and Podcasts | 2026-10-14 | 0.74 |
