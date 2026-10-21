@@ -105,7 +105,7 @@ def test_round_trip_covers_every_model() -> None:
 
 def test_enums_match_spec() -> None:
     assert {v.value for v in c.SourceType} == {
-        "reddit", "app_store", "youtube", "twitter_support",
+        "reddit", "app_store", "youtube", "twitter_support", "steam",
     }
     assert {v.value for v in c.Verdict} == {"VERIFIED", "PARTIAL", "REJECTED"}
     assert {v.value for v in c.FailureReason} == {

@@ -58,7 +58,7 @@ def test_trust_scorer_contrast_comment():
 
 
 @pytest.mark.parametrize("source,expected", [("twitter_support", .8), ("app_store", .7),
-                                             ("reddit", .6), ("youtube", .5)])
+                                             ("steam", .7), ("reddit", .6), ("youtube", .5)])
 def test_source_constants(source, expected):
     theme, records, _ = inputs()
     records["0"].source_type = source

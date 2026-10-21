@@ -272,3 +272,21 @@ def test_allow_partial_rejected_with_csv(tmp_path):
     with pytest.raises(SystemExit) as exc:
         module.main(["--csv", str(tmp_path / "x.csv"), "--allow-partial"])
     assert exc.value.code == 2
+
+
+def test_pull_steam_writes_mocked_source(monkeypatch):
+    module = pull_script("steam", monkeypatch)
+    page = {"response": {"cursor": "*", "total_matching": 1, "reviews": [{
+        "recommendationid": "1", "review": "Some feedback",
+        "timestamp_created": int(datetime.now(UTC).timestamp()) - 60,
+        "author": {"steamid": "76561198000000001"},
+    }]}}
+    def factory(**kwargs):
+        assert kwargs["timeout"] == 30.0
+        def handler(request):
+            assert request.url.params["appid"] == "1091500"
+            return httpx.Response(200, json=page)  # echoed "*" cursor: one page, no sleep
+        return httpx.Client(transport=httpx.MockTransport(handler))
+    assert module.main(["--app-id", "1091500", "--days", "1", "--date", DAY], factory) == 0
+    item, = read_jsonl(raw_path("steam", DAY), RawItem)
+    assert item.source_type == SourceType.STEAM and item.external_id == "1"

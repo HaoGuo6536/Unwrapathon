@@ -16,6 +16,7 @@ from google_play_scraper.features.reviews import _ContinuationToken
 from unwrapathon.contracts import RawItem, SourceType
 from unwrapathon.ingest.adapters.app_store import GooglePlayAdapter
 from unwrapathon.ingest.adapters.base import hash_author, load_salt
+from unwrapathon.ingest.adapters.steam import SteamAdapter, strip_markup
 from unwrapathon.ingest.adapters.twitter_support import TwitterSupportAdapter
 from unwrapathon.ingest.adapters.youtube import YouTubeAdapter
 from unwrapathon.ingest.cache import write_raw_cache
@@ -393,3 +394,144 @@ def test_twitter_inbound_only(tmp_path):
     assert item.author_hash == hash_author(row["author_id"], SALT)
     assert isinstance(item.metadata["fetched_at"], float) and item.metadata["adapter_version"] == "1"
     assert "alice_test_user" not in item.model_dump_json()
+
+
+STEAMID = "76561198000000001"
+
+
+def steam_review(review_id="s1", timestamp=EPOCH, text="Crashes after the latest patch"):
+    return {"recommendationid": review_id, "review": text, "language": "english",
+            "timestamp_created": int(timestamp), "timestamp_updated": int(timestamp) + 60,
+            "voted_up": False, "votes_up": 4, "votes_funny": 1, "steam_purchase": True,
+            "received_for_free": False, "written_during_early_access": False,
+            "author": {"steamid": STEAMID, "playtime_at_review": 300, "num_reviews": 2}}
+
+
+def steam_pages(*pages, total=None):
+    """MockTransport handler serving pages in cursor order, then the empty echo page."""
+    total = sum(len(p) for p in pages) if total is None else total
+    calls = []
+    def handler(request):
+        calls.append(dict(request.url.params))
+        index = len(calls) - 1
+        if index >= len(pages):
+            return httpx.Response(200, json={"response": {
+                "reviews": [], "cursor": request.url.params["cursor"], "total_matching": total}})
+        return httpx.Response(200, json={"response": {
+            "reviews": pages[index], "cursor": f"c+/{index + 1}=", "total_matching": total}})
+    return handler, calls
+
+
+def steam_fetch(handler, since=0, allow_partial=False, profile_links=False,
+                sleep_fn=lambda s: None, **kwargs):
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = SteamAdapter(SALT, client, sleep_fn=sleep_fn, allow_partial=allow_partial,
+                               profile_links=profile_links)
+        return list(adapter.fetch(440, since, until=EPOCH + 3600, **kwargs))
+
+
+def test_steam_fields_and_request():
+    handler, calls = steam_pages([steam_review()])
+    item, = steam_fetch(handler, since=EPOCH - 86400)
+    assert calls[0] == {"appid": "440", "filter": "1", "languages[0]": "english",
+                        "purchase_type": "1", "num_per_page": "100", "cursor": "*",
+                        "date_range_start": str(int(EPOCH - 86400)),
+                        "date_range_end": str(int(EPOCH + 3600))}
+    assert item.source_type == SourceType.STEAM and item.external_id == "s1"
+    assert item.source_uri == "https://steamcommunity.com/app/440/reviews/?browsefilter=mostrecent"
+    assert item.text == "Crashes after the latest patch" and item.source_timestamp == EPOCH
+    assert item.author_hash == hash_author(STEAMID, SALT)
+    assert item.metadata["voted_up"] is False and item.metadata["votes_up"] == 4
+    assert item.metadata["playtime_at_review"] == 300 and item.metadata["app_id"] == 440
+    assert item.metadata["timestamp_updated"] == EPOCH + 60
+    assert isinstance(item.metadata["fetched_at"], float) and item.metadata["adapter_version"] == "1"
+    assert STEAMID not in item.model_dump_json()
+
+
+def test_steam_profile_links_are_opt_in():
+    handler, _ = steam_pages([steam_review()])
+    item, = steam_fetch(handler, profile_links=True)
+    assert item.source_uri == f"https://steamcommunity.com/profiles/{STEAMID}/recommended/440/"
+
+
+def test_steam_cursor_pagination_to_the_empty_echo_page():
+    handler, calls = steam_pages([steam_review("a"), steam_review("b")],
+                                 [steam_review("b"), steam_review("c")], total=3)
+    sleeps = []
+    items = steam_fetch(handler, sleep_fn=sleeps.append)
+    assert [i.external_id for i in items] == ["a", "b", "c"]  # repeated "b" emitted once
+    assert [c["cursor"] for c in calls] == ["*", "c+/1=", "c+/2="]
+    assert sleeps == [1.0, 1.0]
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_steam_short_pull_is_not_a_genuine_end(allow_partial, caplog):
+    handler, _ = steam_pages([steam_review("a"), steam_review("b")], total=5)
+    if not allow_partial:
+        with pytest.raises(RuntimeError, match="ended at 2 of 5 matching reviews"):
+            steam_fetch(handler)
+        return
+    assert len(steam_fetch(handler, allow_partial=True)) == 2
+    assert sum("FALLBACK: Steam partial pull" in m for m in caplog.messages) == 1
+
+
+def test_steam_stops_at_since_without_completeness_error():
+    handler, calls = steam_pages([steam_review("new"), steam_review("old", EPOCH - 10)],
+                                 [steam_review("older", EPOCH - 20)], total=1000)
+    assert [i.external_id for i in steam_fetch(handler, since=EPOCH - 5)] == ["new"]
+    assert len(calls) == 1
+
+
+def test_steam_strips_markup_skips_empty_and_limits():
+    marked = "[h1]Verdict[/h1][b]Great[/b] game, [url=https://x.test]patch[/url] broke saves"
+    handler, _ = steam_pages([steam_review("a", text=marked), steam_review("b", text="[b] [/b]"),
+                              steam_review("c"), steam_review("d")])
+    items = steam_fetch(handler, max_items=2)
+    assert [i.external_id for i in items] == ["a", "c"]
+    assert items[0].text == "Verdict\nGreat game, patch broke saves"
+
+
+def test_strip_markup_keeps_plain_text_verbatim():
+    assert strip_markup("  plain [not a tag] text \n") == "  plain [not a tag] text \n"
+    assert strip_markup("[list][*]one[*]two[/list]") == "one\ntwo"
+
+
+def test_steam_retries_throttling_then_recovers():
+    responses = [httpx.Response(429), httpx.Response(503)]
+    page_handler, _ = steam_pages([steam_review()])
+    def handler(request):
+        return responses.pop(0) if responses else page_handler(request)
+    sleeps = []
+    assert len(steam_fetch(handler, sleep_fn=sleeps.append)) == 1
+    assert sleeps == [5, 15, 1.0]  # two retry backoffs, then the pause before the echo page
+
+
+@pytest.mark.parametrize("request_error", [False, True])
+def test_steam_retries_exhausted_do_not_leak_url(request_error):
+    def handler(request):
+        if request_error:
+            raise httpx.ConnectError(f"failed at {request.url}", request=request)
+        return httpx.Response(429)
+    with pytest.raises(RuntimeError) as exc:
+        steam_fetch(handler)
+    expected = "request failed" if request_error else "HTTP 429"
+    assert str(exc.value) == f"Steam GetAppReviews {expected} for app 440 after 0 pages (0 reviews)"
+    assert "https://" not in str(exc.value)
+
+
+def test_steam_client_error_is_not_retried():
+    calls = []
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(400)
+    with pytest.raises(RuntimeError, match="^Steam GetAppReviews HTTP 400 for app 440$"):
+        steam_fetch(handler)
+    assert len(calls) == 1
+
+
+def test_steam_no_raw_author_in_cache():
+    handler, _ = steam_pages([steam_review()])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = SteamAdapter(SALT, client, sleep_fn=lambda s: None)
+        assert write_raw_cache("steam", adapter.fetch(440, 0, until=EPOCH + 1), "2026-10-21") == 1
+    assert STEAMID.encode() not in raw_path("steam", "2026-10-21").read_bytes()

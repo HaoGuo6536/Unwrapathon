@@ -19,7 +19,7 @@ from unwrapathon.ingest.near_dupe import is_countable
 
 TRUST_LABEL = "heuristic trust (hand-set weights)"
 TRUST_FORMULAS = {
-    "source_reliability": "Mean source constant: Twitter/Kaggle .8, app store .7, Reddit .6, YouTube .5",
+    "source_reliability": "Mean source constant: Twitter/Kaggle .8, app store .7, Steam .7, Reddit .6, YouTube .5",
     "temporal_freshness": "exp(-median member age in days / 30), relative to dataset latest countable record",
     "corroboration": "1 - exp(-distinct countable member records / 20)",
     "citation_quality": "Final verification passed / checked; zero if unlabelled or unchecked",

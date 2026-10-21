@@ -125,6 +125,7 @@ its Responsible Builder Policy), so it cannot be relied on before the event.
 | Source | Role | Access | Unit record | Timestamp | Notes |
 |---|---|---|---|---|---|
 | Google Play reviews (one well-known app) | **primary** | `google-play-scraper` (no key); Apple's public iTunes RSS reviews feed (no key, ~500 most recent only) or a Kaggle dump as extras | one review | review `at` date | mirrors Unwrap's own homepage demo; fields include `appVersion`, so a release can be lined up against emerging themes |
+| Steam user reviews (one game) | optional | Valve's `IUserReviewsService/GetAppReviews` Web API (no key; replaces the deprecated `store.steampowered.com/appreviews`), via `scripts/pull_steam.py` | one review (BBCode stripped to the text the page shows) | `timestamp_created` | a 2026-10-21 test pull of Cyberpunk 2077 gave ~180 English reviews a day, ~120 after the 20-char floor, so pick a busy game; `total_matching` lets the adapter detect a truncated pull; `source_uri` is the game's review list unless `--profile-links`, which links the review itself but stores the author's public steamid; the keyless `ISteamNews/GetNewsForApp` feed gives patch dates to line up against emerging themes |
 | YouTube comments (one channel or a few videos) | optional | YouTube Data API v3 `commentThreads.list` | one comment | `publishedAt` | needs API key, generous quota |
 | Kaggle "Customer Support on Twitter" | optional | Kaggle CLI download | one tweet (customer side) | tweet timestamp | fits a SupportIQ-style angle; verify availability |
 | Reddit (e.g. r/UCSantaBarbara, r/UCLA, r/CalPoly) | optional, only if API access is approved | PRAW with OAuth script app | post or top-level comment | `created_utc` | relatable demo data; last year's winner used this |
@@ -148,7 +149,7 @@ nothing is imported.
 | Field | Type | Source | EGKS counterpart |
 |---|---|---|---|
 | `record_id` | UUID | generated | `record_id` |
-| `source_type` | enum {reddit, app_store, youtube, twitter_support} | adapter | `source_type` |
+| `source_type` | enum {reddit, app_store, youtube, twitter_support, steam} | adapter | `source_type` |
 | `source_uri` | str (permalink) | adapter | `source_uri` |
 | `content` | str (normalised, see S1) | adapter | `content` |
 | `content_raw` | str (original text, for verbatim matching) | adapter | — |
@@ -364,7 +365,7 @@ Same six dimensions as EGKS `TrustBreakdown`; formulas are explicit and shown on
 
 | Dimension | Formula (theme level) | Note |
 |---|---|---|
-| `source_reliability` | per-source constant: Kaggle 0.8, app store 0.7, Reddit 0.6, YouTube 0.5 | hand-set |
+| `source_reliability` | per-source constant: Kaggle 0.8, app store 0.7, Steam 0.7, Reddit 0.6, YouTube 0.5 | hand-set; Steam equals app store (store reviews from account holders, with ownership and playtime, offset by joke reviews and review bombs) |
 | `temporal_freshness` | `exp(-age_days / 30)` of the median record | |
 | `corroboration` | `1 - exp(-distinct_records / 20)` | cluster size after near-dupe exclusion |
 | `citation_quality` | `passed / checked` from the verifier | the only mechanically grounded one |
@@ -442,7 +443,7 @@ src/unwrapathon/
   verify/      # the verifier (pure functions) + failure reasons
   report/      # trust breakdown, run.json writer, FastAPI app
 tests/         # unit tests per module; adversarial verifier set; synthetic topics
-scripts/       # pull_reviews.py, pull_reddit.py (optional), run_pipeline.py, train_gate.py
+scripts/       # pull_reviews.py, pull_steam.py / pull_reddit.py (optional), run_pipeline.py, train_gate.py
 data/          # raw/ cache/ processed/  (gitignored)
 web/           # React app (added at the event)
 ```
@@ -568,3 +569,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-20 | Migrated to `PLANNING/specs/` as SPEC-001 by `/docs-plans`. Restructured into the spec template: sections renumbered (old §5 → D1–D6, §6 → S1–S10, §9 → E1–E6, §7/§8/§12 → §3, §11 → §4.5, §13 → §5); `content_raw` added to D1 (it was required by S1/S8 but missing from the table); the 36-hour schedule (old §10) and pre-event tasks moved to PLAN-011; work decomposed into PLAN-001 to PLAN-011. No design decision changed. | Claude (docs-plans) |
 | 2026-10-21 | Primary source changed from Reddit to Google Play reviews (§2.1, §2.2, §2.3, §3 layout, §4.5, §5) because Reddit closed self-service API access; Reddit kept as an optional source. Approved by Hao Guo. | Claude |
 | 2026-10-21 | S7, §3.2 and §5 amended in place: labelling goes through a provider switch with Gemini (`gemini-3.8-flash`, bulk `gemini-3.5-flash-lite`) as the default and the Anthropic path kept as specified; prompt-caching wording made provider-neutral. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | Steam user reviews added as an optional source (§2.3 row, D1 `source_type` enum, S9 constant 0.7, §3.3 scripts); Google Play stays primary. Adapter `ingest/adapters/steam.py`, daily buckets like every source. Owner decision by Hao Guo. | Claude |

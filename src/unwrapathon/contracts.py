@@ -11,6 +11,7 @@ class SourceType(StrEnum):
     APP_STORE = "app_store"
     YOUTUBE = "youtube"
     TWITTER_SUPPORT = "twitter_support"
+    STEAM = "steam"
 
 
 # Shape borrowed from UT-DOM src/knowledge/egks/contracts.py:39, 413–430 (VerificationVerdict, VerificationResult).
