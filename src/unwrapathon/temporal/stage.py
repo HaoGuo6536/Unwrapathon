@@ -64,7 +64,9 @@ def _range_check(
         log_fallback(logger, "temporal gate", f"{', '.join(outside)} outside the synthetic training "
                      "range (|z| > 4 in more than 5% of theme-buckets); outputs unchanged")
     return {"names": names.copy(), "frac_abs_z_gt_4": fractions.tolist(),
-            "max_abs_z": abs_z.max(axis=(0, 1)).tolist()}
+            "max_abs_z": abs_z.max(axis=(0, 1)).tolist(),
+            "any_feature_fraction": float(np.any(abs_z > 4, axis=-1).mean()),
+            "fallback_features": outside}
 
 
 def _at_readout(
@@ -92,9 +94,11 @@ def _at_readout(
 
 def run_stage(
     dataset: str, settings: Settings | None = None, bucket: str | None = None,
-    at: date | None = None,
+    at: date | None = None, *, artifact: Path | None = None, write: bool = True,
 ) -> dict[str, Any]:
-    """Write temporal.json for all themes; optional historical readout is causal."""
+    """Write legacy deployment; alternate artifacts require explicit non-writing mode."""
+    if artifact is not None and write:
+        raise ValueError("alternate artifacts are diagnostic only; use write=False")
     started = perf_counter()
     settings = settings if settings is not None else Settings()
     directory = paths.processed_dir(dataset)
@@ -111,7 +115,8 @@ def run_stage(
         at_bucket = int((stamp - buckets.origin) // buckets.bucket_seconds)
         if not 0 <= at_bucket <= buckets.latest_bucket:
             raise ValueError(f"--at {at.isoformat()} is outside the available buckets")
-    params, gate_source, trained_days = _load_params(settings)
+    params, gate_source, trained_days = (_load_params(settings) if artifact is None
+                                        else _load_params(settings, artifact))
     out = detect(buckets.n, buckets.N, params, settings)
     feature_range = _range_check(buckets, params, settings)
     retention = float(np.mean(out.a > 0.99))
@@ -149,6 +154,16 @@ def run_stage(
         "latest_bucket_coverage_days":
             (last_ts - (buckets.origin + latest * buckets.bucket_seconds)) / 86400,
         "feature_range": feature_range, "retention_gt_0.99_fraction": retention,
+        "out_of_range_fraction": None if feature_range is None
+        else feature_range["any_feature_fraction"],
+        "top_level_flag_days": {
+            themes[i].theme_id: {
+                "count": int(out.emerging[i].sum()),
+                "dates": [datetime.fromtimestamp(buckets.origin + int(t) * buckets.bucket_seconds,
+                                                 UTC).date().isoformat()
+                          for t in np.flatnonzero(out.emerging[i])],
+            } for i in top
+        },
         "volume": {"median_N": float(np.median(buckets.N)),
                    "share_theme_buckets_n_ge_min": float(np.mean(buckets.n[top] >= settings.emerging_min_n))
                    if top else 0.0, "n_top_level": len(top), "n_children": len(themes) - len(top)},
@@ -159,6 +174,7 @@ def run_stage(
         meta["at"] = _at_readout(at, at_bucket, themes, records, buckets, out, top)
     meta["seconds"] = perf_counter() - started
     fallbacks = drain_fallbacks()
-    io.write_json_atomic(directory / "temporal.json", {"meta": meta, "themes": states,
-                                                       "fallbacks": fallbacks})
+    if write:
+        io.write_json_atomic(directory / "temporal.json", {"meta": meta, "themes": states,
+                                                           "fallbacks": fallbacks})
     return {**meta, "fallbacks": fallbacks}

@@ -990,3 +990,32 @@ def test_at_readout_skips_near_duplicate_text(temporal_inputs) -> None:
     assert "DUPLICATE TEXT" not in contents and first.content[:160] in contents
     assert 0 < stats["latest_bucket_coverage_days"] <= 1
     assert stats["gate_trained_bucket_days"] is None and stats["bucket_matches_training"] is None
+
+
+def test_stage_diagnostics_and_nonwriting_artifact(temporal_inputs):
+    from unwrapathon.temporal.buckets import bucketise
+    from unwrapathon.temporal.stage import run_stage
+
+    records, themes, directory = temporal_inputs
+    legacy = GateParams(b=10, head=HeadParams(c=1))
+    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", legacy.to_dict())
+    stats = run_stage("fixture", bucket="day")
+    original = (directory / "temporal.json").read_bytes()
+    buckets = bucketise(themes, records, "app_store", Settings(), "day")
+    output = detect(buckets.n, buckets.N, legacy)
+    z = np.abs((head_features(output, buckets.n, buckets.N) - legacy.head.mu) / legacy.head.sigma)
+    assert stats["retention_gt_0.99_fraction"] == 1
+    assert stats["out_of_range_fraction"] == np.any(z > 4, axis=-1).mean()
+    assert set(stats["top_level_flag_days"]) == {"a", "b", "c", "d"}
+    for i, theme in enumerate(themes[:4]):
+        row = stats["top_level_flag_days"][theme.theme_id]
+        assert row["count"] == int(output.emerging[i].sum()) == len(row["dates"])
+    alternative = directory / "alternative.json"
+    candidate = DetectorParams(head=HeadParams(c=-10))
+    io.write_json_atomic(alternative, candidate.to_dict())
+    memory = run_stage("fixture", bucket="day", artifact=alternative, write=False)
+    assert memory["gate_params"] == candidate.to_dict()
+    assert all(row["count"] == 0 for row in memory["top_level_flag_days"].values())
+    assert (directory / "temporal.json").read_bytes() == original
+    with pytest.raises(ValueError, match="diagnostic only"):
+        run_stage("fixture", artifact=alternative)
