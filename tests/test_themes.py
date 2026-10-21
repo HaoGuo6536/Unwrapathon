@@ -519,3 +519,56 @@ def test_noise_fixture_varied_and_repeatable():
     assert np.count_nonzero(labels == -1) == 400
     noise = [text for text, label in zip(texts, labels) if label == -1]
     assert len({tuple(text.split()[:3]) for text in noise}) > 200
+
+
+def test_round0_passes_precomputed_exact_knn(monkeypatch):
+    import umap
+
+    vectors = np.random.default_rng(71).normal(size=(32, 9)).astype(np.float32)
+    vectors = np.round(vectors, 4)  # Exercise normalization of rounded source rows.
+    expected = unit_embeddings(vectors)
+    seen = {}
+
+    class StubUMAP:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+        def fit_transform(self, emb):
+            np.testing.assert_array_equal(emb, expected)
+            return emb
+
+    monkeypatch.setattr(umap, "UMAP", StubUMAP)
+    module = sys.modules[round0.__module__]
+    monkeypatch.setattr(module, "_hdbscan", lambda emb, settings, meta: np.zeros(len(emb), dtype=int))
+    before = vectors.copy()
+    round0(vectors, Settings())
+    assert "precomputed_knn" not in seen  # Off by default: it collapsed spotify_90d (E9 record).
+    seen.clear()
+    meta = {}
+    round0(vectors, Settings(), meta=meta, precomputed_exact=True)
+    indices, distances, search = seen["precomputed_knn"]
+    scores = expected @ expected.T
+    np.fill_diagonal(scores, -np.inf)
+    neighbours = np.argsort(-scores, axis=1, kind="stable")[:, :14]
+    np.testing.assert_array_equal(indices[:, 0], np.arange(32))
+    np.testing.assert_array_equal(indices[:, 1:], neighbours)
+    np.testing.assert_array_equal(distances[:, 0], 0)
+    np.testing.assert_allclose(distances[:, 1:], 1 - np.take_along_axis(scores, neighbours, axis=1),
+                               atol=2e-7)
+    np.testing.assert_array_equal(vectors, before)
+    assert search is None and meta["umap_knn"] == "precomputed_exact"
+    assert seen["n_components"] == 10 and seen["n_neighbors"] == 15
+    assert seen["metric"] == "cosine" and seen["random_state"] == SEED
+
+
+def test_exact_umap_knn_ties_and_negative_cosines():
+    from unwrapathon.themes.round0 import exact_umap_knn
+
+    emb = unit_embeddings(np.array([[1, 0], [1, 0], [0, 1], [-1, 0], [0, -1]]))
+    first = exact_umap_knn(emb, 4, chunk=1)
+    second = exact_umap_knn(emb, 4, chunk=1024)
+    np.testing.assert_array_equal(first[0], second[0])
+    np.testing.assert_array_equal(first[1], second[1])
+    assert first[0][0].tolist() == [0, 1, 2, 4]
+    assert first[1][0].tolist() == [0, 0, 1, 1]
+    assert np.all(first[1] >= 0)

@@ -31,9 +31,40 @@ def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict) -> np.ndarray:
                    metric="euclidean", **kwargs).fit_predict(emb).astype(np.int64)
 
 
+def exact_umap_knn(emb: np.ndarray, k: int, *, chunk: int = 1024) -> tuple:
+    """S4 exact cosine neighbours before thresholding/symmetrizing, for UMAP.
+
+    ``emb`` is already unit-normalized. Like graph.knn_graph, use chunked dot
+    products and canonical row-id cutoff ties. UMAP 0.5.12 counts self among k
+    neighbours (umap_.py, precomputed_knn contract); keep self first at zero.
+    The persisted S4 adjacency cannot recover dropped edges or directed ranks.
+    """
+    n = len(emb)
+    if not 1 < k < n or chunk <= 0:
+        raise ValueError("exact UMAP kNN requires 1 < k < n and a positive chunk")
+    indices = np.empty((n, k), dtype=np.int64)
+    distances = np.empty((n, k), dtype=np.float32)
+    indices[:, 0], distances[:, 0] = np.arange(n), 0
+    for start in range(0, n, chunk):
+        similarities = emb[start:start + chunk] @ emb.T
+        for offset, scores in enumerate(similarities):
+            row = start + offset
+            scores[row] = -np.inf
+            # S4's k non-self candidates; UMAP retains k-1 alongside self.
+            candidates = np.argpartition(scores, n - k)[n - k:]
+            cutoff = scores[candidates].min()
+            better = np.flatnonzero(scores > cutoff)
+            tied = np.flatnonzero(scores == cutoff)[:k - len(better)]
+            neighbours = np.concatenate((better, tied))
+            neighbours = neighbours[np.lexsort((neighbours, -scores[neighbours]))][:k - 1]
+            indices[row, 1:] = neighbours
+            distances[row, 1:] = np.clip(1 - scores[neighbours], 0, 2)
+    return indices, distances, None
+
+
 def round0(
     emb: np.ndarray, settings: Settings, csr: csr_matrix | None = None,
-    *, meta: dict | None = None,
+    *, meta: dict | None = None, precomputed_exact: bool = False,
 ) -> np.ndarray:
     """Return labels; an optional caller-owned dict records the actual backend.
 
@@ -49,7 +80,8 @@ def round0(
         if csr is None:
             raise ValueError("UMAP unavailable: label propagation requires knn.npz") from None
         return round0_labelprop(emb, csr, settings, meta=meta)
-    meta.update(round0_path="umap_hdbscan", min_cluster_size=min_cluster_size(len(emb), settings))
+    meta.update(round0_path="umap_hdbscan", min_cluster_size=min_cluster_size(len(emb), settings),
+                umap_knn="precomputed_exact" if precomputed_exact else "internal")
     if len(emb) < max(min_cluster_size(len(emb), settings), settings.min_samples + 1):
         return _hdbscan(emb, settings, meta)
     from numba import get_num_threads, set_num_threads
@@ -57,10 +89,16 @@ def round0(
     threads = get_num_threads()
     try:
         set_num_threads(1)
+        neighbours = min(settings.umap_n_neighbors, len(emb) - 1)
+        kwargs = {}
+        if precomputed_exact:
+            if settings.umap_metric != "cosine":
+                raise ValueError("precomputed exact kNN requires the cosine metric")
+            kwargs["precomputed_knn"] = exact_umap_knn(emb, neighbours)
         reduced = umap.UMAP(
             n_components=min(settings.umap_n_components, len(emb) - 2),
-            n_neighbors=min(settings.umap_n_neighbors, len(emb) - 1),
-            metric=settings.umap_metric, random_state=SEED, n_jobs=1,
+            n_neighbors=neighbours,
+            metric=settings.umap_metric, random_state=SEED, n_jobs=1, **kwargs,
         ).fit_transform(emb)
     finally:
         set_num_threads(threads)

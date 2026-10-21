@@ -16,6 +16,80 @@ import numpy as np
 # Default scratch root is gitignored; pass --scratch-root to measure somewhere else.
 DEFAULT_SCRATCH = Path(__file__).resolve().parents[1] / "data" / "cache" / "e9"
 ROOT = Path(__file__).resolve().parents[1]
+VARIANTS = ("baseline", "precomputed_knn", "precomputed_knn+size_cap", "labelprop", "consensus5")
+
+
+def variant_round0(vectors: np.ndarray, settings, variant: str, output: Path) -> np.ndarray:
+    """Measurement-only S5.1 alternatives; never change production settings."""
+    from unwrapathon.config import SEED
+    from unwrapathon.graph.knn import knn_graph
+    from unwrapathon.themes.round0 import (
+        exact_umap_knn,
+        min_cluster_size,
+        round0,
+        round0_labelprop,
+    )
+    from unwrapathon.themes.rounds import unit_embeddings
+
+    if variant == "baseline":
+        return round0(vectors, settings, precomputed_exact=False)
+    if variant == "precomputed_knn":
+        return round0(vectors, settings, precomputed_exact=True)
+    if variant == "labelprop":
+        graph = knn_graph(vectors, settings.knn_k,
+                          settings.knn_min_sim, settings.knn_mutual)
+        return round0_labelprop(vectors, graph, settings)
+    if variant not in VARIANTS:
+        raise ValueError(f"Unknown variant: {variant}")
+    import umap
+    from hdbscan import HDBSCAN
+    from numba import get_num_threads, set_num_threads
+
+    emb = unit_embeddings(vectors)
+    n = len(emb)
+    size = min_cluster_size(n, settings)
+    neighbours = min(settings.umap_n_neighbors, n - 1)
+    knn = exact_umap_knn(emb, neighbours)
+    labels = []
+    threads = get_num_threads()
+    try:
+        set_num_threads(1)
+        for seed in range(SEED, SEED + (5 if variant == "consensus5" else 1)):
+            reduced = umap.UMAP(
+                n_components=min(settings.umap_n_components, n - 2), n_neighbors=neighbours,
+                metric=settings.umap_metric, random_state=seed, n_jobs=1,
+                # UMAP mutates its neighbour arrays when disconnecting vertices.
+                precomputed_knn=(knn[0].copy(), knn[1].copy(), None),
+            ).fit_transform(emb)
+            kwargs = {"max_cluster_size": max(1, n // 10)} if variant.endswith("size_cap") else {}
+            labels.append(HDBSCAN(min_cluster_size=size, min_samples=settings.min_samples,
+                                  metric="euclidean", core_dist_n_jobs=1,
+                                  **kwargs).fit_predict(reduced))
+    finally:
+        set_num_threads(threads)
+    if variant != "consensus5":
+        return labels[0]
+    # Noise is not a shared cluster. Distance = 1 - fraction co-clustered;
+    # use float64 for hdbscan's precomputed-distance implementation.
+    path = output / "coassociation.npy"
+    distance = np.lib.format.open_memmap(path, mode="w+", dtype=np.float64, shape=(n, n))
+    for start in range(0, n, 256):
+        stop = min(n, start + 256)
+        agreement = np.zeros((stop - start, n), dtype=np.uint8)
+        for partition in labels:
+            left = partition[start:stop, None]
+            agreement += (left == partition[None, :]) & (left >= 0)
+        distance[start:stop] = 1 - agreement / 5
+    np.fill_diagonal(distance, 0)
+    distance.flush()
+    started = time.perf_counter()
+    print(f"consensus distance ready: n={n}; clustering", flush=True)
+    result = HDBSCAN(min_cluster_size=size, min_samples=settings.min_samples,
+                     metric="precomputed", core_dist_n_jobs=1).fit_predict(distance)
+    print(f"consensus distance clustering seconds: {time.perf_counter() - started:.6f}", flush=True)
+    del distance
+    path.unlink()
+    return result
 
 
 def benchmark(dataset: str, output: Path) -> list[dict]:
@@ -148,7 +222,8 @@ def matched_share(reference: list[set[str]], candidate: list[set[str]]) -> float
     return float(np.count_nonzero(scores[rows, cols] >= 0.8) / len(reference))
 
 
-def perturbations(dataset: str, data: Path, output: Path) -> list[dict]:
+def perturbations(dataset: str, data: Path, output: Path, *, variant: str = "baseline",
+                  unrounded_path: Path | None = None) -> list[dict]:
     from sklearn.metrics import adjusted_rand_score
 
     from unwrapathon.config import Settings
@@ -157,7 +232,6 @@ def perturbations(dataset: str, data: Path, output: Path) -> list[dict]:
     from unwrapathon.embed.stage import round_embeddings
     from unwrapathon.io import read_jsonl, write_jsonl_atomic
     from unwrapathon.themes.build import build_themes
-    from unwrapathon.themes.round0 import round0
     from unwrapathon.themes.rounds import consolidate
 
     os.environ["UNWRAPATHON_DATA_DIR"] = str(data)
@@ -167,16 +241,20 @@ def perturbations(dataset: str, data: Path, output: Path) -> list[dict]:
     ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
     texts = {block.block_id: block.text for record in records for block in record.blocks}
     stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
-    cache = EmbeddingCache(stats["model_used"], encoding_scheme=stats["encoding_scheme"])
-    unrounded = np.stack([cache.rows[text_key(texts[block])] for block in ids])
-    np.testing.assert_array_equal(round_embeddings(unrounded, settings.embedding_grid),
-                                  np.load(directory / "block_embeddings.npy", allow_pickle=False))
     order = np.argsort(ids, kind="stable")
     ids = [ids[index] for index in order]
-    unrounded = unrounded[order]
+    if unrounded_path is None:
+        cache = EmbeddingCache(stats["model_used"], encoding_scheme=stats["encoding_scheme"])
+        unrounded = np.stack([cache.rows[text_key(texts[block])] for block in ids])
+    else:
+        # Prior E9 saves this matrix in canonical sorted-id order, not disk order.
+        unrounded = np.load(unrounded_path, allow_pickle=False)
+    np.testing.assert_array_equal(round_embeddings(unrounded, settings.embedding_grid),
+                                  np.load(directory / "block_embeddings.npy", allow_pickle=False)[order])
     np.save(output / "unrounded_block_embeddings.npy", unrounded)
-    reference_labels, reference_groups = theme_assignments(
+    pipeline_labels, pipeline_groups = theme_assignments(
         read_jsonl(directory / "themes.jsonl", Theme), ids)
+    reference_labels, reference_groups = None, None
     rows = []
     # Also repeat unperturbed clustering independently of the file stage.
     for seed in [None, *range(10)]:
@@ -184,24 +262,75 @@ def perturbations(dataset: str, data: Path, output: Path) -> list[dict]:
         vectors = unrounded if seed is None else (
             unrounded.astype(np.float64) + np.random.default_rng(seed).normal(0, 3e-7, unrounded.shape))
         vectors = round_embeddings(vectors, settings.embedding_grid)
-        meta = {}
-        labels0 = round0(vectors, settings, meta=meta)
-        if meta["round0_path"] != "umap_hdbscan":
-            raise AssertionError("E9 must exercise the default UMAP/HDBSCAN path")
+        labels0 = variant_round0(vectors, settings, variant, output)
         result = consolidate(vectors, labels0, settings)
         themes = build_themes(vectors, ids, records, labels0, result, settings)
         labels, groups = theme_assignments(themes, ids)
+        if seed is None:
+            reference_labels, reference_groups = labels, groups
+            # Baseline must reproduce the committed pipeline; cold/warm default
+            # mode must likewise reproduce its own file-stage output.
+            if ((variant == "baseline" or unrounded_path is None)
+                    and (not np.array_equal(labels, pipeline_labels) or groups != pipeline_groups)):
+                raise AssertionError("unperturbed replay disagrees with the pipeline baseline")
         ari = float(adjusted_rand_score(reference_labels, labels))
-        share = matched_share(reference_groups, groups)
+        share = matched_share(reference_groups, groups) if reference_groups else 0.0
         row = {"seed": seed, "ari": ari, "matched_share": share, "themes": len(groups),
+               "largest_theme_share": max(map(len, groups), default=0) / len(ids),
+               "round0_themes": len(np.unique(labels0[labels0 >= 0])),
+               "round0_largest_share": max((int(np.sum(labels0 == label))
+                                            for label in np.unique(labels0) if label >= 0),
+                                           default=0) / len(ids),
                "reference_themes": len(reference_groups), "seconds": time.perf_counter() - started,
                "passed": ari >= 0.95 and share >= 0.9}
-        if seed is None and (ari != 1 or share != 1):
-            raise AssertionError("unperturbed replay disagrees with the pipeline baseline")
         write_jsonl_atomic(output / f"themes_seed_{seed}.jsonl", themes)
         rows.append(row)
         print("perturbation: " + json.dumps(row), flush=True)
+        if variant == "consensus5" and seed is None and row["seconds"] >= 1800:
+            print("not run (cost): control exceeded 30 minutes", flush=True)
+            break
     return rows
+
+
+def measure_variant(dataset: str, output: Path, inputs: Path, variant: str,
+                    consensus_cost_result: Path | None = None) -> int:
+    """Reuse immutable first-attempt inputs, writing only into a fresh scratch run."""
+    if variant == "consensus5" and dataset != "spotify_6w":
+        if consensus_cost_result is None:
+            raise ValueError("consensus5 requires --consensus-cost-result from spotify_6w")
+        cost = json.loads(consensus_cost_result.read_text(encoding="utf-8"))
+        if (cost["dataset"] != "spotify_6w" or cost["variant"] != "consensus5"
+                or cost["perturbations"][0]["seconds"] >= 1800):
+            raise ValueError("not run (cost): spotify_6w consensus control did not pass the cost gate")
+    output.mkdir(parents=True, exist_ok=False)
+    data = output / "inputs"
+    directory = data / "processed" / dataset
+    directory.mkdir(parents=True)
+    source = inputs / "cold1" / "processed" / dataset
+    custody = {}
+    for name in ("records.jsonl", "block_ids.txt", "block_embeddings.npy", "embed_stats.json", "themes.jsonl"):
+        shutil.copyfile(source / name, directory / name)
+        custody[name] = file_sha256(directory / name)
+    raw = inputs / "unrounded_block_embeddings.npy"
+    custody[raw.name] = file_sha256(raw)
+    print(f"variant: {variant}; dataset: {dataset}; inputs: {inputs}", flush=True)
+    started = time.perf_counter()
+    rows = perturbations(dataset, data, output, variant=variant, unrounded_path=raw)
+    trials = rows[1:]
+    passed = len(trials) == 10 and all(row["passed"] for row in trials)
+    summary = {"dataset": dataset, "variant": variant, "input_sha256": custody,
+               "sigma": 3e-7, "grid": 1e-4, "ari_includes_noise": True,
+               "theme_matching": "one-to-one maximum Jaccard; reference top-level strong themes",
+               "consensus_seeds": "SEED through SEED+4; noise is never co-associated",
+               "perturbations": rows, "ari_mean": float(np.mean([r["ari"] for r in trials])) if trials else None,
+               "ari_min": min((r["ari"] for r in trials), default=None),
+               "matched_share_mean": float(np.mean([r["matched_share"] for r in trials])) if trials else None,
+               "matched_share_min": min((r["matched_share"] for r in trials), default=None),
+               "seconds": time.perf_counter() - started, "verdict": "PASS" if passed else "FAIL"}
+    (output / "results.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    print("summary: " + json.dumps({k: v for k, v in summary.items()
+                                  if k not in {"perturbations", "input_sha256"}}), flush=True)
+    return 0 if passed else 1
 
 
 def measure(dataset: str, output: Path, source: Path) -> int:
@@ -222,7 +351,7 @@ def measure(dataset: str, output: Path, source: Path) -> int:
         raise AssertionError("warm run encoded vectors")
     print("warm: " + json.dumps(runs["warm"]), flush=True)
     identical = len({run["themes_sha256"] for run in runs.values()}) == 1
-    rows = perturbations(dataset, output / "cold1", output)
+    rows = perturbations(dataset, output / "cold1", output, variant="baseline")
     passed = identical and all(row["passed"] for row in rows)
     summary = {"dataset": dataset, "runs": runs, "cold_warm_identical": identical,
                "sigma": 3e-7, "grid": 1e-4, "ari_includes_noise": True,
@@ -237,6 +366,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--benchmark-only", action="store_true")
+    parser.add_argument("--variant", choices=VARIANTS, default="baseline")
+    parser.add_argument("--perturbation-input", type=Path,
+                        help="Prior E9 output with cold1 inputs and sorted unrounded matrix; skip cold/warm")
+    parser.add_argument("--consensus-cost-result", type=Path,
+                        help="spotify_6w consensus5 results.json required before running consensus5 on 90d")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source-data", type=Path, default=ROOT / "data")
     parser.add_argument("--scratch-root", type=Path, default=DEFAULT_SCRATCH,
@@ -248,9 +382,17 @@ def main() -> int:
         parser.error("invalid dataset slug")
     if not args.output.resolve().is_relative_to(args.scratch_root.resolve()):
         parser.error("--output must be under --scratch-root")
+    for protected in (ROOT / "data/processed", ROOT / "data/cache/embeddings"):
+        if args.output.resolve().is_relative_to(protected.resolve()):
+            parser.error("--output cannot be inside real processed data or embedding caches")
     if args.benchmark_only:
         benchmark(args.dataset, args.output)
         return 0
+    if args.perturbation_input:
+        return measure_variant(args.dataset, args.output.resolve(), args.perturbation_input.resolve(),
+                               args.variant, args.consensus_cost_result)
+    if args.variant != "baseline":
+        parser.error("non-default variants require --perturbation-input; cold/warm uses production default")
     return measure(args.dataset, args.output.resolve(), args.source_data.resolve())
 
 
