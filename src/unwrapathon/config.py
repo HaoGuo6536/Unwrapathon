@@ -15,6 +15,8 @@ class Settings:
     block_min_chars: int = 40
     block_max_chars: int = 300
     near_dupe_cosine: float = 0.97
+    near_dupe_non_latin_max: float = 0.5
+    embedding_grid: float = 1e-4
     embed_model: str = "BAAI/bge-small-en-v1.5"
     embed_fallback: str = "sentence-transformers/all-MiniLM-L6-v2"
     knn_k: int = 15
