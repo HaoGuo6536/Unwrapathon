@@ -4,9 +4,9 @@ import json
 import os
 import tempfile
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, BinaryIO, TypeVar
 
 import numpy as np
 from pydantic import BaseModel
@@ -75,3 +75,22 @@ def write_jsonl_atomic(path: str | Path, items: Iterable[BaseModel | dict[str, A
 
 def write_json_atomic(path: str | Path, obj: BaseModel | dict[str, Any]) -> None:
     _write_atomic(path, (_json(obj) + "\n",))
+
+
+def write_bytes_atomic(path: str | Path, write: Callable[[BinaryIO], None]) -> None:
+    """Write binary data durably, then replace with the Windows sharing retry."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=target.parent, prefix=f".{target.name}.", suffix=".tmp", delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            write(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        _replace(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

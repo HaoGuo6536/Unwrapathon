@@ -5,6 +5,12 @@ import os
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def offline_slow_tests(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    if request.node.get_closest_marker("slow") is not None:
+        monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if os.environ.get("RUN_LIVE_TESTS") == "1":
         return
