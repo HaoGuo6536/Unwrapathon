@@ -2,7 +2,7 @@
 id: PLAN-007
 type: plan
 title: A pure-function verifier catches every bad citation
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 60bd037, a7bca2f; docs/records/2026-10-21-eval-e4-verifier.md
+archived: 2026-10-21
 ---
 
 # PLAN-007 — A pure-function verifier catches every bad citation
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S8 checks and verdict (the retry loop is PLAN-008, the UI (user interface) rule PLAN-010) and populates D5 (type from PLAN-001); evaluation bar E4. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S8 checks and verdict (the retry loop is PLAN-008, the UI (user interface) rule PLAN-010) and populates D5 (type from PLAN-001); evaluation bar E4. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -90,4 +90,4 @@ GitNexus impact check: not needed — new files only.
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
 | 2026-10-21 | Changes 1–6 | Implemented by gpt-6.1-sol. Opus review PASS; follow-up fixes: a non-string `record_id` is rejected instead of raising; record A4 added so composed↔decomposed `é` is tested both ways; subprocess import test. One commit for the plan (owner's choice), not test-first and code as two commits | commit 60bd037; 65 tests pass |
-| 2026-10-21 | §4 step 3 | E4 PASS: 10/10 bad caught with the exact reason, 11/11 good pass | [docs/records/2026-10-21-eval-e4-verifier.md](../../docs/records/2026-10-21-eval-e4-verifier.md) |
+| 2026-10-21 | §4 step 3 | E4 PASS: 10/10 bad caught with the exact reason, 11/11 good pass | [docs/records/2026-10-21-eval-e4-verifier.md](../../../docs/records/2026-10-21-eval-e4-verifier.md) |

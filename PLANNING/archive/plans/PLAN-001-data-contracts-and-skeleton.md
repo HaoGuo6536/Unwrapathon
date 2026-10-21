@@ -2,7 +2,7 @@
 id: PLAN-001
 type: plan
 title: Data contracts and package skeleton exist and are tested
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 2ff4ed8, 0e30436
+archived: 2026-10-21
 ---
 
 # PLAN-001 — Data contracts and package skeleton exist and are tested
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) §2.4 (type definitions for D1–D6), §3.2 (language, data and tests rows), §3.3 (module boundaries) and the repo-wide half of §3.5 (UT-DOM read-only check). Direction linkage n/a (no `DOCUMENTATION/direction.md`). See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) §2.4 (type definitions for D1–D6), §3.2 (language, data and tests rows), §3.3 (module boundaries) and the repo-wide half of §3.5 (UT-DOM read-only check). Direction linkage n/a (no `DOCUMENTATION/direction.md`). See [../index.md](../../index.md).
 
 ## 1. Objective
 

@@ -2,7 +2,7 @@
 id: PLAN-002
 type: plan
 title: Public sources pulled once into an offline JSONL cache
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commit 8d9f513; data/raw/app_store/2026-10-21.jsonl (63,596 lines)
+archived: 2026-10-21
 ---
 
 # PLAN-002 — Public sources pulled once into an offline JSONL cache
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) §2.3 (sources, ingestion contract, caching) and the §3.4 secrets and salted-author-hash constraints. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) §2.3 (sources, ingestion contract, caching) and the §3.4 secrets and salted-author-hash constraints. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -108,13 +108,17 @@ GitNexus impact check: not needed — new files only; `pyproject.toml` and `.env
 
 ## 8. Definition of done
 
-- [ ] `.env` holds an LLM key (Gemini or Anthropic) plus a non-empty `AUTHOR_HASH_SALT` (Reddit credentials only if access was approved); `git check-ignore .env` prints `.env`.
-- [ ] Committed `.env.example` lists `AUTHOR_HASH_SALT`, `HF_HUB_OFFLINE` and `UNWRAPATHON_LOG_LEVEL` with placeholders only.
-- [ ] `data/raw/<primary source>/<date>.jsonl` exists locally; its line count is in §9.
-- [ ] `tests/test_adapters.py` and `tests/test_raw_cache.py` pass with no network.
+- [x] `.env` holds an LLM key (Gemini or Anthropic) plus a non-empty `AUTHOR_HASH_SALT` (Reddit credentials only if access was approved); `git check-ignore .env` prints `.env`.
+- [x] Committed `.env.example` lists `AUTHOR_HASH_SALT`, `HF_HUB_OFFLINE` and `UNWRAPATHON_LOG_LEVEL` with placeholders only.
+- [x] `data/raw/<primary source>/<date>.jsonl` exists locally; its line count is in §9.
+- [x] `tests/test_adapters.py` and `tests/test_raw_cache.py` pass with no network.
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
 | 2026-10-21 | Change 1 (credentials) | Salt, YouTube, Kaggle and Gemini keys set and live-tested; Reddit and Anthropic empty. Primary source switched to Google Play (SPEC-001 §2.3); a 50-review test pull with `google-play-scraper` succeeded. | session test calls; SPEC-001 §7 |
+| 2026-10-21 | Changes 3, 5, 8, 10 + tests (Sol, two passes) | Google Play adapter with salted HMAC `author_hash`, write-once raw cache with a lock, `pull_reviews.py` (`--app-id` or `--csv`). Opus review fixes: silent partial pulls now raise unless `--allow-partial`, YouTube key moved to a header and errors sanitised; orchestrator added an end-confirmation re-request for the library's partial last page | commit `8d9f513` |
+| 2026-10-21 | Primary pull | `com.spotify.music`, 90 days: 63,596 reviews over 89 days (median 699 a day), 0 duplicate review ids, no usernames stored. `data/raw/app_store/2026-10-21.jsonl` has 63,596 lines | `pull_reviews.py` output; `wc -l` |
+| 2026-10-21 | Definition of done | `.env` holds `GEMINI_API_KEY` and `AUTHOR_HASH_SALT` (checked non-empty without printing); `git check-ignore .env` prints `.env`; `.env.example` lists the three variables with placeholders; `tests/test_adapters.py` + `tests/test_raw_cache.py`: 61 passed, no network | this session |
+| 2026-10-21 | Optional sources (step 4) | Not pulled: YouTube and Kaggle are optional and not needed for the Spotify demo; Reddit skipped (no API access, §6) | — |

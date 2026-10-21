@@ -13,13 +13,9 @@ PLAN-011 sequences the whole build around the event.
 | ID | Type | Title | Status | Created | Updated | Direction | Specs | Supersedes | Path |
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-21 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
-| PLAN-001 | plan | Data contracts and package skeleton exist and are tested | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-001-data-contracts-and-skeleton.md |
-| PLAN-002 | plan | Public sources pulled once into an offline JSONL cache | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-002-source-adapters-and-cache.md |
-| PLAN-003 | plan | Cached raw items become deduplicated, segmented evidence records | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-003-ingest-dedupe-segment.md |
 | PLAN-004 | plan | Blocks are embedded, near-duplicates marked, and a kNN graph built | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-004-embeddings-and-knn-graph.md |
 | PLAN-005 | plan | Blocks consolidate into stable, hierarchical themes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-005-theme-consolidation.md |
 | PLAN-006 | plan | Per-theme gated memory flags emerging and fading themes | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-006-temporal-gated-memory.md |
-| PLAN-007 | plan | A pure-function verifier catches every bad citation | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-007-citation-verifier.md |
 | PLAN-008 | plan | Themes get LLM labels that pass verification after one retry | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-008-llm-theme-labelling.md |
 | PLAN-009 | plan | One pipeline run writes run.json and FastAPI serves it offline | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-009-trust-run-artifact-api.md |
 | PLAN-010 | plan | Judges browse verified insight cards and ask questions | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-010-insight-card-frontend.md |
@@ -29,3 +25,7 @@ PLAN-011 sequences the whole build around the event.
 
 | ID | Type | Title | Final status | Created | Archived | Superseded by / reason | Evidence | Path |
 |----|------|-------|--------------|---------|----------|------------------------|----------|------|
+| PLAN-001 | plan | Data contracts and package skeleton exist and are tested | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `2ff4ed8` (code), `0e30436` (log); contract, config and repo-rule tests pass | archive/plans/PLAN-001-data-contracts-and-skeleton.md |
+| PLAN-002 | plan | Public sources pulled once into an offline JSONL cache | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `8d9f513`; 63,596-review Spotify pull; adapter and cache tests pass | archive/plans/PLAN-002-source-adapters-and-cache.md |
+| PLAN-003 | plan | Cached raw items become deduplicated, segmented evidence records | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `88d39a4` (code), `e2ea228` (real ingest log); re-ingest adds 0 | archive/plans/PLAN-003-ingest-dedupe-segment.md |
+| PLAN-007 | plan | A pure-function verifier catches every bad citation | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `60bd037` (code), `a7bca2f`; E4 PASS ([record](../docs/records/2026-10-21-eval-e4-verifier.md)) | archive/plans/PLAN-007-citation-verifier.md |

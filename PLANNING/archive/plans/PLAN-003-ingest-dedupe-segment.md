@@ -2,7 +2,7 @@
 id: PLAN-003
 type: plan
 title: Cached raw items become deduplicated, segmented evidence records
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 88d39a4, e2ea228
+archived: 2026-10-21
 ---
 
 # PLAN-003 — Cached raw items become deduplicated, segmented evidence records
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S1 steps 1, 2 and 4, S2, and populates D1/D2 (types from PLAN-001); evaluation bar E1, exact-duplicate and re-ingest half (the paraphrase half is PLAN-004). Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S1 steps 1, 2 and 4, S2, and populates D1/D2 (types from PLAN-001); evaluation bar E1, exact-duplicate and re-ingest half (the paraphrase half is PLAN-004). Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
