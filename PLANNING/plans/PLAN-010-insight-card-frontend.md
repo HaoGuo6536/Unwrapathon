@@ -112,7 +112,7 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 
 ## 8. Definition of done
 
-- [ ] `tests/test_ask.py` passes; `npm run build` exits 0.
+- [x] `tests/test_ask.py` passes; `npm run build` exits 0.
 - [ ] All four card states render from `tests/fixtures/run_fixture.json` (§9 note).
 - [ ] The topic list opens its member themes on the real `run.json` (after PLAN-012 change 7).
 - [ ] The five SPEC-001 §2.1 steps work on the real `run.json` with the network off, `/ask` answering from `ask_cache.json`, in React and in the Streamlit fallback.
@@ -128,3 +128,5 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 | 2026-10-21 | Rehearsed questions (live, `gemini-3.8-flash`) | `spotify_90d`: "Why are people angry about ads?" `VERIFIED` (12 evidence records); "What do users say about shuffle?" `VERIFIED` (11); "What do users dislike about the new widget?" `VERIFIED` (12). A windowed widget question was dropped (see §6) | `data/processed/spotify_90d/ask_cache.json` |
 | 2026-10-21 | Status | Backend done; §8 items need `web/` (event work), so the plan stays LIVE | — |
 | 2026-10-21 | Scope amended | Owner decisions: React + TypeScript (Vite) and the Streamlit fallback are both built now (supersedes the backend-only row above); topic groups are the main list with themes inside; amended S10 `/ask` pool approved. Changes 5 and 9's timing, §4 and §8 rewritten; changes 11 and 12 added; the fixed-hour UI switch is dropped | `docs/records/2026-10-21-owner-decisions.md` |
+| 2026-10-21 | Changes 1–5, 8 (Sol) | Vite `react-ts` app in `web/` with exact-pinned dependencies and lockfile: typed API client, `InsightCard` + `Sparkline`, `QuoteList` (S8 rule), `TrustHover`, Topics page with `/themes` fallback on 404, Emerging, theme detail with drill-down, `AskBox`; light/dark, 360 px+. 21 vitest tests, oxlint, a fixture curl smoke and an optional Edge browser smoke (`npm run test:smoke`, not part of `npm test`) | `unwrap2-p010web-sol-1` |
+| 2026-10-21 | Opus review → fixes (Sol) → re-review | PASS with 2 MAJOR: the header dataset came from a build-time env var, not the served run; unlabelled cards could say "No label attempt recorded." when an attempt existed. Fixed with `meta.dataset` on `/themes` and `/emerging` (`api.py`, additive; `create_app` LOW, callers re-run green), the explanation in the reason chain, the API's order kept, unchecked cards greyed, fetches aborted on unmount, lazy topic members, zero-based sparklines, a mounted live region, the backend trust label, pinned `@testing-library/dom`, tests type-checked. Re-review PASS; its 3 minors applied by the orchestrator. 43 vitest tests; `tests/test_api.py` + `tests/test_ask.py` 61 passed | commit `8e61a85` |
