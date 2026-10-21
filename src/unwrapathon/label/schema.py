@@ -36,3 +36,37 @@ def check_label_limits(label: ThemeLabel) -> list[str]:
     if not math.isfinite(label.confidence) or not 0 <= label.confidence <= 1:
         warnings.append("confidence must be in [0, 1]")
     return warnings
+
+
+ASPECT_BATCH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "reviews": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "record_id": {"type": "string"},
+                    "points": {
+                        "type": "array", "minItems": 1,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "span": {"type": "string", "minLength": 1},
+                                "polarity": {"type": "string", "enum": [
+                                    "positive", "negative", "neutral", "mixed"]},
+                                "gist": {"type": "string", "minLength": 1},
+                            },
+                            "required": ["span", "polarity", "gist"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["record_id", "points"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["reviews"],
+    "additionalProperties": False,
+}
