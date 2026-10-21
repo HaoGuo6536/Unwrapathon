@@ -359,3 +359,332 @@ def test_saved_artifact_reproduces_heldout_metrics() -> None:
     metrics = json.loads(json.dumps(event_metrics(heldout, output.emerging, Settings()),
                                     default=io._default))
     assert metrics == payload["metrics"]["gate+head"]
+
+
+# Real-data temporal stage (PLAN-006 changes 6–9).
+def _temporal_record(record_id: str, timestamp: str, near_duplicate_of=None):
+    import hashlib
+
+    from unwrapathon.contracts import EvidenceRecord, Provenance
+
+    text = f"Review {record_id}: playback repeatedly stops after the latest update."
+    stamp = datetime.fromisoformat(timestamp).timestamp()
+    return EvidenceRecord(
+        record_id=record_id, source_type="app_store", source_uri=f"https://example.org/{record_id}",
+        content=text, content_raw=text, content_hash=hashlib.sha256(text.encode()).hexdigest(),
+        timestamp_source=stamp, timestamp_ingested=stamp,
+        provenance=Provenance(adapter="fixture", adapter_version="1", fetched_at=stamp,
+                              external_id=record_id), near_duplicate_of=near_duplicate_of,
+    )
+
+
+def _temporal_theme(theme_id: str, members: list[str], parent=None):
+    from unwrapathon.contracts import Theme
+
+    return Theme(theme_id=theme_id, member_record_ids=members, member_block_ids=[],
+                 parent_theme_id=parent)
+
+
+def _write_temporal_inputs(dataset, records, themes):
+    directory = paths.processed_dir(dataset)
+    io.write_json_atomic(directory / "dataset.json", {"source_type": "app_store"})
+    io.write_jsonl_atomic(directory / "records.jsonl", records)
+    io.write_jsonl_atomic(directory / "themes.jsonl", themes)
+    return directory
+
+
+@pytest.fixture
+def temporal_inputs(tmp_path, monkeypatch):
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    records, members = [], {name: [] for name in ("a", "b", "c", "d")}
+    # Stable daily traffic, one persistent surge, one falling theme and two controls.
+    for day, counts in enumerate(((1, 8, 3, 2), (1, 8, 3, 2), (8, 1, 3, 2),
+                                  (8, 1, 3, 2), (1, 8, 3, 2)), start=12):
+        for name, count in zip(members, counts, strict=True):
+            for j in range(count):
+                record_id = f"{name}-{day}-{j}"
+                members[name].append(record_id)
+                records.append(_temporal_record(record_id, f"2026-10-{day}T12:00:00+00:00"))
+    themes = [_temporal_theme(name, ids) for name, ids in members.items()]
+    themes.append(_temporal_theme("child", members["a"], "a"))
+    directory = _write_temporal_inputs("fixture", records, themes)
+    return records, themes, directory
+
+
+def test_readout_sums_to_one() -> None:
+    from unwrapathon.temporal.readout import emerging_list, rank_scores
+
+    settings = Settings(readout_lambda=0.7)
+    scores = rank_scores([0.1, 0.2, 0.3], [-1, 1, 2], settings)
+    logits = np.log1p([0.1, 0.2, 0.3]) + 0.7 * np.array([0, 1, 2])
+    assert_allclose(scores, np.exp(logits) / np.exp(logits).sum())
+    assert scores.sum() == pytest.approx(1)
+    assert np.isfinite(rank_scores([0, 1], [100000, 100001], settings)).all()
+    assert rank_scores([], [], settings).size == 0
+    assert emerging_list(["z", "b", "a", "c"], [True, True, True, False],
+                         [3, 4, 4, 100]) == ["a", "b", "z"]
+
+
+@pytest.mark.parametrize("bucket,origin,seconds", [
+    ("day", "2026-10-18T00:00:00+00:00", 86400),
+    ("week", "2026-10-12T00:00:00+00:00", 604800),
+])
+def test_bucket_origin_utc(bucket, origin, seconds) -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    records = [_temporal_record("sun", "2026-10-18T23:59:00+00:00"),
+               _temporal_record("mon", "2026-10-19T00:00:00+00:00")]
+    themes = [_temporal_theme("one", ["sun", "mon"])]
+    result = bucketise(themes, records, "app_store", Settings(), bucket)
+    assert result.origin == datetime.fromisoformat(origin).timestamp()
+    assert result.bucket_seconds == seconds and result.latest_bucket == 1
+    assert_array_equal(result.n, [[1, 1]])
+    assert_array_equal(result.N, [1, 1])
+    # An offset representation of Monday 00:00 UTC has the same bucket.
+    records[1].timestamp_source = datetime.fromisoformat("2026-10-18T17:00:00-07:00").timestamp()
+    assert_array_equal(bucketise(themes, records, "app_store", Settings(), bucket).n, result.n)
+
+
+def test_near_duplicates_not_counted() -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    records = [_temporal_record("root", "2026-10-19T00:00:00+00:00"),
+               _temporal_record("dupe", "2026-10-01T00:00:00+00:00", "root"),
+               _temporal_record("later", "2026-11-01T00:00:00+00:00", "root")]
+    result = bucketise([_temporal_theme("one", [r.record_id for r in records])],
+                       records, "app_store", Settings(), "day")
+    assert_array_equal(result.n, [[1]])
+    assert_array_equal(result.N, [1])
+    assert result.origin == records[0].timestamp_source
+
+
+def test_bucket_counts_distinct_records() -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    records = [_temporal_record("one", "2026-10-12T12:00:00+00:00"),
+               _temporal_record("two", "2026-10-14T12:00:00+00:00"),
+               _temporal_record("noise", "2026-10-14T12:00:00+00:00")]
+    result = bucketise([_temporal_theme("theme", ["one", "one", "two"])],
+                       records, "app_store", Settings(), "day")
+    assert result.theme_ids == ["theme"]
+    assert result.n.dtype == result.N.dtype == np.int64
+    assert_array_equal(result.n, [[1, 0, 1]])
+    assert_array_equal(result.N, [1, 0, 2])
+    assert result.bucket_counts("theme") == {0: 1, 2: 1}
+    with pytest.raises(ValueError, match="missing"):
+        bucketise([_temporal_theme("bad", ["missing"])], records, "app_store", Settings())
+    with pytest.raises(ValueError, match="countable"):
+        bucketise([], [], "app_store", Settings())
+    with pytest.raises(ValueError, match="countable"):
+        bucketise([], [records[0].model_copy(update={"near_duplicate_of": "root"})],
+                  "app_store", Settings())
+
+
+def test_untrained_fallback_logged(temporal_inputs) -> None:
+    from unwrapathon.temporal.stage import run_stage
+
+    stats = run_stage("fixture", Settings(gate_bias_init=1.5), bucket="day")
+    assert stats["gate_source"] == "untrained_default"
+    assert stats["gate_params"]["b"] == 1.5
+    assert "FALLBACK: temporal gate: untrained, EMA-equivalent" in stats["fallbacks"]
+    assert stats["detector"] == "literal" and stats["feature_range"] is None
+    payload = json.loads((temporal_inputs[2] / "temporal.json").read_text(encoding="utf-8"))
+    assert all(row["p_latest"] is None for row in payload["themes"].values())
+
+
+def test_stage_writes_temporal_json(temporal_inputs) -> None:
+    from unwrapathon.contracts import TemporalState
+    from unwrapathon.temporal.buckets import bucketise
+    from unwrapathon.temporal.readout import emerging_list
+    from unwrapathon.temporal.stage import run_stage
+
+    records, themes, directory = temporal_inputs
+    params = GateParams(w=(0.2, -0.1, 0.3, 0, 0), head=HeadParams(c=1))
+    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", params.to_dict())
+    stats = run_stage("fixture", bucket="day")
+    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    assert stats == {**payload["meta"], "fallbacks": payload["fallbacks"]}
+    assert stats["gate_source"] == "trained" and stats["detector"] == "gate+head"
+    assert stats["gate_params"] == params.to_dict()
+    assert stats["volume"] == {"median_N": 14, "share_theme_buckets_n_ge_min": 0.25,
+                               "n_top_level": 4, "n_children": 1}
+    assert stats["n_buckets"] == 5 and stats["latest_bucket"] == 4
+    assert stats["origin_iso"] == "2026-10-12T00:00:00+00:00"
+    buckets = bucketise(themes, records, "app_store", Settings(), "day")
+    out = detect(buckets.n, buckets.N, params)
+    assert stats["emerging"] == emerging_list(buckets.theme_ids[:4], out.emerging[:4, -1],
+                                               out.e[:4, -1])
+    ranks = []
+    for i, theme in enumerate(themes):
+        row = payload["themes"][theme.theme_id]
+        state = TemporalState.model_validate(row["state"])
+        for name in ("x", "s", "a", "e"):
+            assert_allclose(getattr(state, name), getattr(out, name)[i])
+        assert state.n == buckets.n[i].tolist()
+        assert state.emerging == bool(out.emerging[i, -1])
+        assert state.fading == bool(out.fading[i, -1])
+        assert state.emerging_score == out.e[i, -1]
+        assert row["p_latest"] == out.p[i, -1]
+        assert row["bucket_counts"] == {str(t): n for t, n in buckets.bucket_counts(theme.theme_id).items()}
+        assert "p" not in row["state"]
+        if theme.parent_theme_id is None:
+            ranks.append(state.rank_score)
+        else:
+            assert state.rank_score is None
+    assert sum(ranks) == pytest.approx(1)
+
+
+def test_feature_range_fallback(temporal_inputs) -> None:
+    from unwrapathon.temporal.buckets import bucketise
+    from unwrapathon.temporal.stage import run_stage
+
+    records, themes, directory = temporal_inputs
+    params = GateParams(b=10, head=HeadParams(mu=(100,) * 5, sigma=(0.01,) * 5, c=1))
+    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", params.to_dict())
+    stats = run_stage("fixture", bucket="day")
+    assert any("FALLBACK: temporal gate:" in entry and "synthetic training range" in entry
+               for entry in stats["fallbacks"])
+    assert any("memory frozen in 100.0%" in entry for entry in stats["fallbacks"])
+    assert stats["retention_gt_0.99_fraction"] == 1
+    buckets = bucketise(themes, records, "app_store", Settings(), "day")
+    expected = detect(buckets.n, buckets.N, params)
+    z = np.abs((head_features(run_gate(buckets.n, buckets.N, params), buckets.n, buckets.N)
+                - params.head.mu) / params.head.sigma)
+    assert stats["feature_range"]["names"] == ["x", "previous_s", "e", "log1p_N", "gap"]
+    assert_allclose(stats["feature_range"]["frac_abs_z_gt_4"], (z > 4).mean(axis=(0, 1)))
+    assert_allclose(stats["feature_range"]["max_abs_z"], z.max(axis=(0, 1)))
+    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    for i, theme in enumerate(themes):
+        state = payload["themes"][theme.theme_id]["state"]
+        assert state["emerging"] == bool(expected.emerging[i, -1])
+        assert state["fading"] == bool(expected.fading[i, -1])
+        assert_allclose(state["e"], expected.e[i])
+
+
+def test_at_is_causal(temporal_inputs) -> None:
+    from datetime import date
+
+    from unwrapathon.temporal.stage import run_stage
+
+    records, themes, _ = temporal_inputs
+    params = GateParams(w=(0.2, -0.1, 0.3, 0, 0), head=HeadParams(c=1))
+    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", params.to_dict())
+    at = date(2026, 10, 15)
+    full = run_stage("fixture", bucket="day", at=at)["at"]
+    cutoff = datetime.fromisoformat("2026-10-16T00:00:00+00:00").timestamp()
+    prefix = [r for r in records if r.timestamp_source < cutoff]
+    ids = {r.record_id for r in prefix}
+    prefix_themes = [t.model_copy(update={"member_record_ids": [i for i in t.member_record_ids if i in ids]})
+                     for t in themes]
+    _write_temporal_inputs("prefix", prefix, prefix_themes)
+    assert full == run_stage("prefix", bucket="day", at=at)["at"]
+    assert full["bucket"] == 3 and len(full["themes"]) == 3
+    assert full["themes"][0]["theme_id"] == "a" and full["themes"][0]["flagged"]
+    assert any(not row["flagged"] for row in full["themes"])
+    for row in full["themes"]:
+        assert row["theme_id"] != "child"
+        assert row["display_multiple"] == row["e"] + 1
+        assert len(row["contents"]) <= 3
+        assert all(len(text) <= 160 and "-15-" in text for text in row["contents"])
+    for invalid in (date(2026, 10, 11), date(2026, 10, 17)):
+        with pytest.raises(ValueError, match="outside"):
+            run_stage("fixture", bucket="day", at=invalid)
+
+
+def test_bucket_arg_validation() -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    records = [_temporal_record("one", "2026-10-18T12:00:00+00:00")]
+    themes = [_temporal_theme("one", ["one"])]
+    assert bucketise(themes, records, "app_store", Settings()).bucket_seconds == 604800
+    assert bucketise(themes, records, "unknown", Settings(), "day").bucket_seconds == 86400
+    for bucket in ("month", "", 1):
+        with pytest.raises(ValueError, match="bucket"):
+            bucketise(themes, records, "app_store", Settings(), bucket)
+    for settings, source in ((Settings(), "unknown"),
+                             (Settings(bucket_days={"app_store": 2}), "app_store")):
+        with pytest.raises(ValueError):
+            bucketise(themes, records, source, settings)
+
+
+@pytest.mark.parametrize("contents", ["{", "[]", '{"w": [0], "b": 2}',
+                                     '{"w": [0,0,0,0,0], "b": 2, "head": {}}'])
+def test_unparseable_gate_fallback(temporal_inputs, contents) -> None:
+    from unwrapathon.temporal.stage import run_stage
+
+    target = paths.cache_dir("gate") / "gate_params.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(contents, encoding="utf-8")
+    stats = run_stage("fixture", bucket="day")
+    assert stats["gate_source"] == "untrained_default"
+    assert any("FALLBACK: temporal gate:" in entry and "untrained, EMA-equivalent" in entry
+               and "gate_params.json" in entry for entry in stats["fallbacks"])
+
+
+def test_temporal_cli(temporal_inputs) -> None:
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "unwrapathon.temporal", "--dataset", "fixture", "--bucket", "day",
+         "--at", "2026-10-15"], capture_output=True, text=True, check=True,
+    )
+    assert "n_buckets=5" in result.stdout and "bucket_seconds=86400" in result.stdout
+    assert "median_N=14" in result.stdout and "gate_source=untrained_default" in result.stdout
+    assert "emerging=" in result.stdout and "fallbacks=" in result.stdout
+    assert "2026-10-15" in result.stdout and "flagged" in result.stdout
+    assert "FALLBACK: temporal gate:" in result.stdout
+
+
+def test_temporal_cli_prints_non_ascii(temporal_inputs) -> None:
+    import subprocess
+    import sys
+
+    records, themes, _ = temporal_inputs
+    angry = records[0].model_copy(update={"content": "Ads again 😡 — ¡otra vez!"})
+    _write_temporal_inputs("fixture", [angry, *records[1:]], themes)
+    # Piped stdout on Windows defaults to cp1252; the CLI must still print emoji.
+    env = {key: value for key, value in __import__("os").environ.items() if key != "PYTHONIOENCODING"}
+    result = subprocess.run(
+        [sys.executable, "-m", "unwrapathon.temporal", "--dataset", "fixture", "--bucket", "day",
+         "--at", "2026-10-12"], capture_output=True, check=True, env=env,
+    )
+    assert "😡".encode() in result.stdout
+
+
+def test_bucket_origin_sub_microsecond_before_midnight() -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    midnight = datetime.fromisoformat("2026-07-20T00:00:00+00:00").timestamp()
+    early = _temporal_record("early", "2026-07-19T12:00:00+00:00").model_copy(
+        update={"timestamp_source": midnight - 4e-7})
+    late = _temporal_record("late", "2026-07-20T12:00:00+00:00")
+    buckets = bucketise([_temporal_theme("t", ["early", "late"])], [early, late], "app_store",
+                        Settings(), "day")
+    assert buckets.origin == midnight - 86400
+    assert buckets.N.tolist() == [1, 1]
+
+
+def test_bucketise_rejects_duplicate_record_ids() -> None:
+    from unwrapathon.temporal.buckets import bucketise
+
+    record = _temporal_record("same", "2026-10-12T12:00:00+00:00")
+    with pytest.raises(ValueError, match="unique"):
+        bucketise([_temporal_theme("t", ["same"])], [record, record], "app_store", Settings(), "day")
+
+
+def test_at_readout_skips_near_duplicate_text(temporal_inputs) -> None:
+    from unwrapathon.temporal.stage import run_stage
+
+    records, themes, _ = temporal_inputs
+    first = next(r for r in records if r.record_id == "a-12-0")
+    copy = _temporal_record("a-12-copy", "2026-10-12T13:00:00+00:00", near_duplicate_of="a-12-0")
+    copy = copy.model_copy(update={"content": "DUPLICATE TEXT"})
+    themes = [t.model_copy(update={"member_record_ids": [*t.member_record_ids, copy.record_id]})
+              if t.theme_id == "a" else t for t in themes]
+    _write_temporal_inputs("fixture", [*records, copy], themes)
+    stats = run_stage("fixture", bucket="day", at=datetime.fromisoformat("2026-10-12").date())
+    contents = [c for row in stats["at"]["themes"] for c in row["contents"]]
+    assert "DUPLICATE TEXT" not in contents and first.content[:160] in contents
+    assert 0 < stats["latest_bucket_coverage_days"] <= 1
+    assert stats["gate_trained_bucket_days"] is None and stats["bucket_matches_training"] is None

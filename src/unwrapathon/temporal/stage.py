@@ -1,0 +1,151 @@
+"""Offline real-data temporal stage; diagnostics never alter detector decisions."""
+
+import json
+from datetime import UTC, date, datetime
+from time import perf_counter
+from typing import Any
+
+import numpy as np
+
+from unwrapathon import io, paths
+from unwrapathon.config import Settings
+from unwrapathon.contracts import EvidenceRecord, TemporalState, Theme
+from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
+from unwrapathon.temporal.buckets import Buckets, bucketise
+from unwrapathon.temporal.detector import DetectorOutput, detect, head_features
+from unwrapathon.temporal.gate import GateParams, run_gate
+from unwrapathon.temporal.readout import emerging_list, rank_scores
+
+logger = get_logger(__name__)
+FEATURE_NAMES = ["x", "previous_s", "e", "log1p_N", "gap"]
+
+
+def _load_params(settings: Settings) -> tuple[GateParams, str, int | None]:
+    target = paths.cache_dir("gate") / "gate_params.json"
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise TypeError("gate artifact must be a JSON object")
+        generator = payload.get("generator")
+        trained_days = generator.get("bucket_days") if isinstance(generator, dict) else None
+        return GateParams.from_dict(payload), "trained", trained_days
+    except FileNotFoundError:
+        detail = "untrained, EMA-equivalent"
+    except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+        detail = f"untrained, EMA-equivalent; cannot parse {target.name}: {error}"
+    log_fallback(logger, "temporal gate", detail)
+    return GateParams(b=settings.gate_bias_init), "untrained_default", None
+
+
+def _range_check(
+    buckets: Buckets, params: GateParams, settings: Settings,
+) -> dict[str, Any] | None:
+    if params.head is None:
+        return None
+    features = head_features(run_gate(buckets.n, buckets.N, params, settings), buckets.n, buckets.N)
+    abs_z = np.abs((features - params.head.mu) / params.head.sigma)
+    fractions = (abs_z > 4).mean(axis=(0, 1))
+    outside = [name for name, fraction in zip(FEATURE_NAMES, fractions, strict=True) if fraction > 0.05]
+    if outside:
+        log_fallback(logger, "temporal gate", f"{', '.join(outside)} outside the synthetic training "
+                     "range (|z| > 4 in more than 5% of theme-buckets); outputs unchanged")
+    return {"names": FEATURE_NAMES.copy(), "frac_abs_z_gt_4": fractions.tolist(),
+            "max_abs_z": abs_z.max(axis=(0, 1)).tolist()}
+
+
+def _at_readout(
+    at: date, t: int, themes: list[Theme], records: list[EvidenceRecord],
+    buckets: Buckets, out: DetectorOutput, top: list[int],
+) -> dict[str, Any]:
+    # Flags first; fill any remaining slots by e without pretending they are Emerging.
+    order = sorted(top, key=lambda i: (not bool(out.emerging[i, t]), -out.e[i, t], themes[i].theme_id))
+    by_id = {record.record_id: record for record in records}
+    rows = []
+    for i in order[:3]:
+        theme = themes[i]
+        members = [by_id[record_id] for record_id in set(theme.member_record_ids)]
+        members = sorted((record for record in members
+                          if is_countable(record) and buckets.origin + t * buckets.bucket_seconds <= record.timestamp_source
+                          < buckets.origin + (t + 1) * buckets.bucket_seconds),
+                         key=lambda record: (record.timestamp_source, record.record_id))
+        rows.append({"theme_id": theme.theme_id, "flagged": bool(out.emerging[i, t]),
+                     "n": int(buckets.n[i, t]), "x": float(out.x[i, t]),
+                     "s": float(out.s[i, t]), "e": float(out.e[i, t]),
+                     "display_multiple": float(out.e[i, t] + 1),
+                     "contents": [record.content[:160] for record in members[:3]]})
+    return {"date": at.isoformat(), "bucket": t, "themes": rows}
+
+
+def run_stage(
+    dataset: str, settings: Settings | None = None, bucket: str | None = None,
+    at: date | None = None,
+) -> dict[str, Any]:
+    """Write temporal.json for all themes; optional historical readout is causal."""
+    started = perf_counter()
+    settings = settings if settings is not None else Settings()
+    directory = paths.processed_dir(dataset)
+    source_type = json.loads((directory / "dataset.json").read_text(encoding="utf-8"))["source_type"]
+    records = io.read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    themes = io.read_jsonl(directory / "themes.jsonl", Theme)
+    buckets = bucketise(themes, records, source_type, settings, bucket)
+    if not themes:
+        # The committed detector requires a nonempty (K,T) matrix.
+        raise ValueError("Temporal detection requires at least one theme")
+    at_bucket = None
+    if at is not None:
+        stamp = datetime(at.year, at.month, at.day, tzinfo=UTC).timestamp()
+        at_bucket = int((stamp - buckets.origin) // buckets.bucket_seconds)
+        if not 0 <= at_bucket <= buckets.latest_bucket:
+            raise ValueError(f"--at {at.isoformat()} is outside the available buckets")
+    params, gate_source, trained_days = _load_params(settings)
+    out = detect(buckets.n, buckets.N, params, settings)
+    feature_range = _range_check(buckets, params, settings)
+    retention = float(np.mean(out.a > 0.99))
+    if retention > 0.5:
+        log_fallback(logger, "temporal gate", f"memory frozen in {retention:.1%} of theme-buckets")
+    top = [i for i, theme in enumerate(themes) if theme.parent_theme_id is None]
+    latest = buckets.latest_bucket
+    countable_ts = [record.timestamp_source for record in records if is_countable(record)]
+    first_ts, last_ts = min(countable_ts), max(countable_ts)
+    ranks = dict(zip(top, rank_scores(out.s[top, latest], out.e[top, latest], settings), strict=True))
+    states = {}
+    for i, theme in enumerate(themes):
+        state = TemporalState(
+            bucket_seconds=buckets.bucket_seconds, origin=buckets.origin,
+            n=buckets.n[i].tolist(), x=out.x[i].tolist(), s=out.s[i].tolist(),
+            a=out.a[i].tolist(), e=out.e[i].tolist(), emerging=bool(out.emerging[i, latest]),
+            fading=bool(out.fading[i, latest]), emerging_score=float(out.e[i, latest]),
+            rank_score=float(ranks[i]) if i in ranks else None,
+        )
+        states[theme.theme_id] = {
+            "bucket_counts": buckets.bucket_counts(theme.theme_id), "state": state.model_dump(mode="json"),
+            "p_latest": float(out.p[i, latest]) if params.head is not None else None,
+        }
+    meta = {
+        "dataset": dataset, "source_type": source_type, "bucket_seconds": buckets.bucket_seconds,
+        "origin": buckets.origin, "origin_iso": datetime.fromtimestamp(buckets.origin, UTC).isoformat(),
+        "n_buckets": len(buckets.N), "latest_bucket": latest, "N": buckets.N.tolist(),
+        "gate_source": gate_source, "gate_params": params.to_dict(),
+        "detector": "gate+head" if params.head is not None else "literal",
+        "gate_trained_bucket_days": trained_days,
+        "bucket_matches_training": None if trained_days is None
+        else trained_days * 86400 == buckets.bucket_seconds,
+        # The first and last buckets are usually partial; shares hide it, the n >= min guard does not.
+        "first_bucket_coverage_days": (buckets.origin + buckets.bucket_seconds - first_ts) / 86400,
+        "latest_bucket_coverage_days":
+            (last_ts - (buckets.origin + latest * buckets.bucket_seconds)) / 86400,
+        "feature_range": feature_range, "retention_gt_0.99_fraction": retention,
+        "volume": {"median_N": float(np.median(buckets.N)),
+                   "share_theme_buckets_n_ge_min": float(np.mean(buckets.n[top] >= settings.emerging_min_n))
+                   if top else 0.0, "n_top_level": len(top), "n_children": len(themes) - len(top)},
+        "emerging": emerging_list([themes[i].theme_id for i in top],
+                                  out.emerging[top, latest], out.e[top, latest]),
+    }
+    if at is not None:
+        meta["at"] = _at_readout(at, at_bucket, themes, records, buckets, out, top)
+    meta["seconds"] = perf_counter() - started
+    fallbacks = drain_fallbacks()
+    io.write_json_atomic(directory / "temporal.json", {"meta": meta, "themes": states,
+                                                       "fallbacks": fallbacks})
+    return {**meta, "fallbacks": fallbacks}
