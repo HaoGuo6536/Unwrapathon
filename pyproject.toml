@@ -15,6 +15,8 @@ dependencies = [
     "umap-learn",
     "networkx",
     "numpy",
+    "scipy",
+    "pydantic>=2",
     "pandas",
     "anthropic",
     "google-genai",
@@ -39,3 +41,7 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "slow: needs a locally cached embedding model",
+    "live: network or paid API; skipped unless RUN_LIVE_TESTS=1",
+]

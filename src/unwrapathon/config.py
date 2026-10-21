@@ -1,0 +1,68 @@
+"""Pipeline defaults and explicit repository environment loading."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import dotenv
+
+SEED = 42
+
+
+@dataclass(frozen=True)
+class Settings:
+    min_record_chars: int = 20
+    single_block_max_chars: int = 280
+    block_min_chars: int = 40
+    block_max_chars: int = 300
+    near_dupe_cosine: float = 0.97
+    embed_model: str = "BAAI/bge-small-en-v1.5"
+    embed_fallback: str = "sentence-transformers/all-MiniLM-L6-v2"
+    knn_k: int = 15
+    knn_min_sim: float = 0.5
+    knn_mutual: bool = False
+    umap_n_components: int = 10
+    umap_n_neighbors: int = 15
+    umap_metric: str = "cosine"
+    min_cluster_floor: int = 8
+    min_cluster_frac: float = 0.005
+    min_samples: int = 5
+    labelprop_sample_frac: float = 0.20
+    tau_merge: float = 0.85
+    tau_adopt: float = 0.6
+    max_rounds: int = 5
+    churn_stop: float = 0.01
+    min_records: int = 10
+    bucket_days: dict[str, int] = field(default_factory=lambda: {
+        "reddit": 1, "youtube": 1, "app_store": 7, "twitter_support": 1,
+    })
+    gate_bias_init: float = 2.0
+    ema_alpha: float = 0.12
+    emerging_ratio: float = 2.0
+    emerging_min_n: int = 5
+    emerging_persist: int = 2
+    fading_frac: float = 0.25
+    readout_lambda: float = 0.5
+    eps: float = 1e-3
+    label_model: str = "claude-opus-5-5"
+    label_bulk_model: str = "claude-haiku-5-5"
+    label_effort: str = "medium"
+    label_top_n: int = 25
+    label_prompt_tokens: int = 6000
+    label_concurrency: int = 4
+    citations_min: int = 3
+    citations_max: int = 5
+    quote_min_chars: int = 25
+    label_max_words: int = 8
+    summary_max_words: int = 60
+    source_reliability: dict[str, float] = field(default_factory=lambda: {
+        "twitter_support": 0.8, "app_store": 0.7, "reddit": 0.6, "youtube": 0.5,
+    })
+    freshness_days: int = 30
+    corroboration_scale: int = 20
+    trust_weights: tuple[float, ...] = (0.15, 0.15, 0.2, 0.3, 0.1, 0.1)
+    e6_budget_s: int = 60
+    e6_blocks: int = 20000
+
+
+def load_env() -> None:
+    dotenv.load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
