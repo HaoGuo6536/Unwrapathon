@@ -4,7 +4,7 @@ type: plan
 title: Data contracts and package skeleton exist and are tested
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -141,13 +141,16 @@ GitNexus impact check: not needed — every symbol is new; `pyproject.toml` has 
 
 ## 8. Definition of done
 
-- [ ] `.venv/Scripts/python -m pip install -e ".[dev]"` exits 0 (or the `hdbscan` extra decision is logged in §9).
-- [ ] The eight sub-packages import.
-- [ ] `tests/test_contracts.py`, `tests/test_config.py`, `tests/test_repo_rules.py` pass.
-- [ ] `src/unwrapathon/{contracts,config,paths,io,log}.py` exist with the symbols named in §3.
-- [ ] `gitnexus status` (run from the repo root) reports the repo indexed as `Unwrapathon`.
+- [x] `.venv/Scripts/python -m pip install -e ".[dev]"` exits 0 (or the `hdbscan` extra decision is logged in §9).
+- [x] The eight sub-packages import.
+- [x] `tests/test_contracts.py`, `tests/test_config.py`, `tests/test_repo_rules.py` pass.
+- [x] `src/unwrapathon/{contracts,config,paths,io,log}.py` exist with the symbols named in §3.
+- [x] `gitnexus status` (run from the repo root) reports the repo indexed as `Unwrapathon`.
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | §4 step 1 | Used the existing `.venv` on Python 3.13.7 instead of a new 3.12 one; every dependency, `hdbscan` included, installed from wheels, so no optional extra was needed | `.venv/pyvenv.cfg`; `pip install -e ".[dev]"` exit 0 |
+| 2026-10-21 | Changes 2–12 | Implemented by gpt-6.1-sol. Fixes after an Opus review: enums are `StrEnum`, because on 3.13 `f"{SourceType.APP_STORE}"` was `SourceType.APP_STORE`, which would make PLAN-003's UUID5 ids depend on the caller; `raw_path` accepts a `datetime`; one handler on the `unwrapathon` package logger, so lines read `WARNING <logger>: FALLBACK: …`; JSON writer handles numpy, models and paths; atomic write does fsync plus a retry on Windows `PermissionError`; the repo-rule scan also covers `tests/`, `from sys import path`, `site.addsitedir` and `UT-DOM_Project` / `PYTHONPATH` strings; `VerificationResult` citation comment added. One commit for the whole plan (owner's choice), not one per §4 step | commit 2ff4ed8; 59 tests pass |
+| 2026-10-21 | §4 step 6 | `gitnexus analyze --index-only --name Unwrapathon`: 771 nodes, 1,047 edges, 19 flows | `gitnexus status`: up to date at 2ff4ed8 |
