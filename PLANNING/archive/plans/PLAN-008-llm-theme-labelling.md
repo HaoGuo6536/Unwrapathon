@@ -2,7 +2,7 @@
 id: PLAN-008
 type: plan
 title: Themes get LLM labels that pass verification after one retry
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 2365aad, e5e1489; docs/records/2026-10-21-eval-e5-labelling.md
+archived: 2026-10-21
 ---
 
 # PLAN-008 — Themes get LLM labels that pass verification after one retry
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S7, the S8 retry loop, the LLM row of §3.2, and populates D4 (type from PLAN-001); evaluation bar E5. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S7, the S8 retry loop, the LLM row of §3.2, and populates D4 (type from PLAN-001); evaluation bar E5. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
