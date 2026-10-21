@@ -7,12 +7,24 @@ import numpy as np
 import pytest
 
 from unwrapathon.contracts import Theme
+from unwrapathon.ingest.normalise import normalise
 from unwrapathon.ingest.split import (
     MARGIN,
+    GapFeatures,
     GroupSpace,
+    TokenStates,
+    boundary_counts,
+    boundary_probabilities,
     build_group_space,
     candidate_gaps,
+    choose_margin,
+    cut_offsets,
+    cut_parts,
     detect_review,
+    fit_boundary,
+    gap_features,
+    student_gaps,
+    teacher_boundaries,
     word_spans,
 )
 from unwrapathon.themes.groups import ThemeGroup
@@ -134,3 +146,109 @@ def test_detector_has_no_word_list_operations():
                 and node.func.attr in {"split", "startswith", "find", "replace"}):
             assert not any(isinstance(arg, ast.Constant) and isinstance(arg.value, str)
                            for arg in node.args)
+
+
+@pytest.fixture
+def fitted_boundary():
+    rng = np.random.default_rng(42)
+    gains = np.tile([-.5, -.25, 0., .5, .75, 1.], 32)
+    features = GapFeatures(np.arange(len(gains)), gains, np.zeros(len(gains)),
+                           rng.normal(size=(len(gains), 32)))
+    return fit_boundary(features, (gains >= .5).astype(int))
+
+
+def stub_tokens(text):
+    words = word_spans(text)
+    vectors = TopicEncoder().encode([text[a:b] for a, b in words])
+    return TokenStates(np.asarray(words), np.pad(vectors, ((0, 0), (0, 30))))
+
+
+@pytest.mark.parametrize("separator", [". ", " "])
+def test_learned_join_exact_cut_and_lossless_parts(space, fitted_boundary, separator):
+    text = "songs melodies music" + separator + "crashes freezes broken"
+    features = gap_features(text, TopicEncoder(), space, stub_tokens(text))
+    cuts = cut_offsets(features, fitted_boundary, .28)
+    assert cuts == [len("songs melodies music" + separator)]
+    parts = cut_parts(text, cuts)
+    assert len(parts) == 2
+    assert "".join(part["text"] for part in parts) == text
+    for part in parts:
+        assert text[part["char_start"]:part["char_end"]] == part["text"]
+    assert cut_offsets(features, fitted_boundary, .28) == cuts
+    for cut in features.gaps:
+        assert "".join(part["text"] for part in cut_parts(text, [int(cut)])) == text
+
+
+def test_learned_named_no_cut_and_same_topic(space, fitted_boundary):
+    for text in ("thank you to the devs for the help. app is working once again",
+                 "songs melodies music. sound music listening", "the music and sound are beautiful"):
+        features = gap_features(text, TopicEncoder(), space, stub_tokens(text))
+        assert cut_offsets(features, fitted_boundary, .25) == []
+
+
+def test_gain_feature_matches_detector_with_nonzero_centre():
+    space = GroupSpace(np.array([.1, .2]), np.eye(2), ("a", "b"))
+    text = "songs melodies music crashes freezes broken"
+    features = gap_features(text, TopicEncoder(), space, stub_tokens(text))
+    detected = detect_review(text, TopicEncoder(), space)
+    assert features.gains.max() == pytest.approx(detected.gain)
+    assert features.gaps[features.gains.argmax()] == detected.best_gap
+    np.testing.assert_array_equal(features.gains, gap_features(text, TopicEncoder(), space, stub_tokens(text)).gains)
+
+
+@pytest.mark.parametrize("raw", [
+    "good songs. bad crashes", "  Cafe\u0301\u200b  songs.\r\n\tbad crashes  ",
+    "good songs.\n\n\n unannotated words here \n\n bad crashes",
+])
+def test_teacher_mapping_uses_normalised_content_and_next_span_start(raw):
+    content = normalise(raw)
+    second = raw.index("bad")
+    first_end = raw.index("songs.") + len("songs.")
+    points = [{"char_start": 0, "char_end": first_end, "span": raw[:first_end]},
+              {"char_start": second, "char_end": len(raw), "span": raw[second:]}]
+    boundaries, excluded = teacher_boundaries(raw, content, points)
+    assert excluded == 0
+    assert boundaries == [content.index("bad")]
+    assert content[boundaries[0]:].startswith("bad")
+    assert teacher_boundaries(raw, content, points[:1]) == ([], 0)
+
+
+def test_teacher_mapping_rejects_midword_and_wrong_content():
+    raw = "great music badcrash"
+    points = [{"char_start": 0, "char_end": 11, "span": raw[:11]},
+              {"char_start": 15, "char_end": len(raw), "span": raw[15:]}]
+    assert teacher_boundaries(raw, raw, points) == ([], 1)
+    assert teacher_boundaries(raw, "unrelated content", points) == ([], 1)
+
+
+def test_one_to_one_hits_do_not_reward_repeated_nearby_cuts():
+    text = "a b c d e f"
+    assert boundary_counts(text, [2, 4, 6], [4]) == (1, 2, 0)
+    assert boundary_counts(text, [2, 4], [4, 6]) == (2, 0, 0)
+    assert student_gaps(text) == sorted(candidate_gaps(text))
+    assert student_gaps(text, None) == [2, 4, 6, 8, 10]
+
+
+def test_margin_uses_smallest_qualifying_grid_value_inclusive():
+    singles = [(np.array([.5]), np.array([.1])) for _ in range(19)]
+    singles.append((np.array([.9]), np.array([.3])))
+    margin, curve = choose_margin(singles, [.4, .1, .2, .3])
+    assert margin == .2
+    assert curve[0]["rate"] == 1
+    assert curve[1]["rate"] == .05
+    assert curve[2]["rate"] == .05
+    with pytest.raises(ValueError):
+        choose_margin(singles, [.1])
+    with pytest.raises(ValueError):
+        choose_margin([], [.5])
+
+
+def test_student_fit_is_deterministic_and_handles_empty_features(fitted_boundary):
+    rng = np.random.default_rng(8)
+    features = GapFeatures(np.arange(80), rng.normal(size=80), rng.normal(size=80), rng.normal(size=(80, 32)))
+    labels = np.arange(80) % 2
+    first, second = fit_boundary(features, labels), fit_boundary(features, labels)
+    assert first == second
+    np.testing.assert_array_equal(boundary_probabilities(features, first), boundary_probabilities(features, second))
+    empty = GapFeatures(np.array([], dtype=int), np.array([]), np.array([]), np.empty((0, 32)))
+    assert cut_offsets(empty, fitted_boundary, .25) == []
