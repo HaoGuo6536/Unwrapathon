@@ -1,4 +1,10 @@
-"""Run a contiguous range of cached-data pipeline stages in-process."""
+"""Run cached-data stages; suffix 2 names the second pass (e.g. --from themes2).
+
+Unsuffixed embed/themes/label/group name pass 1. --from temporal runs the final
+temporal/label2/group2/report tail. --no-split uses the original single pass;
+suffix-2 names are aliases for their unsuffixed stage in that mode. Split params
+are hash-pinned; replacing them requires --split-params and --split-params-sha256.
+"""
 
 import argparse
 import importlib
@@ -8,14 +14,19 @@ from time import perf_counter
 
 from unwrapathon import config
 
-STAGES = ("ingest", "embed", "themes", "temporal", "label", "group", "report")
+SINGLE_STAGES = ("ingest", "embed", "themes", "temporal", "label", "group", "report")
+STAGES = ("ingest", "embed", "themes", "label", "group", "split", "embed2", "themes2",
+          "temporal", "label2", "group2", "report")
 
 
-def stage_range(first: str, last: str) -> tuple[str, ...]:
-    start, stop = STAGES.index(first), STAGES.index(last)
+def stage_range(first: str, last: str, *, no_split: bool = False) -> tuple[str, ...]:
+    stages = SINGLE_STAGES if no_split else STAGES
+    if no_split:
+        first, last = first.removesuffix("2"), last.removesuffix("2")
+    start, stop = stages.index(first), stages.index(last)
     if start > stop:
         raise ValueError("--from must not follow --until")
-    return STAGES[start:stop + 1]
+    return stages[start:stop + 1]
 
 
 def setup_environment(offline: bool) -> None:
@@ -25,6 +36,12 @@ def setup_environment(offline: bool) -> None:
 
 def run_one(stage: str, args, settings, *, timings=None):
     # No embed/themes import may precede setup_environment().
+    if stage == "split":
+        from unwrapathon.ingest.split_stage import run_stage
+        return run_stage(args.dataset, settings, params_path=args.split_params,
+                         params_sha256=args.split_params_sha256)
+    second = stage.endswith("2")
+    stage = stage.removesuffix("2")
     module = importlib.import_module(f"unwrapathon.{stage}.stage")
     kwargs = {}
     if stage == "ingest":
@@ -38,6 +55,8 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"embed_model": args.embed_model}
     elif stage == "themes":
         kwargs = {"round0": args.round0}
+        if second:
+            kwargs["polarity_postpass"] = True
     elif stage == "temporal":
         kwargs = {"bucket": args.bucket}
     elif stage in {"label", "group"}:
@@ -55,6 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--from", dest="first", choices=STAGES, default="ingest")
     parser.add_argument("--until", choices=STAGES, default="report")
     parser.add_argument("--offline", action="store_true")
+    parser.add_argument("--no-split", action="store_true", help="original single pass, with a FALLBACK")
+    parser.add_argument("--split-params", help="replacement params.json (requires its explicit SHA-256)")
+    parser.add_argument("--split-params-sha256")
     parser.add_argument("--window-days", type=float)
     parser.add_argument("--label-model")
     parser.add_argument("--embed-model")
@@ -63,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provider", choices=("gemini", "anthropic"))
     args = parser.parse_args(argv)
     try:
-        selected = stage_range(args.first, args.until)
+        selected = stage_range(args.first, args.until, no_split=args.no_split)
     except ValueError as exc:
         parser.error(str(exc))
     setup_environment(args.offline)
@@ -71,20 +93,81 @@ def main(argv: list[str] | None = None) -> int:
     from unwrapathon.paths import processed_dir
     from unwrapathon.report.run_artifact import Timings
     directory = processed_dir(args.dataset)
+    settings = config.Settings()
+    two_pass = not args.no_split
+    restart = selected[0] in {"ingest", "embed"}
+    # A pending manifest also means records.jsonl may already hold split rows.
+    split_rows = (directory / "split_manifest.json").exists()
+    if split_rows and not restart:
+        if args.no_split:
+            parser.error("dataset is split; restart from ingest or embed to run single-pass")
+        if any(s in selected for s in ("themes", "label", "group")):
+            parser.error("pass-1 stages cannot use split rows; use themes2/label2/group2 "
+                         "or restart from ingest or embed")
+    if selected[0] in {"embed2", "themes2"} and not (directory / "split_stats.json").exists():
+        parser.error("no split generation for pass 2; run split first, or use --no-split")
+    # Report-only invocations remain free of embedding/clustering imports.
+    record_no_split = args.no_split and (restart or not (directory / "split_stats.json").exists())
+    if record_no_split or any(s in selected for s in ("ingest", "embed", "themes", "split")):
+        from unwrapathon.ingest.split_stage import load_params, no_split, prepare_pass1
+        if restart:
+            prepare_pass1(directory, settings)
+        reason = "--no-split requested" if record_no_split else None
+        if not args.no_split:
+            try:
+                load_params(args.split_params, args.split_params_sha256)
+            except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+                reason = f"params unavailable or mismatched ({type(exc).__name__})"
+        if reason:
+            two_pass = False
+            no_split(directory, reason)
+            if args.first == args.until == "split":
+                return 0
+            # Without cuts, a slice from the split onward is the single-pass tail.
+            first = "temporal" if args.first == "split" else args.first
+            last = "group" if args.until == "split" else args.until
+            try:
+                selected = stage_range(first, last, no_split=True)
+            except ValueError as exc:
+                parser.error(f"split unavailable: {exc}")
+    if two_pass and any(s in selected for s in ("label", "group")):
+        # Pass 1 has no temporal stage. Old final-run counts must not leak into
+        # its prompts or group states just because founding IDs happen to recur.
+        # Discard them only when this run rebuilds pass 1 or the temporal stage.
+        if (not restart and selected[0] != "themes" and "temporal" not in selected
+                and (directory / "temporal.json").exists()):
+            parser.error("label/group name pass 1 and would discard this run's temporal.json; "
+                         "use label2/group2 for the final pass, or --no-split for a single-pass dataset")
+        (directory / "temporal.json").unlink(missing_ok=True)
     try:
         timings = Timings.model_validate_json(
             (directory / "pipeline_timings.json").read_text(encoding="utf-8")).model_dump()
     except (OSError, ValueError):
-        timings = dict.fromkeys(STAGES)
-    settings = config.Settings()
+        timings = dict.fromkeys(SINGLE_STAGES)
+    pass_timings = {}
+    split_enabled = True
     for stage in selected:
+        if stage in {"embed2", "themes2"}:
+            if "split" not in selected:
+                # Checked before the loop: this slice starts at embed2 or themes2.
+                status = json.loads((directory / "split_stats.json").read_text(encoding="utf-8"))
+                split_enabled = status["enabled"]
+            if not split_enabled:
+                continue
         started = perf_counter()
-        run_one(stage, args, settings, timings=timings.copy())
-        timings[stage] = perf_counter() - started
+        result = run_one(stage, args, settings, timings=timings.copy())
+        if stage == "split":
+            split_enabled = result["enabled"]
+        duration = perf_counter() - started
+        pass_timings[stage] = duration
+        base = stage.removesuffix("2")
+        if base in SINGLE_STAGES:
+            timings[base] = sum(t for s, t in pass_timings.items() if s.removesuffix("2") == base)
         write_json_atomic(directory / "pipeline_timings.json", timings)
+        write_json_atomic(directory / "pipeline_pass_timings.json", pass_timings)
         # Report's single build/write cannot include its own completed duration.
         # Save it here only; the next report includes it (or null on the first run).
-        print(f"{stage}: {timings[stage]:.3f}s", flush=True)
+        print(f"{stage}: {duration:.3f}s", flush=True)
     return 0
 
 

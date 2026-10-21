@@ -354,3 +354,43 @@ def test_ingestion_citation_comment() -> None:
     path = Path(__file__).resolve().parents[1] / "src" / "unwrapathon" / "ingest" / "ingest.py"
     comment = "# Idea borrowed from UT-DOM src/knowledge/egks/ingestion.py:87–109 (sha256 content hash + duplicate check)."
     assert comment in path.read_text(encoding="utf-8")
+
+
+def test_ratings_sidecar_join_conflicts_incremental_and_missing(raw_items, tmp_path):
+    from unwrapathon.ingest.stage import join_ratings
+
+    # The exact duplicate has different stars: it cannot overwrite the winner.
+    items = [r.model_copy(update={"metadata": {**r.metadata, "score": 5 if i == 0 else 1}})
+             for i, r in enumerate(raw_items)]
+    items[2].metadata.pop("score")
+    path = tmp_path / "rated.jsonl"
+    write_jsonl_atomic(path, items)
+    stats = run_stage("rated", Settings(), [str(path)])
+    directory = processed_dir("rated")
+    ratings = json.loads((directory / "ratings.json").read_text())
+    records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    first = next(r for r in records if r.provenance.external_id == items[0].external_id)
+    assert ratings[first.record_id] == 5
+    assert stats["missing_ratings"] == 1 and stats["missing_rating_share"] == 1 / len(records)
+    conflict = items[0].model_copy(update={"metadata": {**items[0].metadata, "score": 2}})
+    assert join_ratings(records, [items[0], conflict, items[0]])[first.record_id] is None
+    assert join_ratings(records, [items[0].model_copy(update={"metadata": {"score": True}})])[first.record_id] is None
+    assert join_ratings(records, [], ratings) == ratings
+    write_jsonl_atomic(path, [])
+    run_stage("rated", Settings(), [str(path)])
+    assert json.loads((directory / "ratings.json").read_text()) == ratings
+
+
+def test_missing_rating_uses_training_mean(raw_items, caplog):
+    from unwrapathon.ingest.split_stage import rating_values
+
+    records = ingest(raw_items).records
+    ratings = {r.record_id: 4 for r in records}
+    ratings[records[0].record_id] = None
+    params = {"polarity": {"mean": [0., 3.25]}}
+    values, stats = rating_values(records, ratings, params)
+    assert values[records[0].record_id] == 3.25
+    assert values[records[1].record_id] == 4
+    assert stats["missing"] == 1 and stats["missing_share"] == 1 / len(records)
+    assert "TRAIN mean 3.250000" in caplog.text
+    drain_fallbacks()

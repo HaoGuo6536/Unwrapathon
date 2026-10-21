@@ -269,7 +269,8 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
             trust=trust_breakdown(updated, records, updated.verification, source, latest,
                                   block_embeddings=embeddings),
         ))
-    fallback_union = list(dict.fromkeys(message for stats in (ingest, embed, clustering, temporal, label)
+    split = _optional(directory / "split_stats.json")
+    fallback_union = list(dict.fromkeys(message for stats in (ingest, embed, clustering, temporal, label, split)
                                         for message in stats.get("fallbacks", [])))
     fallback_union.extend(verification_fallbacks)
     temporal_meta = temporal.get("meta", {})

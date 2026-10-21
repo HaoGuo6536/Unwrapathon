@@ -1,0 +1,327 @@
+"""Hash-pinned two-pass splitting; no teacher/test labels or production vector cache.
+
+The default pin is attempt 2 in docs/records/2026-10-21-eval-e8-splitting.md.
+A replacement artifact requires an explicit SHA-256 supplied by its operator.
+"""
+
+import hashlib
+import io
+import json
+import shutil
+import sqlite3
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from unwrapathon.contracts import Block, EvidenceRecord, Theme
+from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+from unwrapathon.embed.stage import embedding_sha256
+from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.ingest.segment import segment
+from unwrapathon.ingest.split import (
+    GapFeatures,
+    build_group_space,
+    cut_offsets,
+    cut_parts,
+    gap_features,
+    token_states,
+)
+from unwrapathon.io import (
+    read_jsonl,
+    write_bytes_atomic,
+    write_json_atomic,
+    write_jsonl_atomic,
+)
+from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
+from unwrapathon.paths import cache_dir, processed_dir
+from unwrapathon.themes.groups import ThemeGroup, group_inputs
+
+PARAMS_SHA256 = "5026fc380f565e5d6f4bd8c8260f01d774ff40e77ca44a2f5ed5047f543a3765"
+PROVENANCE = ("records.jsonl", "ratings.json", "themes.jsonl", "labels.jsonl", "groups.jsonl",
+              "block_embeddings.npy", "block_ids.txt", "dataset.json", "ingest_stats.json",
+              "embed_stats.json", "themes_meta.json", "label_stats.json", "group_stats.json",
+              "pipeline_timings.json", "pipeline_pass_timings.json")
+logger = get_logger(__name__)
+
+
+def file_hash(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                                     separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def load_params(path=None, expected_sha256=None):
+    path = Path(path) if path is not None else cache_dir("splitter") / "params.json"
+    expected = expected_sha256 or PARAMS_SHA256
+    if len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected):
+        raise ValueError("split params SHA-256 must be 64 lowercase hex characters")
+    payload = path.read_bytes()
+    actual = hashlib.sha256(payload).hexdigest()
+    if actual != expected:
+        raise ValueError("split params SHA-256 mismatch")
+    params = json.loads(payload)
+    if (params["features"]["version"] != "9bc_v2"
+            or params["identity"]["encoding_scheme"] != ENCODING_SCHEME):
+        raise ValueError("split params feature/encoding mismatch")
+    # Exercise both exported students on one row, validating shapes and finiteness.
+    dim = len(params["polarity"]["mean"]) - 1
+    from unwrapathon.ingest.split import boundary_probabilities, predict_polarity
+    probabilities = boundary_probabilities(GapFeatures(np.array([1]), np.zeros(1), np.zeros(1),
+                                                       np.zeros((1, dim))), params["boundary"])
+    predict_polarity(np.zeros((1, dim)), np.array([3.]), params["polarity"])
+    for model in (params["boundary"]["logistic"], params["polarity"]):
+        if (any(not np.isfinite(model[key]).all() for key in ("mean", "scale", "weights", "intercept"))
+                or np.any(np.asarray(model["scale"]) <= 0)):
+            raise ValueError("nonfinite or invalid student parameters")
+    if not np.isfinite(probabilities).all():
+        raise ValueError("nonfinite boundary parameters")
+    if (not np.isfinite(params["m"]) or not 1 <= params["polarity"]["mean"][-1] <= 5
+            or params["candidate_limit"] not in (8, 16, 32, None)):
+        raise ValueError("invalid split params")
+    return params, actual
+
+
+def rating_values(records, ratings, params):
+    """Use the fitted scaler's last mean: TRAIN span-weighted review stars."""
+    mean = float(params["polarity"]["mean"][-1])
+    values, missing = {}, 0
+    for record in records:
+        rating = ratings.get(record.record_id)
+        if type(rating) not in (int, float) or not np.isfinite(rating) or not 1 <= rating <= 5:
+            rating = mean
+            missing += 1
+        values[record.record_id] = rating
+    stats = {"missing": missing, "records": len(records),
+             "missing_share": missing / len(records) if records else 0.0,
+             "fallback_value": mean, "fallback_source": "polarity.mean[-1] (TRAIN span-weighted stars)"}
+    logger.info("Missing star ratings: %d/%d (%.2f%%); training mean %.6f",
+                missing, len(records), 100 * stats["missing_share"], mean)
+    if missing:
+        log_fallback(logger, "split ratings", f"{missing}/{len(records)} missing; TRAIN mean {mean:.6f}")
+    return values, stats
+
+
+class SplitCache:
+    """Text CLS and reduced token/gap features, exclusively under cache/split.
+
+    Feature keys include the full group space, model, encoding, limit and feature
+    source hash. Caching reduced contextual features avoids multi-GB token arrays.
+    Each completed block is committed so interrupted scans reuse their work.
+    """
+
+    def __init__(self, embedder, root):
+        self.embedder = embedder
+        self.model_name, self.encoding_scheme = embedder.model_name, embedder.encoding_scheme
+        root.mkdir(parents=True, exist_ok=True)
+        self.db = sqlite3.connect(root / "encodings.sqlite", timeout=60)
+        for table in ("vectors", "features"):
+            self.db.execute(f"CREATE TABLE IF NOT EXISTS {table} (key TEXT PRIMARY KEY, value BLOB NOT NULL)")
+        self.stats = Counter()
+
+    def encode(self, texts):
+        keys = [digest([self.model_name, self.encoding_scheme, text]) for text in texts]
+        found, missing = {}, {}
+        for key, text in zip(keys, texts, strict=True):
+            if key in found or key in missing:
+                continue
+            row = self.db.execute("SELECT value FROM vectors WHERE key=?", (key,)).fetchone()
+            if row is None:
+                missing[key] = text
+            else:
+                found[key] = np.frombuffer(row[0], dtype=np.float32).copy()
+                self.stats["cls_hits"] += 1
+        if missing:
+            # Encode outside the SQLite write transaction; single_text_v1 still
+            # uses one forward pass per text, even when several are requested.
+            vectors = np.asarray(self.embedder.encode(list(missing.values())), dtype=np.float32)
+            if vectors.shape != (len(missing), self.embedder.dim) or not np.isfinite(vectors).all():
+                raise ValueError("Invalid split encoder vector")
+            for key, vector in zip(missing, vectors, strict=True):
+                found[key] = vector
+                self.db.execute("INSERT OR IGNORE INTO vectors VALUES (?, ?)", (key, vector.tobytes()))
+            self.db.commit()
+            self.stats["new_cls_texts"] += len(missing)
+        rows = np.asarray([found[key] for key in keys], dtype=np.float32).reshape(len(texts), self.embedder.dim)
+        if not np.isfinite(rows).all():
+            raise ValueError("Invalid split cache vector")
+        return rows
+
+    def features(self, text, space, limit, identity):
+        key = digest([identity, text])
+        row = self.db.execute("SELECT value FROM features WHERE key=?", (key,)).fetchone()
+        if row is not None:
+            self.stats["feature_hits"] += 1
+            with np.load(io.BytesIO(row[0]), allow_pickle=False) as data:
+                return GapFeatures(*(data[k].copy() for k in ("gaps", "gains", "similarities", "states")),
+                                   int(data["excluded"]))
+        result = gap_features(text, self, space, token_states(text, self.embedder), limit)
+        stream = io.BytesIO()
+        np.savez_compressed(stream, gaps=result.gaps, gains=result.gains,
+                            similarities=result.similarities, states=result.states, excluded=result.excluded)
+        self.db.execute("INSERT OR IGNORE INTO features VALUES (?, ?)", (key, stream.getvalue()))
+        self.db.commit()
+        self.stats["token_forward_passes"] += 1
+        return result
+
+    def close(self):
+        self.db.close()
+
+
+def snapshot_pass1(directory):
+    hashes = {}
+    for name in PROVENANCE:
+        source, target = directory / name, directory / "pass1" / name
+        if source.exists():
+            payload = source.read_bytes()
+            write_bytes_atomic(target, lambda stream, payload=payload: stream.write(payload))
+            hashes[name] = hashlib.sha256(payload).hexdigest()
+        else:
+            target.unlink(missing_ok=True)
+    write_json_atomic(directory / "pass1" / "manifest.json", hashes)
+    return hashes
+
+
+def prepare_pass1(directory, settings):
+    """Explicit upstream restart: remove learned cuts before embedding pass 1.
+
+    Ingest preserves existing blocks, so leaving split IDs here would let a second
+    full run split already-split spans. Standalone split reruns instead replay.
+    """
+    manifest = directory / "split_manifest.json"
+    if manifest.exists():
+        records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+        for record in records:
+            record.blocks = segment(record, settings)
+        write_jsonl_atomic(directory / "records.jsonl", records)
+        manifest.unlink()
+    (directory / "split_stats.json").unlink(missing_ok=True)
+    # A superseded generation's snapshot must never sit beside fresh outputs.
+    shutil.rmtree(directory / "pass1", ignore_errors=True)
+
+
+def no_split(directory, reason):
+    log_fallback(logger, "split", reason + "; single-pass")
+    stats = {"enabled": False, "records_cut": 0, "cuts": 0, "cut_share": 0.0,
+             "fallbacks": drain_fallbacks()}
+    write_json_atomic(directory / "split_stats.json", stats)
+    return stats
+
+
+def run_stage(dataset, settings, *, params_path=None, params_sha256=None, directory=None, embedder=None):
+    directory = Path(directory) if directory is not None else processed_dir(dataset)
+    try:
+        params, pin = load_params(params_path, params_sha256)
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        return no_split(directory, f"params unavailable or mismatched ({type(exc).__name__})")
+    manifest_path = directory / "split_manifest.json"
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if manifest.get("status") != "complete":
+            raise ValueError("Interrupted split publication; restart from ingest or embed")
+        if (manifest["params_sha256"] == pin
+                and manifest["records_sha256"] == file_hash(directory / "records.jsonl")):
+            return json.loads((directory / "split_stats.json").read_text(encoding="utf-8"))
+        raise ValueError("Split inputs changed after cutting; restart from ingest or embed")
+    try:
+        stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
+        if (stats["model_used"] != params["identity"]["model_name"]
+                or stats.get("encoding_scheme", ENCODING_SCHEME) != params["identity"]["encoding_scheme"]):
+            raise ValueError("params embedding model/encoding mismatch")
+        groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
+        group_stats = json.loads((directory / "group_stats.json").read_text(encoding="utf-8"))
+        if not (directory / "labels.jsonl").exists() or group_stats["inputs"] != group_inputs(directory):
+            raise ValueError("pass-1 groups/labels mismatch")
+        themes = read_jsonl(directory / "themes.jsonl", Theme)
+        roots = {t.theme_id for t in themes if t.parent_theme_id is None}
+        members = [tid for group in groups for tid in group.theme_ids]
+        if set(members) != roots or len(set(members)) != len(members):
+            raise ValueError("pass-1 groups must partition top-level themes")
+        matrix = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+        ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
+        space = build_group_space(groups, themes, ids, matrix)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return no_split(directory, f"groups or params incompatible ({type(exc).__name__}: {exc})")
+    if stats.get("embedding_sha256") is not None and stats["embedding_sha256"] != embedding_sha256(matrix, ids):
+        raise ValueError("embedding_sha256 mismatch: split inputs")
+    input_pins = {name: file_hash(directory / name) for name in PROVENANCE if (directory / name).exists()}
+    records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    if ids != [b.block_id for r in records for b in r.blocks]:
+        raise ValueError("Split records and embedding rows are not aligned")
+    ratings_path = directory / "ratings.json"
+    ratings = json.loads(ratings_path.read_text(encoding="utf-8")) if ratings_path.exists() else {}
+    _, rating_stats = rating_values(records, ratings, params)
+    embedder = embedder or Embedder(model_name=stats["model_used"], fallback=None)
+    if (embedder.model_name != stats["model_used"] or embedder.encoding_scheme != ENCODING_SCHEME
+            or embedder.dim != matrix.shape[1]):
+        raise ValueError("Split encoder differs from pass 1")
+    space_payload = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
+                     "group_ids": list(space.group_ids)}
+    identity = [stats["model_used"], ENCODING_SCHEME, params["candidate_limit"],
+                space_payload, file_hash(Path(__file__).with_name("split.py"))]
+    cache = SplitCache(embedder, cache_dir("split"))
+    cuts_by_record, split_blocks, excluded = {}, {}, 0
+    try:
+        for i, record in enumerate(records):
+            if not is_countable(record):
+                continue
+            blocks, count = [], 0
+            for block in record.blocks:
+                if record.content[block.char_start:block.char_end] != block.text:
+                    raise ValueError("Split block offsets do not round-trip")
+                features = cache.features(block.text, space, params["candidate_limit"], identity)
+                excluded += features.excluded
+                cuts = cut_offsets(block.text, features, params["boundary"], params["m"])
+                count += len(cuts)
+                for part in cut_parts(block.text, cuts):
+                    start, end = block.char_start + part["char_start"], block.char_start + part["char_end"]
+                    # Like segment(): omit boundary whitespace, allowing raw-span mapping
+                    # through ingestion normalisation without changing the verifier.
+                    while start < end and record.content[start].isspace():
+                        start += 1
+                    while end > start and record.content[end - 1].isspace():
+                        end -= 1
+                    ordinal = len(blocks)
+                    new = Block(block_id=f"{record.record_id}:{ordinal}", record_id=record.record_id,
+                                ordinal=ordinal, char_start=start, char_end=end, text=record.content[start:end])
+                    blocks.append(new)
+                    if cuts:
+                        split_blocks[new.block_id] = {"record_id": record.record_id,
+                                                     "char_start": start, "char_end": end,
+                                                     "text_sha256": hashlib.sha256(new.text.encode()).hexdigest()}
+            if count:
+                record.blocks = blocks
+            cuts_by_record[record.record_id] = count
+            if (i + 1) % 1000 == 0:
+                logger.info("Split scan %d/%d records", i + 1, len(records))
+        cache_stats = dict(cache.stats)
+    finally:
+        cache.close()
+    if input_pins != {name: file_hash(directory / name) for name in PROVENANCE if (directory / name).exists()}:
+        raise ValueError("Pass-1 inputs changed during split scan")
+    provenance = snapshot_pass1(directory)
+    source = Path(params_path) if params_path is not None else cache_dir("splitter") / "params.json"
+    payload = source.read_bytes()
+    if hashlib.sha256(payload).hexdigest() != pin:
+        raise ValueError("Split params changed during scan")
+    write_bytes_atomic(directory / "pass1" / "split_params.json", lambda stream: stream.write(payload))
+    # Fence an interrupted multi-file publication before records are overwritten.
+    write_json_atomic(manifest_path, {"status": "pending", "params_sha256": pin})
+    write_jsonl_atomic(directory / "records.jsonl", records)
+    manifest = {"status": "complete", "params_sha256": pin, "records_sha256": file_hash(directory / "records.jsonl"),
+                "split_blocks": split_blocks, "pass1": provenance}
+    stats = {"enabled": True, "params_sha256": pin,
+             "membership_snapshot": params.get("membership_snapshot"), "group_space_sha256": digest(space_payload),
+             "countable_records": len(cuts_by_record), "records_cut": sum(n > 0 for n in cuts_by_record.values()),
+             "cuts": sum(cuts_by_record.values()),
+             "cuts_per_record": {str(k): v for k, v in sorted(Counter(cuts_by_record.values()).items())},
+             "cut_share": sum(n > 0 for n in cuts_by_record.values()) / len(cuts_by_record) if cuts_by_record else 0.0,
+             "cuts_by_record": cuts_by_record, "excluded_token_candidates": excluded,
+             "ratings": rating_stats, "cache": cache_stats, "fallbacks": drain_fallbacks()}
+    write_json_atomic(directory / "split_stats.json", stats)
+    write_json_atomic(manifest_path, manifest)
+    return stats

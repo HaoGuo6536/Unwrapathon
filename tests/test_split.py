@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from test_pipeline import do_split, split_data  # noqa: F401 -- shared fitted stage fixture
 
 from unwrapathon.contracts import Theme
 from unwrapathon.embed.model import Embedder
@@ -309,3 +310,64 @@ def test_canonical_token_states_offsets_special_tokens_and_bitwise_repeatability
             assert first.offsets[right, 0] == gap
             assert np.any(first.offsets[:, 1] <= gap)
             np.testing.assert_array_equal(state, first.vectors[right])
+
+
+def test_split_stage_roundtrips_ids_and_named_no_cut(split_data):  # noqa: F811
+    from unwrapathon.contracts import EvidenceRecord
+    from unwrapathon.ingest.spans import block_raw_span
+    from unwrapathon.io import read_jsonl
+
+    stats = do_split(split_data)
+    assert stats["records_cut"] == stats["cuts"] == 1
+    records = read_jsonl(split_data.directory / "records.jsonl", EvidenceRecord)
+    assert len(records[0].blocks) == 2  # Exactly one synthetic join.
+    assert [b.text for b in records[0].blocks] == ["songs melodies music", "crashes freezes broken"]
+    assert len(records[1].blocks) == 1  # Named no-cut, using a fitted boundary LR.
+    for record in records:
+        for ordinal, block in enumerate(record.blocks):
+            assert block.block_id == f"{record.record_id}:{ordinal}"
+            assert block.ordinal == ordinal
+            assert record.content[block.char_start:block.char_end] == block.text
+            assert block_raw_span(record, block) == block.text
+
+
+@pytest.mark.parametrize("split,threshold,target", [(True, .6, "negative"), (True, 1., None), (False, .6, "positive")])
+def test_polarity_mismatch_moves_span_or_becomes_noise_but_never_unsplit(split, threshold, target):
+    from dataclasses import replace
+
+    from test_themes import directions, records_for
+
+    from unwrapathon.config import Settings
+    from unwrapathon.themes.polarity import enforce_polarity
+
+    # Large common component makes raw cosines misleading. The destination is
+    # close only in the actual centred residual space, and not exactly identical.
+    emb = np.column_stack((np.full(8, 3.), directions([0, 0, 0, 40, 50, 180, 220, 230])))
+    records = records_for(8)
+    ids = [f"b{i}" for i in range(8)]
+    themes = [Theme(theme_id="positive", member_block_ids=ids[:4], member_record_ids=[f"r{i}" for i in range(4)]),
+              Theme(theme_id="negative", member_block_ids=["b4"], member_record_ids=["r4"]),
+              Theme(theme_id="child", parent_theme_id="positive", member_block_ids=["b3"], member_record_ids=["r3"])]
+    predicted = dict(zip(ids, ["positive"] * 3 + ["negative"] * 5))
+    output, stats = enforce_polarity(themes, emb, ids, records, predicted, {"b3"} if split else set(),
+                                     replace(Settings(), tau_adopt=threshold))
+    owner = next((t.theme_id for t in output if t.parent_theme_id is None and "b3" in t.member_block_ids), None)
+    assert owner == target
+    assert stats["moved_to_theme"] == int(split and target is not None)
+    assert stats["moved_to_noise"] == int(split and target is None)
+    assert (any(t.theme_id == "child" for t in output)) == (not split)
+    # Other (unsplit) blocks keep their original owners, and inputs are immutable.
+    assert next(t for t in output if t.theme_id == "positive").member_block_ids[:3] == ids[:3]
+    assert themes[0].member_block_ids == ids[:4]
+
+
+def test_polarity_majority_and_e8_exact_thresholds():
+    from unwrapathon.themes.polarity import polarity_summary
+
+    themes = [Theme(theme_id="t", member_block_ids=[str(i) for i in range(10)], member_record_ids=[])]
+    predictions = dict(zip(themes[0].member_block_ids, ["positive"] * 6 + ["negative"] * 3 + ["neutral"]))
+    summary = polarity_summary(themes, predictions)
+    assert summary["themes"]["t"]["polarity"] == "positive"
+    assert summary["mixed_themes"] == summary["mixed_top_level_themes"] == 1
+    predictions["0"] = "neutral"
+    assert polarity_summary(themes, predictions)["themes"]["t"]["polarity"] is None

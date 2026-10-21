@@ -18,7 +18,8 @@ from unwrapathon.themes.round0 import round0_labelprop
 from unwrapathon.themes.rounds import consolidate, unit_embeddings
 
 
-def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan") -> dict:
+def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan", *,
+              polarity_postpass: bool = False) -> dict:
     started = perf_counter()
     if round0 not in {"umap_hdbscan", "labelprop"}:
         raise ValueError(f"Unknown round0 path: {round0}")
@@ -64,6 +65,11 @@ def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan") ->
                 tau_adopt=settings.tau_adopt)
     result = consolidate(emb, labels0, settings)
     themes = build_themes(emb, ids, records, labels0, result, settings)
+    if polarity_postpass:
+        from unwrapathon.themes.polarity import enforce_polarity, run_postpass
+        predictions, split_ids, polarity_meta = run_postpass(directory, themes, emb, ids, records)
+        themes, correction = enforce_polarity(themes, emb, ids, records, predictions, split_ids, settings)
+        meta["polarity"] = {**polarity_meta, **correction}
     parents = [theme for theme in themes if theme.parent_theme_id is None]
     assigned = {block for theme in parents for block in theme.member_block_ids}
     meta.update(seed=SEED, n_blocks=len(ids), rounds=result.history,

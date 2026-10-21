@@ -17,6 +17,25 @@ from unwrapathon.log import drain_fallbacks
 from unwrapathon.paths import processed_dir
 
 
+def join_ratings(records, raw_items, previous=None):
+    """Join by source/external ID; invalid or conflicting scores become null.
+
+    Preserve existing ratings on incremental ingestion when their raw review is
+    absent. A text-identical duplicate never supplies its stars to the winner.
+    """
+    scores = {}
+    for item in raw_items:
+        key = (item.source_type.value, item.external_id)
+        value = item.metadata.get("score")
+        value = value if type(value) is int and 1 <= value <= 5 else None
+        if key in scores and scores[key] != value:
+            value = None
+        scores[key] = value
+    previous = previous or {}
+    return {record.record_id: scores.get((record.source_type.value, record.provenance.external_id),
+                                         previous.get(record.record_id)) for record in records}
+
+
 def run_stage(
     dataset: str, settings: Settings, raw_globs: Iterable[str], window_days: float | None = None,
 ) -> dict[str, Any]:
@@ -80,6 +99,11 @@ def run_stage(
     )):
         raise RuntimeError(f"Ingest accounting mismatch: {stats}")
     stats.update(block_distribution(result.records))
+    ratings_path = directory / "ratings.json"
+    previous_ratings = json.loads(ratings_path.read_text(encoding="utf-8")) if ratings_path.exists() else {}
+    ratings = join_ratings(result.records, raw_items, previous_ratings)
+    stats["missing_ratings"] = sum(value is None for value in ratings.values())
+    stats["missing_rating_share"] = stats["missing_ratings"] / len(ratings) if ratings else 0.0
     stats["fallbacks"] = drain_fallbacks()
     write_json_atomic(manifest_path, {
         "dataset": dataset, "source_type": next(iter(sources)),
@@ -88,5 +112,6 @@ def run_stage(
     })
     write_jsonl_atomic(records_path, result.records)
     write_jsonl_atomic(duplicates_path, [duplicates[key] for key in sorted(duplicates)])
+    write_json_atomic(ratings_path, ratings)
     write_json_atomic(directory / "ingest_stats.json", stats)
     return stats
