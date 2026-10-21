@@ -99,10 +99,11 @@ def test_records_by_id_and_404(client):
     assert client.get("/records/unknown").status_code == 404
 
 
-def test_ask_is_501(client):
+def test_ask_without_live_dependencies_is_503(client):
+    # PLAN-010 replaced the 501 stub; without a client or embedder only rehearsed answers work.
     response = client.post("/ask", json={"question": "What changed?"})
-    assert response.status_code == 501
-    assert response.json() == {"detail": "not implemented until PLAN-010"}
+    assert response.status_code == 503
+    assert response.json() == {"error": "live questions need the network; try a rehearsed question"}
 
 
 def test_api_does_no_io_after_start(tmp_path, monkeypatch):
@@ -121,7 +122,8 @@ def test_api_does_no_io_after_start(tmp_path, monkeypatch):
             assert client.get(url).status_code == 200
         assert client.get("/themes/unknown").status_code == 404
         assert client.get("/records/unknown").status_code == 404
-        assert client.post("/ask").status_code == 501
+        assert client.post("/ask").status_code == 422
+        assert client.post("/ask", json={"question": "What changed?"}).status_code == 503
 
 
 def test_api_validates_at_creation(tmp_path):
