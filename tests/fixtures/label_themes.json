@@ -1,0 +1,26 @@
+[
+  {
+    "theme_id": "offline_playback",
+    "records": [
+      {"record_id": "00000000-0000-4000-8000-000000000001", "content_raw": "Downloaded episodes disappear whenever I switch my phone into airplane mode."},
+      {"record_id": "00000000-0000-4000-8000-000000000002", "content_raw": "The offline player stops halfway through every episode on my commute."},
+      {"record_id": "00000000-0000-4000-8000-000000000003", "content_raw": "I saved the whole playlist but the app still asks for an internet connection."}
+    ]
+  },
+  {
+    "theme_id": "billing_confusion",
+    "records": [
+      {"record_id": "00000000-0000-4000-8000-000000000004", "content_raw": "I cancelled my subscription last week but another monthly charge appeared today."},
+      {"record_id": "00000000-0000-4000-8000-000000000005", "content_raw": "The renewal screen never explains when my free trial becomes a paid subscription."},
+      {"record_id": "00000000-0000-4000-8000-000000000006", "content_raw": "My receipt shows two subscription payments for the same account this month."}
+    ]
+  },
+  {
+    "theme_id": "search_quality",
+    "records": [
+      {"record_id": "00000000-0000-4000-8000-000000000007", "content_raw": "Searching for an exact podcast title returns unrelated shows before the correct result."},
+      {"record_id": "00000000-0000-4000-8000-000000000008", "content_raw": "The search filters reset every time I open one of the results and go back."},
+      {"record_id": "00000000-0000-4000-8000-000000000009", "content_raw": "Search cannot find an episode even when I paste its complete title into the box."}
+    ]
+  }
+]
