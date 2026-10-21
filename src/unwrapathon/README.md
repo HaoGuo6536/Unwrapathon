@@ -1,0 +1,3 @@
+# unwrapathon
+
+Intended modules (none implemented yet): `ingest/` pulls public text (Reddit, app-store reviews, YouTube comments, Kaggle support tweets) and dedupes by content hash; `embed/` computes sentence embeddings; `graph/` builds the kNN block graph; `themes/` runs iterative clustering into themes; `temporal/` holds the per-theme gated exponential-decay memory for emerging-issue detection; `label/` asks the LLM to label each theme citing record IDs and verbatim quotes; `verify/` checks every quote is a verbatim substring of a cited record that belongs to the theme; `report/` renders insight cards with a "verified" badge. Design: `docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md`.

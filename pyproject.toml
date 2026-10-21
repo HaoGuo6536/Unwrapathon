@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unwrapathon"
+version = "0.1.0"
+description = "Attributable theme tracker: public customer text to verified, quote-backed themes and emerging issues."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "sentence-transformers",
+    "scikit-learn",
+    "hdbscan",
+    "umap-learn",
+    "networkx",
+    "numpy",
+    "pandas",
+    "anthropic",
+    "fastapi",
+    "uvicorn",
+    "python-dotenv",
+    "praw",
+    "httpx",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
