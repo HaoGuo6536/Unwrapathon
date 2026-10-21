@@ -28,6 +28,14 @@ contracts (`src/knowledge/egks/contracts.py`: `EvidenceRecord`, `TrustBreakdown`
 - **Re-implement contracts by hand** in this repo; do not copy code wholesale.
 - **Cite the source path in a comment** wherever a design element is borrowed, e.g.
   `# Shape borrowed from UT-DOM src/knowledge/egks/contracts.py (EvidenceRecord).`
+- **One exception: PLAN-013 Part C** (approved by Hao Guo on 2026-10-21). A clean clone of
+  the reference repo, pinned at a recorded commit, may live at
+  `C:\Users\Hao Guo\Documents\CodingProjects\UT-DOM-fgdn-clone\`, and a runner at
+  `C:\Users\Hao Guo\Documents\CodingProjects\fgdn-runner\` may import `FGDNLayer` from that
+  clone, in its own virtual environment with `torch`. Both stay outside this repo. This repo
+  only writes `.npz` inputs for the runner and reads its `.npz` outputs. It never imports the
+  clone or the runner, never adds either to `sys.path` / `PYTHONPATH`, and never adds `torch`
+  to `pyproject.toml`. The original reference repo is still never edited.
 
 ## Code-intelligence tools: GitNexus and ast-grep
 
