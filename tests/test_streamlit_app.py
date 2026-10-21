@@ -1,0 +1,444 @@
+"""Pure display decisions and HTTP/UI integration without a Streamlit server."""
+
+import copy
+import importlib.util
+import json
+from html.parser import HTMLParser
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+
+import httpx
+from markdown_it import MarkdownIt
+from streamlit.testing.v1 import AppTest
+
+ROOT = Path(__file__).resolve().parents[1]
+APP_PATH = ROOT / "scripts" / "streamlit_app.py"
+spec = importlib.util.spec_from_file_location("streamlit_app", APP_PATH)
+app = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(app)
+
+
+@pytest.fixture(autouse=True)
+def clear_caches():
+    app.st.cache_data.clear()
+    app.st.cache_resource.clear()
+    yield
+    app.st.cache_data.clear()
+    app.st.cache_resource.clear()
+
+
+def visible_markdown(value):
+    class TextParser(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts = []
+
+        def handle_data(self, text):
+            self.parts.append(text)
+
+    parser = TextParser()
+    parser.feed(MarkdownIt().renderInline(value))
+    return "".join(parser.parts)
+
+
+@pytest.fixture
+def run():
+    return json.loads((ROOT / "tests" / "fixtures" / "run_fixture.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("theme_id,verdict,muted,marks", [
+    ("verified", "VERIFIED", False, ["✓ verified"] * 3),
+    ("partial", "PARTIAL", False, ["passed", "failed", "failed"]),
+    ("rejected", "REJECTED", True, ["failed"] * 3),
+    ("unlabelled", "UNLABELLED", True, []),
+])
+def test_fixture_s8(run, theme_id, verdict, muted, marks):
+    card = next(theme for theme in run["themes"] if theme["theme_id"] == theme_id)
+    before = copy.deepcopy(card)
+    view = app.classify_card(card)
+    assert view["verdict"] == verdict
+    assert view["muted"] is muted
+    assert [quote["mark"] for quote in view["quotes"]] == marks
+    if verdict != "VERIFIED":
+        assert all("✓" not in quote["mark"] for quote in view["quotes"])
+    for failure in (card.get("verification") or {}).get("failures", []):
+        assert dict(failure, mark="failed") in view["quotes"]
+    assert view["reason"] == ((card.get("verification") or {}).get("explanation")
+                              or "No label attempt recorded.")
+    assert card == before
+
+
+def test_partial_matches_full_pair_and_preserves_extra_failures():
+    card = {"label": {"citations": [
+        {"record_id": "same", "quote": "passing"},
+        {"record_id": "same", "quote": "bad"},
+        {"record_id": "other", "quote": "bad"},
+    ]}, "verification": {"verdict": "PARTIAL", "failures": [
+        {"record_id": "same", "quote": "bad", "reason": "QUOTE_TOO_SHORT"},
+        {"record_id": "extra", "quote": "also bad", "reason": "ID_UNKNOWN"},
+    ]}}
+    quotes = app.classify_card(card)["quotes"]
+    assert [(item["record_id"], item["quote"], item["mark"]) for item in quotes] == [
+        ("same", "passing", "passed"), ("other", "bad", "passed"),
+        ("same", "bad", "failed"), ("extra", "also bad", "failed"),
+    ]
+
+
+def test_unlabelled_uses_last_attempt_only():
+    card = {"label": None, "label_attempts": [{"error": "old"}, {"error": "latest failure"}]}
+    assert app.classify_card(card)["reason"] == "latest failure"
+    assert app.classify_card({"error": "no verified evidence"})["reason"] == "no verified evidence"
+    card["label_attempts"][-1] = {
+        "error": None, "verification": {"explanation": "model returned no label (max_tokens)"},
+    }
+    assert app.classify_card(card)["reason"] == "model returned no label (max_tokens)"
+    card["label_attempts"][-1] = {"error": None}
+    assert app.classify_card(card)["reason"] == "Last label attempt returned no label."
+    card["label_attempts"] = []
+    assert app.classify_card(card)["reason"] == "No label attempt recorded."
+
+
+def test_unlabelled_reason_precedence():
+    card = {"error": "card error", "label_attempts": [{
+        "error": "attempt error", "refusal_category": "safety",
+        "verification": {"explanation": "explanation"},
+    }]}
+    assert app.classify_card(card)["reason"] == "card error"
+    card["error"] = None
+    assert app.classify_card(card)["reason"] == "attempt error"
+    card["label_attempts"][-1]["error"] = None
+    assert app.classify_card(card)["reason"] == "Provider refusal: safety"
+
+
+@pytest.mark.parametrize("verification", [None, {}, {"verdict": "UNKNOWN"}])
+def test_unchecked_cards_are_greyed(verification):
+    view = app.classify_card({"label": {"citations": []}, "verification": verification})
+    assert view["muted"] is True
+    assert view["verdict"] == (verification or {}).get("verdict", "UNCHECKED")
+
+
+@pytest.mark.parametrize("state,expected", [
+    (None, []), ({"emerging_score": 9}, []),
+    ({"emerging": True, "emerging_score": 2}, ["Emerging · 3.0× baseline"]),
+    ({"emerging": True, "emerging_score": 1, "fading": True},
+     ["Emerging · 2.0× baseline", "Fading"]),
+    ({"fading": True}, ["Fading"]),
+])
+def test_badges(state, expected):
+    assert app.badge_text(state) == expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("'", "'"), ("don't", "don't"), ("**", r"\*\*"),
+    ("[x](javascript:alert(1))", r"\[x\]\(javascript\:alert\(1\)\)"),
+    ("<script>", r"\<script\>"), ("$x$", r"\$x\$"), ("#", r"\#"),
+    ("&", r"\&"), ("&lt;", r"\&lt;"),
+])
+def test_markdown_escaping(text, expected):
+    assert app.escape_markdown(text) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "'", "don't", "**", "[x](javascript:alert(1))", "<script>", "$x$", "#", "&lt;",
+    "don't ** [x](javascript:alert(1)) <script> $x$ # & :red[claim] `code` \\",
+    "Cannot reach the API at http://127.0.0.1:8021",
+])
+def test_escaped_markdown_renders_verbatim(text):
+    assert visible_markdown(app.escape_markdown(text)) == text
+
+
+def test_topics_404_falls_back_in_api_order():
+    calls = []
+    themes = [{"theme_id": "z"}, {"theme_id": "a"}]
+
+    def respond(request):
+        calls.append(request.url.path)
+        if request.url.path == "/topics":
+            return httpx.Response(404, json={"detail": "Not Found"})
+        return httpx.Response(200, json={"meta": {"fallbacks": ["backend"]}, "themes": themes})
+
+    payload, fallback = app.load_topics(app.ApiClient("http://test", httpx.MockTransport(respond)))
+    assert calls == ["/topics", "/themes"]
+    assert payload["themes"] == themes
+    assert fallback is True
+    assert app.fallback_list(payload["meta"], fallback) == ["backend", app.TOPICS_FALLBACK]
+
+
+def test_topics_success_does_not_fetch_themes():
+    calls = []
+    payload = {"meta": {}, "topics": [{"topic_id": "z"}, {"topic_id": "a"}]}
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json=payload)
+
+    assert app.load_topics(app.ApiClient("http://test", httpx.MockTransport(respond))) == (payload, False)
+    assert calls == ["/topics"]
+    assert app.fallback_list({"fallbacks": ["same", "same"]}, False) == ["same"]
+
+
+def test_topics_non404_is_not_hidden():
+    api = app.ApiClient("http://test", httpx.MockTransport(lambda _: httpx.Response(500, json={})))
+    with pytest.raises(app.ApiError) as error:
+        app.load_topics(api)
+    assert error.value.status == 500
+
+
+@pytest.mark.parametrize("status,payload,message", [
+    (503, {}, app.OFFLINE_ASK), (503, {"error": "question model still loading"}, "question model still loading"),
+    (422, {}, "Question validation failed: enter a question between 1 and 500 characters."),
+    (500, {"error": "server failure"}, "server failure"),
+    (0, {"error": "Cannot reach the API at http://test"}, "Cannot reach the API at http://test"),
+])
+def test_ask_errors(status, payload, message):
+    assert app.ask_error(app.ApiError(status, payload)) == message
+
+
+def test_api_url_precedence(monkeypatch):
+    monkeypatch.delenv("UNWRAP_API", raising=False)
+    assert app.api_url([]) == "http://127.0.0.1:8000"
+    monkeypatch.setenv("UNWRAP_API", "http://env:8001/")
+    assert app.api_url([]) == "http://env:8001"
+    assert app.api_url(["--api", "http://cli:8002/"]) == "http://cli:8002"
+
+
+@pytest.fixture
+def ui(run, monkeypatch):
+    themes = {item["theme_id"]: item for item in run["themes"]}
+    calls = []
+
+    def respond(client, method, url, **kwargs):
+        path = httpx.URL(url).path
+        calls.append((method, path, kwargs.get("json")))
+        status = 200
+        if path == "/topics":
+            if "topics" in run:
+                payload = {"meta": run["meta"], "topics": run["topics"]}
+            else:
+                status, payload = 404, {}
+        elif path in {"/themes", "/emerging"}:
+            listed = [copy.deepcopy(item) for item in run["themes"]
+                      if item["parent_theme_id"] is None
+                      and (path != "/emerging" or item["state"]["emerging"])]
+            for item in listed:
+                item.pop("label_attempts")
+            payload = {"meta": run["meta"], "themes": listed}
+        elif path.startswith("/themes/"):
+            theme = themes[path.split("/")[-1]]
+            payload = dict(theme, children=[themes[key] for key in theme["child_theme_ids"]])
+        elif path.startswith("/records/"):
+            payload = run["records"][path.split("/")[-1]]
+        elif path == "/ask":
+            if kwargs["json"]["question"] == "offline":
+                status, payload = 503, {"error": "server says offline"}
+            elif kwargs["json"]["question"] == "invalid":
+                status, payload = 422, {"detail": []}
+            else:
+                payload = {"question": kwargs["json"]["question"], "source": "cache",
+                           "theme_ids": ["verified"], "error": None, "window": None,
+                           "label": themes["partial"]["label"],
+                           "verification": themes["partial"]["verification"]}
+        else:
+            raise AssertionError(path)
+        return httpx.Response(status, json=payload, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx.Client, "request", respond)
+    monkeypatch.setattr("sys.argv", [str(APP_PATH)])
+    return AppTest.from_file(str(APP_PATH), default_timeout=20), calls
+
+
+def test_render_walkthrough_and_ask(ui):
+    page, calls = ui
+    page.run()
+    assert not page.exception
+    assert any(item.value == app.TOPICS_FALLBACK for item in page.text)
+    assert any("model self-report" in item.value for item in page.text)
+    assert any(item.label == app.TRUST_LABEL for item in page.expander)
+    assert any(item.value == "UI: Streamlit" for item in page.text)
+    button = next(item for item in page.button if item.key == "topics:theme:0:open")
+    button.click().run()
+    assert not page.exception
+    assert any(item.value == "UNLABELLED" for item in page.text)
+    assert any(item.value == "No label attempt recorded." for item in page.text)
+    assert any(item.value == "Greyed · UNLABELLED" for item in page.caption)
+    next(item for item in page.button if item.key == "detail:child:0:open").click().run()
+    assert not page.exception
+    assert any(path == "/themes/unlabelled" for _, path, _ in calls)
+    page.checkbox[0].check().run()
+    assert not page.exception
+    assert any("Source timestamp:" in item.value for item in page.text)
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert not page.exception
+    assert any(item.value == "Source: cache" for item in page.text)
+    assert ("POST", "/ask", {"question": "why"}) in calls
+    for question, expected in [("offline", "server says offline"), ("invalid", "Question validation failed")]:
+        page.text_input[0].input(question)
+        next(item for item in page.button if item.label == "Ask").click().run()
+        assert not page.exception
+        assert any(expected in item.value for item in page.error)
+        assert not any(item.value == "Source: cache" for item in page.text)
+
+
+def test_topics_members_and_metadata(ui, run):
+    page, calls = ui
+    run["meta"]["dataset"] = "fixture dataset"
+    topic = copy.deepcopy(run["themes"][0])
+    topic.pop("theme_id")
+    topic["topic_id"] = "group"
+    topic["theme_ids"] = ["partial", "verified"]
+    topic["drift"] = {"shifting": True}
+    run["topics"] = [topic]
+    page.run()
+    assert not page.exception
+    assert any(item.value == "Dataset: fixture dataset" for item in page.text)
+    assert any(item.value == "Shifting" for item in page.text)
+    assert any(item.label == "2 member themes · open cards" for item in page.expander)
+    assert not any(item.value == app.TOPICS_FALLBACK for item in page.text)
+    assert not any(path == "/themes" for _, path, _ in calls)
+    member_calls = [path for _, path, _ in calls if path.startswith("/themes/")]
+    assert member_calls == ["/themes/partial", "/themes/verified"]
+
+
+def test_stripped_unlabelled_history_and_empty_emerging(ui, run):
+    page, calls = ui
+    child = run["themes"][-1]
+    child["parent_theme_id"] = None
+    child["label_attempts"] = [{"error": "old"}, {"error": "latest provider error"}]
+    for theme in run["themes"]:
+        theme["state"]["emerging"] = False
+    page.run()
+    assert not page.exception
+    assert any(path == "/themes/unlabelled" for _, path, _ in calls)
+    assert any(item.value == "latest provider error" for item in page.text)
+    assert any(item.value == "No theme met the Emerging rule." for item in page.text)
+
+
+def test_user_text_stays_literal_and_unsafe_source_is_not_linked(ui, run):
+    page, _ = ui
+    text = "[malicious](javascript:alert(1)) **review** <script>"
+    run["themes"][0]["label"]["summary"] = text
+    run["themes"][0]["label"]["label"] = text
+    for record in run["records"].values():
+        record["source_uri"] = "javascript:alert(1)"
+    page.run()
+    assert not page.exception
+    assert any(item.value == text for item in page.text)
+    assert any(item.value == app.escape_markdown(text) for item in page.subheader)
+    assert any(item.value == "Source link unavailable" for item in page.text)
+    assert not page.get("link_button")
+
+
+@pytest.mark.parametrize("verdict", ["REJECTED", "UNCHECKED"])
+def test_greyed_quotes_and_records_are_verbatim(ui, run, verdict):
+    page, _ = ui
+    theme = next(item for item in run["themes"] if item["theme_id"] == "rejected")
+    text = "don't ** [x](javascript:alert(1)) <script> $x$\nSecond quote line."
+    record_id = next(iter(run["records"]))
+    citation = {"record_id": record_id, "quote": text}
+    theme["label"]["citations"] = [citation]
+    theme["label"]["summary"] = text
+    theme["label"]["confidence"] = 0.5
+    theme["verification"] = ({
+        "verdict": verdict, "explanation": "Rejected reason",
+        "failures": [dict(citation, reason="QUOTE_NOT_VERBATIM")],
+    } if verdict == "REJECTED" else None)
+    record = run["records"][record_id]
+    record["content_raw"] = "Record first line.\n" + text
+    record["timestamp_source"] = 0
+    page.run()
+    assert not page.exception
+    assert any(item.value == f"Greyed · {verdict}" for item in page.caption)
+    # Assert the actual st.text arguments, not the escaping helper's output.
+    assert [item.value for item in page.text].count(text) == 2
+    assert any(item.value == "Confidence: 0.50 · model self-report" for item in page.text)
+    assert not any(text in item.value for item in page.markdown)
+    next(item for item in page.checkbox if item.key == "topics:theme:2:quote:0").check().run()
+    assert not page.exception
+    assert any(item.value == record["content_raw"] for item in page.text)
+    assert any(item.value == "Source timestamp: 1970-01-01T00:00:00.000Z" for item in page.text)
+
+
+def test_clicks_do_not_refetch_lists_or_records(ui):
+    page, calls = ui
+    page.run()
+    assert not page.exception
+    initial_gets = [item for item in calls if item[0] == "GET"]
+    page.checkbox[0].check().run()
+    assert not page.exception
+    assert [item for item in calls if item[0] == "GET"] == initial_gets
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert not page.exception
+    assert [item for item in calls if item[0] == "GET"] == initial_gets
+    assert ("POST", "/ask", {"question": "why"}) in calls
+
+
+def test_get_cache_keys_timeout_and_uncached_post():
+    calls = []
+
+    def respond(request):
+        calls.append((str(request.url), request.method, request.extensions["timeout"]))
+        return httpx.Response(200, json={"call": len(calls)})
+
+    transport = httpx.MockTransport(respond)
+    first = app.ApiClient("http://first", transport)
+    second = app.ApiClient("http://first/", transport)
+    other = app.ApiClient("http://other", transport)
+    assert first.request("GET", "/themes") == {"call": 1}
+    assert second.request("GET", "/themes") == {"call": 1}
+    assert other.request("GET", "/themes") == {"call": 2}
+    assert first.record("r") == {"call": 3}
+    assert second.record("r") == {"call": 3}
+    assert first.theme("t") == {"call": 4}
+    assert second.theme("t") == {"call": 4}
+    assert first.request("POST", "/ask", json={"question": "why"}) == {"call": 5}
+    assert first.request("POST", "/ask", json={"question": "why"}) == {"call": 6}
+    for _, method, timeouts in calls:
+        assert set(timeouts.values()) == ({35} if method == "POST" else {5})
+    assert app.cached_get._info.ttl == 30
+
+
+def test_clients_share_the_http_connection_pool():
+    first = app.ApiClient("http://first")
+    second = app.ApiClient("http://other")
+    assert first.client is second.client
+
+
+def test_connection_failures_are_not_cached():
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            raise httpx.ConnectError("offline", request=request)
+        return httpx.Response(200, json={"themes": []})
+
+    api = app.ApiClient("http://test", httpx.MockTransport(respond))
+    with pytest.raises(app.ApiError) as error:
+        api.request("GET", "/themes")
+    assert app.ask_error(error.value) == "Cannot reach the API at http://test"
+    assert api.request("GET", "/themes") == {"themes": []}
+    assert calls == ["/themes", "/themes"]
+
+
+def test_api_down_ask_and_footer(ui, monkeypatch):
+    page, _ = ui
+
+    def unreachable(client, method, url, **kwargs):
+        raise httpx.ConnectError("offline", request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx.Client, "request", unreachable)
+    page.run()
+    assert not page.exception
+    assert any(item.value == "metadata unavailable" for item in page.text)
+    assert not any(item.value == "None" for item in page.text)
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert not page.exception
+    expected = "Cannot reach the API at http://127.0.0.1:8000"
+    assert visible_markdown(page.error[-1].value) == expected
+    assert "\\" not in visible_markdown(page.error[-1].value)
