@@ -2,22 +2,22 @@
 id: PLAN-004
 type: plan
 title: Blocks are embedded, near-duplicates marked, and a kNN graph built
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 9bc8308, fe2ffad; docs/records/2026-10-21-eval-e1-dedupe.md
+archived: 2026-10-21
 ---
 
 # PLAN-004 — Blocks are embedded, near-duplicates marked, and a kNN graph built
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S3, S1 step 3 and S4, and the embeddings/graph rows of §3.2; evaluation bar E1, paraphrase half, and owns the combined E1 record. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S3, S1 step 3 and S4, and the embeddings/graph rows of §3.2; evaluation bar E1, paraphrase half, and owns the combined E1 record. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 
