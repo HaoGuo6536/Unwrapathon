@@ -7,6 +7,7 @@ from time import perf_counter
 from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from unwrapathon import io, paths
 from unwrapathon.config import Settings
@@ -92,6 +93,41 @@ def _at_readout(
     return {"date": at.isoformat(), "bucket": t, "themes": rows}
 
 
+def _build_states(
+    n: np.ndarray, out: DetectorOutput, bucket_seconds: int, origin: float,
+    top: list[int], settings: Settings,
+) -> list[TemporalState]:
+    """Latest-bucket readout; only the supplied peer rows share the softmax."""
+    latest = n.shape[1] - 1
+    ranks = dict(zip(top, rank_scores(out.s[top, latest], out.e[top, latest], settings), strict=True))
+    return [TemporalState(
+        bucket_seconds=bucket_seconds, origin=origin,
+        n=n[i].tolist(), x=out.x[i].tolist(), s=out.s[i].tolist(),
+        a=out.a[i].tolist(), e=out.e[i].tolist(), emerging=bool(out.emerging[i, latest]),
+        fading=bool(out.fading[i, latest]), emerging_score=float(out.e[i, latest]),
+        rank_score=float(ranks[i]) if i in ranks else None,
+    ) for i in range(len(n))]
+
+
+def group_states(
+    n: ArrayLike, N: ArrayLike, bucket_seconds: int, origin: float,
+    settings: Settings | None = None, *, deployment: dict[str, Any] | None = None,
+) -> list[TemporalState]:
+    """Detect union counts on the temporal grid, ranking all groups as peers.
+
+    A temporal.json meta snapshot pins the exact parameters the themes used;
+    standalone callers load the currently deployed artifact through _load_params.
+    """
+    settings = settings if settings is not None else Settings()
+    params = (load_detector_params(deployment["gate_params"]) if deployment is not None
+              else _load_params(settings)[0])
+    n = np.asarray(n)
+    if n.ndim == 2 and n.shape[0] == 0:
+        return []
+    out = detect(n, N, params, settings)
+    return _build_states(n, out, bucket_seconds, origin, list(range(len(n))), settings)
+
+
 def run_stage(
     dataset: str, settings: Settings | None = None, bucket: str | None = None,
     at: date | None = None, *, artifact: Path | None = None, write: bool = True,
@@ -126,16 +162,10 @@ def run_stage(
     latest = buckets.latest_bucket
     countable_ts = [record.timestamp_source for record in records if is_countable(record)]
     first_ts, last_ts = min(countable_ts), max(countable_ts)
-    ranks = dict(zip(top, rank_scores(out.s[top, latest], out.e[top, latest], settings), strict=True))
+    theme_states = _build_states(buckets.n, out, buckets.bucket_seconds, buckets.origin, top, settings)
     states = {}
     for i, theme in enumerate(themes):
-        state = TemporalState(
-            bucket_seconds=buckets.bucket_seconds, origin=buckets.origin,
-            n=buckets.n[i].tolist(), x=out.x[i].tolist(), s=out.s[i].tolist(),
-            a=out.a[i].tolist(), e=out.e[i].tolist(), emerging=bool(out.emerging[i, latest]),
-            fading=bool(out.fading[i, latest]), emerging_score=float(out.e[i, latest]),
-            rank_score=float(ranks[i]) if i in ranks else None,
-        )
+        state = theme_states[i]
         states[theme.theme_id] = {
             "bucket_counts": buckets.bucket_counts(theme.theme_id), "state": state.model_dump(mode="json"),
             "p_latest": float(out.p[i, latest]) if params.head is not None else None,

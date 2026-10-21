@@ -1,6 +1,7 @@
 """Offline grouping, citation provenance, retry/cache and file-stage integration."""
 
 import asyncio
+import json
 from collections import Counter
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from fixtures.synthetic_topics import TOPICS
 from test_label import Fake, gemini, no_network  # noqa: F401 -- Shared network guard fixture.
 from test_run_artifact import make_dataset
 
+from unwrapathon import paths
 from unwrapathon.config import Settings
 from unwrapathon.contracts import (
     EvidenceRecord,
@@ -20,10 +22,14 @@ from unwrapathon.contracts import (
     VerificationResult,
 )
 from unwrapathon.group.stage import run_stage
-from unwrapathon.io import read_jsonl, write_jsonl_atomic
+from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.label import run as label_run
 from unwrapathon.label.prompt import build_group_prompt
 from unwrapathon.report.run_artifact import build_run
+from unwrapathon.temporal.detector import DetectorParams
+from unwrapathon.temporal.gate import HeadParams
+from unwrapathon.temporal.stage import group_states
+from unwrapathon.temporal.stage import run_stage as temporal_stage
 from unwrapathon.themes.groups import TAU_GROUP, ThemeGroup, group_id_for, group_themes
 from unwrapathon.verify.verifier import verify
 
@@ -119,6 +125,9 @@ def group_inputs(tmp_path, monkeypatch):
     records = {r.record_id: r for r in read_jsonl(directory / "records.jsonl", EvidenceRecord)}
     # Model-generated fixture outputs are loaded and reverified by build_run.
     themes = build_run("fixture").themes
+    write_json_atomic(paths.cache_dir("gate") / "gate_params.json",
+                      DetectorParams(head=HeadParams(c=1)).to_dict())
+    temporal_stage("fixture")
     return directory, themes, records
 
 
@@ -190,9 +199,16 @@ def test_group_stage_report_counts_and_fallback(group_inputs):
     multi = next(g for g in groups if len(g.theme_ids) == 2)
     assert multi.theme_ids == ["partial", "verified"]
     assert multi.bucket_counts == {0: 1, 1: 1, 2: 1, 4: 1, 5: 1}  # shared r2 once; near-dupe r3 never
+    assert multi.state.n == [1, 1, 1, 0, 1, 1]
+    grid = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))["meta"]
+    expected = group_states([group.state.n for group in groups], grid["N"],
+                            grid["bucket_seconds"], grid["origin"], deployment=grid)
+    assert [group.state for group in groups] == expected
+    assert stats["state_source"] == grid["gate_source"] == "trained"
+    assert json.loads((directory / "group_stats.json").read_text())["state_source"] == "trained"
     run = build_run("fixture")
     topic = next(t for t in run.topics if t.topic_id == multi.group_id)
-    assert topic.state is None and topic.bucket_counts == multi.bucket_counts
+    assert topic.state == multi.state and topic.bucket_counts == multi.bucket_counts
     assert topic.trust.corroboration == pytest.approx(1 - np.exp(-5 / 20))
     assert topic.trust.internal_consistency == 1 and topic.trust.citation_quality == 1
     assert "gemini-served" in run.meta.label_models_served
@@ -205,6 +221,59 @@ def test_singleton_only_stage_is_reported(group_inputs):
     assert stats["api_calls"] == 0
     assert "FALLBACK: topic grouping: singleton-only grouping" in stats["fallbacks"]
     assert stats["fallbacks"][-1] in build_run("fixture").meta.fallbacks
+
+
+@pytest.mark.parametrize("trained", [True, False])
+def test_singleton_states_pin_temporal_deployment_and_traffic(group_inputs, trained):
+    directory, _, _ = group_inputs
+    target = paths.cache_dir("gate") / "gate_params.json"
+    if not trained:
+        target.unlink()
+    # Keep the Monday origin positive on Windows, and include unassigned traffic.
+    records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    for record in records:
+        record.timestamp_source += 7 * 86400
+    records.append(records[0].model_copy(update={"record_id": "noise", "blocks": []}))
+    write_jsonl_atomic(directory / "records.jsonl", records)
+    temporal_stage("fixture", Settings(gate_bias_init=1.5), bucket="week")
+    snapshot = (directory / "temporal.json").read_bytes()
+    temporal = json.loads(snapshot)
+    # An artifact replacement after temporal must not change the groups' gate.
+    write_json_atomic(target, DetectorParams(b=-2, head=HeadParams(c=-10)).to_dict())
+    stats = run_stage("fixture", Settings(gate_bias_init=1.5), offline=True,
+                      embedder=Vectors([[1, 0], [0, 1]]))
+    groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
+    assert len(groups) == 3
+    for group in groups:
+        assert group.state.model_dump(mode="json") == temporal["themes"][group.theme_ids[0]]["state"]
+    assert stats["state_source"] == ("trained" if trained else "untrained_default")
+    assert (directory / "temporal.json").read_bytes() == snapshot
+
+
+def test_temporal_rerun_after_grouping_drops_stale_topic_states(group_inputs):
+    directory, _, _ = group_inputs
+    records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    for record in records:
+        record.timestamp_source += 7 * 86400  # Keep the weekly Monday origin positive on Windows.
+    write_jsonl_atomic(directory / "records.jsonl", records)
+    temporal_stage("fixture")
+    run_stage("fixture", Settings(), offline=True, embedder=Vectors([[1, 0], [0, 1]]))
+    assert all(topic.state is not None for topic in build_run("fixture").topics)
+    temporal_stage("fixture", bucket="week")  # New grid; groups were not re-run.
+    run = build_run("fixture")
+    assert all(topic.state is None for topic in run.topics)
+    assert ("FALLBACK: topic state: temporal changed since the group stage; rerun group"
+            in run.meta.fallbacks)
+
+
+def test_temporal_meta_without_traffic_gives_null_states(group_inputs):
+    directory, _, _ = group_inputs
+    temporal = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    del temporal["meta"]["N"]
+    write_json_atomic(directory / "temporal.json", temporal)
+    stats = run_stage("fixture", Settings(), offline=True, embedder=Vectors([[1, 0], [0, 1]]))
+    assert stats["state_source"] is None and stats["temporal_pin"] is None
+    assert all(group.state is None for group in read_jsonl(directory / "groups.jsonl", ThemeGroup))
 
 
 def test_stage_rejects_wrong_embedder(group_inputs):
@@ -248,7 +317,11 @@ def test_no_label_file_singletons_and_missing_temporal(group_inputs):
     vectors = Vectors([])
     stats = run_stage("fixture", Settings(), offline=True, embedder=vectors)
     assert not vectors.texts and stats["groups"] == 3 and stats["api_calls"] == 0
+    assert stats["state_source"] is None
+    assert "FALLBACK: topic state: temporal.json missing or without N; states unavailable" in stats["fallbacks"]
+    assert all(group.state is None for group in read_jsonl(directory / "groups.jsonl", ThemeGroup))
     topics = build_run("fixture").topics
+    assert all(topic.state is None for topic in topics)
     assert all(topic.label is None and topic.verification is None for topic in topics)
     assert next(t for t in topics if t.theme_ids == ["verified"]).bucket_counts == {0: 1, 1: 1, 2: 1}
 

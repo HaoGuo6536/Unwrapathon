@@ -295,6 +295,7 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
         ThemeGroup,
         group_bucket_counts,
         group_inputs,
+        temporal_pin,
         union_theme,
     )
 
@@ -306,6 +307,8 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
         return []
     by_id = {theme.theme_id: theme for theme in themes}
     raw = {rid: record.content_raw for rid, record in records.items()}
+    # grid is {**group_stats, **temporal meta}: temporal_pin there is the group stage's pin.
+    states_current = grid.get("temporal_pin") == temporal_pin(grid)
     topics = []
     for group in read_jsonl(directory / "groups.jsonl", ThemeGroup):
         if not group.theme_ids or any(tid not in by_id for tid in group.theme_ids):
@@ -326,12 +329,15 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
         counts = group_bucket_counts(union.member_record_ids, records, grid["bucket_seconds"], grid["origin"])
         # S9 uses distinct union blocks and their mean unit-vector centroid, not
         # an average of member trusts. Existing meta.trust_formulas remain exact.
+        state = group.state if states_current else None
+        if group.state is not None and state is None and not any(
+                message.startswith("FALLBACK: topic state:") for message in fallbacks):
+            fallbacks.append("FALLBACK: topic state: temporal changed since the group stage; rerun group")
         topics.append(RunTopic(
             topic_id=group.group_id, label=label, verification=verification,
             theme_ids=group.theme_ids, bucket_counts=counts,
-            # Change 6 plugs the gate's union-count TemporalState in here later.
-            state=None, trust=trust_breakdown(union, records, verification, source, latest,
-                                             block_embeddings=embeddings)))
+            state=state, trust=trust_breakdown(union, records, verification, source, latest,
+                                                    block_embeddings=embeddings)))
     return topics
 
 

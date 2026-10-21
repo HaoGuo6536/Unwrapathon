@@ -495,7 +495,11 @@ def test_skipped_small_child_keeps_stored_verification(dataset):
 
 def add_group_fixture(directory):
     """Two topics over the existing fixture; preserve all four theme-card states."""
-    from unwrapathon.themes.groups import ThemeGroup, group_id_for
+    from unwrapathon.config import Settings
+    from unwrapathon.temporal.buckets import bucketise
+    from unwrapathon.temporal.gate import GateParams
+    from unwrapathon.temporal.stage import group_states
+    from unwrapathon.themes.groups import ThemeGroup, group_id_for, union_theme
 
     run = artifact.build_run("fixture")
     label = run.themes[0].label.model_copy(update={"label": "Downloads stop on screen lock"})
@@ -504,6 +508,13 @@ def add_group_fixture(directory):
                          verification=verify(label, list(run.records),
                                              {rid: record.content_raw for rid, record in run.records.items()})),
               ThemeGroup(group_id=group_id_for(["rejected"]), theme_ids=["rejected"])]
+    records = artifact.read_jsonl(directory / "records.jsonl", EvidenceRecord)
+    by_id = {theme.theme_id: theme for theme in run.themes}
+    buckets = bucketise([union_theme(group, by_id) for group in groups], records, "app_store", Settings())
+    states = group_states(buckets.n, buckets.N, buckets.bucket_seconds, buckets.origin,
+                          deployment={"gate_params": GateParams().to_dict()})
+    for group, state in zip(groups, states, strict=True):
+        group.state = state
     write_jsonl_atomic(directory / "groups.jsonl", sorted(groups, key=lambda group: group.group_id))
 
 
@@ -514,7 +525,7 @@ def test_topics_round_trip_and_union_trust(dataset):
     multi = next(topic for topic in run.topics if len(topic.theme_ids) == 2)
     singleton = next(topic for topic in run.topics if len(topic.theme_ids) == 1)
     assert multi.bucket_counts == {0: 1, 1: 1, 2: 1, 4: 1, 5: 1}
-    assert multi.state is None and multi.verification.verdict is Verdict.VERIFIED
+    assert multi.state.n == [1, 1, 1, 0, 1, 1] and multi.verification.verdict is Verdict.VERIFIED
     assert multi.trust.corroboration == pytest.approx(1 - np.exp(-5 / 20))
     assert multi.trust.temporal_freshness == pytest.approx(np.exp(-2.5 / 30))
     assert multi.trust.internal_consistency == 1
@@ -526,6 +537,16 @@ def test_topics_round_trip_and_union_trust(dataset):
     del old["meta"]["timings_s"]["group"]
     legacy = artifact.RunArtifact.model_validate(old)
     assert legacy.topics == [] and legacy.meta.timings_s.group is None
+
+
+def test_legacy_groups_without_state_still_validate(dataset):
+    add_group_fixture(dataset)
+    groups = [json.loads(line) for line in (dataset / "groups.jsonl").read_text().splitlines()]
+    for group in groups:
+        del group["state"]
+    write_jsonl_atomic(dataset / "groups.jsonl", groups)
+    run = artifact.build_run("fixture")
+    assert len(run.topics) == 2 and all(topic.state is None for topic in run.topics)
 
 
 def test_topic_reverification_revokes_stale_badge(dataset):
@@ -549,6 +570,8 @@ def test_stale_group_inputs_drop_topics_with_fallback(dataset, changed):
     assert len(artifact.build_run("fixture").topics) == 2
     path = dataset / changed
     path.write_bytes(path.read_bytes() + b"\n")
+    # Fingerprints must be checked before parsing even a corrupt stored state.
+    (dataset / "groups.jsonl").write_text('{"state": "invalid"}\n', encoding="utf-8")
     run = artifact.build_run("fixture")
     assert run.topics == []
     assert any(line.startswith("FALLBACK: topics: themes or labels changed") for line in run.meta.fallbacks)

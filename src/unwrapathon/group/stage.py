@@ -5,6 +5,8 @@ import json
 from collections import Counter
 from time import perf_counter
 
+import numpy as np
+
 from unwrapathon.config import Settings
 from unwrapathon.contracts import EvidenceRecord, Theme
 from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
@@ -14,11 +16,13 @@ from unwrapathon.label.run import label_groups, resolve_model
 from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
 from unwrapathon.paths import processed_dir
 from unwrapathon.temporal.buckets import bucketise
+from unwrapathon.temporal.stage import _load_params, group_states
 from unwrapathon.themes.groups import (
     TAU_GROUP,
     group_bucket_counts,
     group_inputs,
     group_themes,
+    temporal_pin,
     union_theme,
 )
 from unwrapathon.verify.verifier import verify
@@ -62,6 +66,30 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     for group in groups:
         group.bucket_counts = group_bucket_counts(union_theme(group, by_id).member_record_ids, records,
                                                   grid["bucket_seconds"], grid["origin"])
+    state_source = None
+    if temporal and "N" in grid:
+        # N includes noise/unassigned records and must not be summed from themes.
+        traffic = grid["N"]
+        n = np.zeros((len(groups), len(traffic)), dtype=np.int64)
+        for i, group in enumerate(groups):
+            for t, count in group.bucket_counts.items():
+                if t >= len(traffic):
+                    raise ValueError("Topic counts exceed the temporal bucket grid; rerun temporal")
+                n[i, t] = count
+        if "gate_params" not in grid:
+            # Older snapshots may lack params, but use the same deployment loader.
+            params, state_source, _ = _load_params(settings)
+            deployment = {"gate_params": params.to_dict()}
+        else:
+            deployment = grid
+            state_source = grid["gate_source"]
+        states = group_states(n, traffic, grid["bucket_seconds"], grid["origin"], settings,
+                              deployment=deployment)
+        for group, state in zip(groups, states, strict=True):
+            group.state = state
+    else:
+        log_fallback(get_logger(__name__), "topic state",
+                     "temporal.json missing or without N; states unavailable")
     groups = asyncio.run(label_groups(groups, themes, records, settings, model, provider=provider,
                                      offline=offline, no_label_cache=no_label_cache, client=client))
     attempts = [attempt for group in groups for attempt in group.label_attempts]
@@ -78,8 +106,10 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
         "final_verdict_counts": dict(Counter(group.verification.verdict.value if group.verification else "UNLABELLED"
                                               for group in groups)),
         "bucket_seconds": grid["bucket_seconds"], "origin": grid["origin"],
-        # PLAN-012 change 6 will feed these union counts into the gate and attach TemporalState.
-        "state_source": None, "wall_time_s": perf_counter() - started, "fallbacks": drain_fallbacks(),
+        "state_source": state_source,
+        # The report drops states computed on another temporal grid or gate (temporal-only re-run).
+        "temporal_pin": temporal_pin(grid),
+        "wall_time_s": perf_counter() - started, "fallbacks": drain_fallbacks(),
     }
     write_jsonl_atomic(directory / "groups.jsonl", groups)
     write_json_atomic(directory / "group_stats.json", stats)

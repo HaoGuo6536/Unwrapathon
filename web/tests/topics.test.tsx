@@ -9,6 +9,8 @@ import { TopicList } from '../src/components/TopicList'
 const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8')) as RunArtifact
 const topic = () => structuredClone(run.topics!.find((value) => value.theme_ids.length === 2)!)
 const countsLabel = 'Records per bucket (all member themes)'
+// Topics served before PLAN-012 change 6 (or with no temporal.json) have no state.
+const stateless = () => ({ ...topic(), state: null })
 beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
 })
@@ -52,7 +54,7 @@ describe('served topic list', () => {
 
 describe('combined topic history', () => {
   it('zero-fills the full grid using string keys, ignoring counts outside it', () => {
-    const value = { ...topic(), bucket_counts: { '1': 2, '3': 4, '7': 99 } }
+    const value = { ...stateless(), bucket_counts: { '1': 2, '3': 4, '7': 99 } }
     const { container } = render(<TopicCard topic={value} themes={[]} meta={{ ...run.meta, latest_bucket: 4, bucket_seconds: null, bucket_origin: null }} />)
     expect(screen.getByText(countsLabel)).toBeTruthy()
     expect(screen.getByRole('img', { name: /Records per bucket.*5 buckets; latest count = 0/ })).toBeTruthy()
@@ -60,26 +62,26 @@ describe('combined topic history', () => {
     expect(screen.queryByText('Strength over time')).toBeNull()
   })
   it.each([null, undefined])('draws nothing without latest_bucket (%s)', (latest_bucket) => {
-    render(<TopicCard topic={topic()} themes={[]} meta={{ ...run.meta, latest_bucket: latest_bucket as null }} />)
+    render(<TopicCard topic={stateless()} themes={[]} meta={{ ...run.meta, latest_bucket: latest_bucket as null }} />)
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.queryByText(countsLabel)).toBeNull()
   })
   it.each([{}, undefined])('draws nothing without counts (%s)', (bucket_counts) => {
-    render(<TopicCard topic={{ ...topic(), bucket_counts: bucket_counts! }} themes={[]} meta={run.meta} />)
+    render(<TopicCard topic={{ ...stateless(), bucket_counts: bucket_counts! }} themes={[]} meta={run.meta} />)
     expect(screen.queryByRole('img')).toBeNull()
     expect(screen.queryByText(countsLabel)).toBeNull()
   })
   it('draws nothing without metadata', () => {
-    render(<TopicCard topic={topic()} themes={[]} meta={null} />)
+    render(<TopicCard topic={stateless()} themes={[]} meta={null} />)
     expect(screen.queryByRole('img')).toBeNull()
   })
   it('accepts bucket zero and keeps explicitly zero counts on the baseline', () => {
-    const { container } = render(<TopicCard topic={{ ...topic(), bucket_counts: { '0': 0 } }} themes={[]} meta={{ ...run.meta, latest_bucket: 0 }} />)
+    const { container } = render(<TopicCard topic={{ ...stateless(), bucket_counts: { '0': 0 } }} themes={[]} meta={{ ...run.meta, latest_bucket: 0 }} />)
     expect(container.querySelector('circle')?.getAttribute('cy')).toBe('46')
     expect(screen.getByText(countsLabel)).toBeTruthy()
   })
   it('prefers state.s when a topic has state', () => {
-    render(<TopicCard topic={{ ...topic(), state: run.themes[0].state }} themes={[]} meta={run.meta} />)
+    render(<TopicCard topic={{ ...stateless(), state: run.themes[0].state }} themes={[]} meta={run.meta} />)
     expect(screen.getByText('Strength over time')).toBeTruthy()
     expect(screen.getByRole('img', { name: /Theme strength over 2 buckets/ })).toBeTruthy()
     expect(screen.queryByText(countsLabel)).toBeNull()

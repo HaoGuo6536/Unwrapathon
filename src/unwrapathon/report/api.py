@@ -63,7 +63,8 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     topics_by_id = {topic["topic_id"]: topic for topic in payload["topics"]}
     rank_by_id = {theme.theme_id: (theme.state.rank_score or 0) if theme.state else 0 for theme in roots}
     ranked_topics = sorted(run.topics, key=lambda topic: (
-        -max((rank_by_id[tid] for tid in topic.theme_ids), default=0), topic.topic_id))
+        -((topic.state.rank_score or 0) if topic.state is not None
+          else max((rank_by_id[tid] for tid in topic.theme_ids), default=0)), topic.topic_id))
     app.state.run = run
     app.state.ask_embedder = embedder
     app.state.ask_client = client

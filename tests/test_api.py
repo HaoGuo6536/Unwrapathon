@@ -153,10 +153,11 @@ def test_topics_shape_ranking_detail_and_unknown(client):
     payload = response.json()
     assert set(payload) == {"meta", "topics"} and payload["meta"]["dataset"] == "fixture"
     topics = payload["topics"]
-    assert [topic["theme_ids"] for topic in topics] == [["partial", "verified"], ["rejected"]]
+    assert {tuple(topic["theme_ids"]) for topic in topics} == {("partial", "verified"), ("rejected",)}
+    assert topics == sorted(topics, key=lambda topic: (-topic["state"]["rank_score"], topic["topic_id"]))
     for topic in topics:
         assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust"}
-        assert topic["state"] is None
+        assert topic["state"] is not None
         assert client.get(f"/topics/{topic['topic_id']}").json() == topic
     assert client.get("/topics/unknown").status_code == 404
 
@@ -165,11 +166,42 @@ def test_topic_rank_ties_by_id_and_missing_states(tmp_path):
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
     for theme in payload["themes"]:
         theme["state"] = None
+    for topic in payload["topics"]:
+        topic["state"] = None
     target = tmp_path / "run.json"
     target.write_text(json.dumps(payload), encoding="utf-8")
     with TestClient(create_app(target)) as client:
         topics = client.get("/topics").json()["topics"]
         assert [t["topic_id"] for t in topics] == sorted(t["topic_id"] for t in topics)
+
+
+@pytest.mark.parametrize("scores,expected", [
+    ((.01, .99), [["rejected"], ["partial", "verified"]]),
+    ((0, None), None),
+    ((.5, .5), None),
+    ((.01, "legacy"), [["rejected"], ["partial", "verified"]]),
+    (None, [["partial", "verified"], ["rejected"]]),
+])
+def test_topics_rank_by_own_state_or_legacy_members(tmp_path, scores, expected):
+    payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    multi, single = sorted(payload["topics"], key=lambda topic: -len(topic["theme_ids"]))
+    for i, topic in enumerate((multi, single)):
+        if scores is None:
+            del topic["state"]  # Old run.json need not have this key either.
+        elif scores[i] == "legacy":
+            topic["state"] = None
+        else:
+            topic["state"]["rank_score"] = scores[i]
+    target = tmp_path / "run.json"
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as client:
+        topics = client.get("/topics").json()["topics"]
+        if expected is None:
+            assert [topic["topic_id"] for topic in topics] == sorted(topic["topic_id"] for topic in topics)
+        else:
+            assert [topic["theme_ids"] for topic in topics] == expected
+        assert [theme["theme_id"] for theme in client.get("/themes").json()["themes"]] == [
+            "partial", "verified", "rejected"]
 
 
 def test_old_run_keeps_frontend_themes_fallback(tmp_path):

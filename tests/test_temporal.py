@@ -836,6 +836,47 @@ def test_stage_writes_temporal_json(temporal_inputs) -> None:
     assert sum(ranks) == pytest.approx(1)
 
 
+@pytest.mark.parametrize("version", [None, 1, 2, 3])
+@pytest.mark.parametrize("bucket", ["day", "week"])
+def test_group_states_equal_singleton_theme_states(temporal_inputs, version, bucket):
+    from unwrapathon.temporal.stage import group_states, run_stage
+
+    _, themes, directory = temporal_inputs
+    settings = Settings(gate_bias_init=1.5, readout_lambda=.7)
+    if version is not None:
+        params = GateParams(w=(.2, -.1, .3, 0, 0), head=HeadParams(c=1))
+        if version != 1:
+            params = DetectorParams(w=params.w, head=params.head, feature_version=version,
+                                    probability_threshold=.23)
+        io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", params.to_dict())
+    run_stage("fixture", settings, bucket=bucket)
+    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    meta = payload["meta"]
+    roots = [payload["themes"][theme.theme_id]["state"]
+             for theme in themes if theme.parent_theme_id is None]
+    states = group_states([state["n"] for state in roots], meta["N"],
+                          meta["bucket_seconds"], meta["origin"], settings)
+    assert [state.model_dump(mode="json") for state in states] == roots
+    assert group_states(np.empty((0, len(meta["N"])), dtype=int), meta["N"],
+                        meta["bucket_seconds"], meta["origin"], settings) == []
+
+
+def test_group_states_latest_emerging_fading_and_peer_rank(tmp_path, monkeypatch):
+    from unwrapathon.temporal.readout import rank_scores
+    from unwrapathon.temporal.stage import group_states
+
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    n = np.array([[5] * 22 + [50, 50], [40] + [0] * 23])
+    N = np.full(24, 100)
+    states = group_states(n, N, 86400, 0)
+    assert states[0].emerging and not states[0].fading
+    assert states[1].fading and not states[1].emerging
+    out = detect(n, N)
+    assert [state.emerging_score for state in states] == out.e[:, -1].tolist()
+    assert [state.rank_score for state in states] == rank_scores(out.s[:, -1], out.e[:, -1], Settings()).tolist()
+    assert sum(state.rank_score for state in states) == pytest.approx(1)
+
+
 def test_feature_range_fallback(temporal_inputs) -> None:
     from unwrapathon.temporal.buckets import bucketise
     from unwrapathon.temporal.stage import run_stage

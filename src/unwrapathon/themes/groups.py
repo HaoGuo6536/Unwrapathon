@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from unwrapathon.contracts import (
     EvidenceRecord,
+    TemporalState,
     Theme,
     ThemeLabel,
     Verdict,
@@ -30,6 +31,7 @@ class ThemeGroup(BaseModel):
     label: ThemeLabel | None = None
     verification: VerificationResult | None = None
     bucket_counts: dict[int, int] = Field(default_factory=dict)
+    state: TemporalState | None = None
     label_attempts: list[LabelAttempt] = Field(default_factory=list)
 
 
@@ -40,6 +42,15 @@ def group_inputs(directory: Path) -> dict[str, str | None]:
         return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
     return {"themes_sha256": digest("themes.jsonl"), "labels_sha256": digest("labels.jsonl")}
+
+
+def temporal_pin(meta: Mapping) -> str | None:
+    """Hash the temporal grid, traffic and gate params that group states are computed on."""
+    if meta.get("N") is None:
+        return None
+    keys = ("bucket_seconds", "origin", "N", "gate_params")
+    payload = json.dumps({key: meta.get(key) for key in keys}, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def group_id_for(theme_ids: Sequence[str]) -> str:

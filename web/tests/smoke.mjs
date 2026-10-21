@@ -79,7 +79,10 @@ try {
     assert.equal(status, expected, JSON.stringify(body))
     if (['themes', 'emerging', 'topics'].includes(name)) assert.equal(body.meta.dataset, fixture.dataset)
     if (name === 'topics') {
-      assert.deepEqual(body.topics.map((topic) => topic.topic_id), [...fixture.topics].reverse().map((topic) => topic.topic_id))
+      // /topics ranks by each topic's own state.rank_score (PLAN-012 change 6), ties by id.
+      const score = (topic) => topic.state?.rank_score ?? 0
+      const ranked = [...fixture.topics].sort((a, b) => score(b) - score(a) || (a.topic_id < b.topic_id ? -1 : 1))
+      assert.deepEqual(body.topics.map((topic) => topic.topic_id), ranked.map((topic) => topic.topic_id))
       for (const topic of body.topics) assert.deepEqual(topic, fixture.topics.find((value) => value.topic_id === topic.topic_id))
     }
     if (name === 'topic-detail') assert.deepEqual(body, fixture.topics[1])
