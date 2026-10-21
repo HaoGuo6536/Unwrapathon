@@ -35,6 +35,7 @@ from unwrapathon.report.ask import (
     select_themes,
 )
 from unwrapathon.report.run_artifact import RunArtifact
+from unwrapathon.verify.verifier import verify
 
 FIXTURE = Path(__file__).parent / "fixtures/run_fixture.json"
 QUESTION = "What changed about downloads?"
@@ -66,6 +67,30 @@ def run():
     return snapshot.model_copy(update={"themes": [
         t.model_copy(update={"centroid": centroids[t.theme_id]}) for t in snapshot.themes
     ]})
+
+
+@pytest.fixture
+def child_run(run):
+    snapshot = run.model_copy(deep=True)
+    parent, child = snapshot.themes[0], snapshot.themes[3]
+    ids = sorted(snapshot.records)
+    raw = {rid: r.content_raw for rid, r in snapshot.records.items()}
+    earlier = parent.label.model_copy(update={"citations": [
+        Citation(record_id=ids[1], quote=raw[ids[1]]),
+    ]})
+    child.label = parent.label.model_copy(update={"citations": [
+        Citation(record_id=ids[3], quote=raw[ids[3]]),
+        Citation(record_id=ids[1], quote="An invented quote that is not in this record."),
+    ]})
+    child.verification = verify(child.label, child.member_record_ids, raw)
+    attempt = parent.label_attempts[-1]
+    child.label_attempts = [
+        attempt.model_copy(update={"theme_id": child.theme_id, "attempt": 1, "label": earlier,
+                                   "verification": verify(earlier, child.member_record_ids, raw)}),
+        attempt.model_copy(update={"theme_id": child.theme_id, "attempt": 2, "label": child.label,
+                                   "verification": child.verification}),
+    ]
+    return snapshot
 
 
 @pytest.fixture
@@ -123,17 +148,118 @@ def test_evidence_only_verified_set(run):
     partial = run.themes[1].model_copy(deep=True)
     rid = sorted(run.records)[4]
     partial.label.citations.append(Citation(record_id=rid, quote=run.records[rid].content_raw))
+    partial.verification.checked += 1  # The verifier checked the added citation and it passed.
+    partial.verification.passed += 1
     changed = run.model_copy(update={"themes": [partial]})
     assert evidence_for(changed, ["partial"], None) == [ids[2], rid]
+    # A verification that did not check every citation of this label contributes nothing.
+    partial.verification.checked -= 1
+    assert evidence_for(changed, ["partial"], None) == []
     fake = StubClient(payload(run))
     answer = answer_question(QUESTION, run, StubEmbedder(), fake, Settings())
     prompt = fake.calls[0]["contents"]
     assert answer.evidence_ids == ids
     for rid in ids:
-        assert f'<record id="{rid}">{run.records[rid].content_raw}</record>' in prompt
+        date = datetime.fromtimestamp(run.records[rid].timestamp_source, UTC).strftime("%Y-%m-%d")
+        assert f'<record id="{rid}" date="{date}">{run.records[rid].content_raw}</record>' in prompt
     for rid in sorted(run.records)[3:]:
         assert rid not in prompt
     assert "An invented quote" not in prompt
+
+
+def test_pool_includes_child_citations(child_run):
+    ids = sorted(child_run.records)
+    assert evidence_for(child_run, ["verified"], None) == ids[:4]
+    # An earlier passing citation and a final failed citation do not enter the child's pool.
+    assert evidence_for(child_run, ["unlabelled"], None) == [ids[3]]
+    data = payload(child_run)
+    data["citations"][0] = {"record_id": ids[3], "quote": child_run.records[ids[3]].content_raw}
+    fake = StubClient(data)
+    answer = answer_question(QUESTION, child_run, StubEmbedder(), fake, Settings(), k=1)
+    assert answer.theme_ids == ["verified"] and answer.evidence_ids == ids[:4]
+    assert answer.verification.verdict is Verdict.VERIFIED
+    assert ids[3] in fake.calls[0]["contents"]
+
+
+@pytest.mark.parametrize("field", ["label", "verification"])
+def test_child_pool_survives_unlabelled_parent(child_run, field):
+    setattr(child_run.themes[0], field, None)
+    assert evidence_for(child_run, ["verified"], None) == [sorted(child_run.records)[3]]
+
+
+@pytest.mark.parametrize("state", ["unlabelled", "unverified", "unchecked", "rejected"])
+def test_child_pool_requires_final_passing_verification(child_run, state):
+    child = child_run.themes[3]
+    if state == "unlabelled":
+        child.label = None
+    elif state == "unverified":
+        child.verification = None
+    elif state == "unchecked":
+        child.verification = child.verification.model_copy(update={
+            "verdict": Verdict.REJECTED, "checked": 0, "passed": 0, "failures": [],
+        })
+    else:
+        child.label.citations = child.label.citations[1:]
+        child.verification = verify(child.label, child.member_record_ids,
+                                    {rid: r.content_raw for rid, r in child_run.records.items()})
+    assert evidence_for(child_run, ["verified"], None) == sorted(child_run.records)[:3]
+
+
+def test_pool_order_parent_before_children(child_run):
+    ids = sorted(child_run.records)
+    parent, first = child_run.themes[0], child_run.themes[3]
+    raw = {rid: r.content_raw for rid, r in child_run.records.items()}
+    second = first.model_copy(deep=True, update={"theme_id": "second-child",
+                                                "member_record_ids": [ids[4], ids[3]]})
+    second.label.citations = [Citation(record_id=rid, quote=raw[rid]) for rid in [ids[4], ids[3]]]
+    second.verification = verify(second.label, second.member_record_ids, raw)
+    # Deliberately reverse storage order: child_theme_ids, not run.themes, controls the pool.
+    parent.child_theme_ids = [second.theme_id, first.theme_id]
+    parent.label.citations.reverse()
+    changed = child_run.model_copy(update={"themes": [*child_run.themes, second]})
+    assert evidence_for(changed, ["partial", "verified"], None) == [
+        ids[2], ids[1], ids[0], ids[4], ids[3],
+    ]
+
+
+def test_prompt_carries_record_dates(child_run):
+    ids = evidence_for(child_run, ["verified"], None)
+    # Offset-aware input crosses UTC midnight, so local date rendering would be wrong.
+    child_run.records[ids[-1]].timestamp_source = datetime.fromisoformat(
+        "2026-10-21T23:30:00-07:00").timestamp()
+    prompt = build_ask_prompt(QUESTION, child_run, ids)
+    for rid, date in zip(ids, ["1970-01-01", "1970-01-02", "1970-01-03", "2026-10-22"], strict=True):
+        assert f'<record id="{rid}" date="{date}">{child_run.records[rid].content_raw}</record>' in prompt
+    assert "UTC source" in ASK_SYSTEM_PROMPT and "answer time questions" in ASK_SYSTEM_PROMPT
+    assert "verbatim" in ASK_SYSTEM_PROMPT
+
+
+def test_window_filter_uses_record_dates(child_run):
+    ids = sorted(child_run.records)
+    # These theme buckets and the run-generation date disagree with the source dates.
+    assert child_run.meta.latest_bucket == 1
+    window = {"start": 259200, "end": 345600}
+    assert evidence_for(child_run, ["verified"], window) == [ids[3]]
+    # Move a parent record to the inclusive start and the child to the exclusive end.
+    child_run.records[ids[0]].timestamp_source = window["start"]
+    child_run.records[ids[3]].timestamp_source = window["end"]
+    assert evidence_for(child_run, ["verified"], window) == [ids[0]]
+
+
+def test_old_pool_cache_is_dropped(run, child_run, run_path, caplog):
+    old = answer_question(QUESTION, run, StubEmbedder(), StubClient(payload(run)), Settings())
+    raw = {rid: r.content_raw for rid, r in child_run.records.items()}
+    assert ask.still_valid(old, run, raw)
+    assert not ask.still_valid(old, child_run, raw)  # Old ids are still a subset, but not equal.
+    run_path.write_text(child_run.model_dump_json(), encoding="utf-8")
+    save_ask_cache(run_path.parent / "ask_cache.json", {QUESTION: old})
+    with TestClient(create_app(run_path)) as client:
+        assert client.post("/ask", json={"question": QUESTION}).status_code == 503
+    assert "FALLBACK: ask cache: dropped 1 rehearsed answers" in caplog.text
+    fresh = answer_question(QUESTION, child_run, StubEmbedder(), StubClient(payload(run)), Settings())
+    assert ask.still_valid(fresh, child_run, raw)
+    reordered = fresh.model_copy(update={"evidence_ids": list(reversed(fresh.evidence_ids))})
+    assert not ask.still_valid(reordered, child_run, raw)
 
 
 def test_answer_is_verified(run):
@@ -463,6 +589,43 @@ def test_prerun_merges_cache_and_keeps_rejected(run, run_path, tmp_path, monkeyp
     assert "REJECTED: Verified downloads" in output and "NO ANSWER:" in output
 
 
+def test_prerun_rehearsal_reruns_cached_questions(run, run_path, monkeypatch):
+    script = load_script("prerun_ask")
+    monkeypatch.setattr(script, "load_env", lambda: None)
+    embedder, fake = StubEmbedder(), StubClient(payload(run))
+    monkeypatch.setattr(script, "Embedder", lambda *args, **kwargs: NS(load=lambda: None,
+                                                                       encode=embedder.encode))
+    monkeypatch.setattr(script, "make_sync_client", lambda *args: fake)
+    questions = ["Why are people angry about ads?", "What do users say about shuffle?",
+                 "What do users dislike about the new widget?"]
+    cache_path = run_path.parent / "ask_cache.json"
+    save_ask_cache(cache_path, {q: answer_question(q, run, StubEmbedder(), StubClient(payload(run)),
+                                                Settings()) for q in questions})
+    windowed = "What went wrong with the new widget last week?"
+    expected = [*questions, windowed]
+    for _ in range(2):  # Repeating --rehearsal must not duplicate the windowed question.
+        embedder.calls.clear()
+        assert script.main(["--dataset", "fixture", "--run", str(run_path), "--rehearsal"]) == 0
+        assert embedder.calls == [[q] for q in expected]
+        assert list(load_ask_cache(cache_path)) == [normalise_question(q) for q in expected]
+    assert len(fake.calls) == 8  # Dataset-relative last week includes the fixture's cited records.
+
+
+@pytest.mark.parametrize("options", [[], ["--rehearsal"]])
+def test_prerun_requires_questions_before_loading_model(run_path, monkeypatch, options):
+    script = load_script("prerun_ask")
+    monkeypatch.setattr(script, "load_env", lambda: None)
+
+    def must_not_load(*args, **kwargs):
+        raise AssertionError("model or client loaded before the question check")
+
+    monkeypatch.setattr(script, "Embedder", must_not_load)
+    monkeypatch.setattr(script, "make_sync_client", must_not_load)
+    with pytest.raises(SystemExit) as exc:
+        script.main(["--dataset", "fixture", "--run", str(run_path), *options])
+    assert exc.value.code == 2
+
+
 def test_answer_verifier_uses_only_rendered_records(run):
     template = run.themes[0]
     record = next(iter(run.records.values()))
@@ -481,6 +644,8 @@ def test_answer_verifier_uses_only_rendered_records(run):
     assert len(answer.evidence_ids) == 25 and citations[-1].record_id not in answer.evidence_ids
     assert answer.verification.verdict is Verdict.REJECTED
     assert answer.verification.failures[0].reason.value == "ID_NOT_IN_THEME"
+    raw = {rid: r.content_raw for rid, r in changed.records.items()}
+    assert ask.still_valid(answer, changed, raw)  # Exact equality uses the same 25-record cap.
 
 
 def test_anthropic_settings_and_sync_client(run):
