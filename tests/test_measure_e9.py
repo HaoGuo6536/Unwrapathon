@@ -42,12 +42,17 @@ def test_cli_rejects_output_outside_scratch(monkeypatch, tmp_path, variant):
 
 def test_cli_default_runs_cold_warm_on_production_default(monkeypatch, tmp_path):
     seen = {}
-    monkeypatch.setattr(measure_e9, "measure", lambda *args: seen.setdefault("args", args) and 0)
-    monkeypatch.setattr("sys.argv", ["measure_e9", "--dataset", "spotify_6w",
-                                    "--output", str(tmp_path / "scratch" / "run"),
-                                    "--scratch-root", str(tmp_path / "scratch")])
+    monkeypatch.setattr(measure_e9, "measure",
+                        lambda *args, **kwargs: seen.setdefault("args", (args, kwargs)) and 0)
+    argv = ["measure_e9", "--dataset", "spotify_6w", "--output", str(tmp_path / "scratch" / "run"),
+            "--scratch-root", str(tmp_path / "scratch")]
+    monkeypatch.setattr("sys.argv", argv)
     assert measure_e9.main() == 0
-    assert seen["args"][0] == "spotify_6w"
+    assert seen["args"][0][0] == "spotify_6w" and seen["args"][1] == {"two_pass": False}
+    seen.clear()
+    monkeypatch.setattr("sys.argv", [*argv, "--two-pass"])
+    assert measure_e9.main() == 0
+    assert seen["args"][1] == {"two_pass": True}
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +75,8 @@ def test_cli_protects_real_data_even_with_broad_scratch_root(monkeypatch, tmp_pa
     assert not destination.exists()
 
 
-def test_size_cap_is_measurement_only(monkeypatch, tmp_path):
+def test_size_cap_variant_matches_production_and_uncapped_stays_isolated(monkeypatch, tmp_path):
+    # The historical uncapped comparison stays isolated from the R3 production cap.
     import hdbscan
     import umap
 
@@ -92,11 +98,13 @@ def test_size_cap_is_measurement_only(monkeypatch, tmp_path):
 
     monkeypatch.setattr(umap, "UMAP", StubUMAP)
     monkeypatch.setattr(hdbscan, "HDBSCAN", StubHDBSCAN)
-    emb = np.random.default_rng(9).normal(size=(40, 12))
+    emb = np.random.default_rng(9).normal(size=(100, 12))  # Cap 10 >= the floor of 8.
     measure_e9.variant_round0(emb, Settings(), "precomputed_knn+size_cap", tmp_path)
     measure_e9.variant_round0(emb, Settings(), "precomputed_knn", tmp_path)
-    assert seen[0]["max_cluster_size"] == 4
+    measure_e9.variant_round0(emb, Settings(), "production", tmp_path)
+    assert seen[0]["max_cluster_size"] == 10
     assert "max_cluster_size" not in seen[1]
+    assert seen[2] == seen[0]
 
 
 def test_consensus90d_requires_6w_cost_gate(tmp_path):
@@ -126,5 +134,5 @@ def test_e2_variant_diagnostic(planted_embeddings, tmp_path, variant):
     print("E2_VARIANT " + json.dumps(payload), flush=True)
     assert stable
     assert all(0 <= row["purity"] <= 1 for row in diagnostic["per_topic"])
-    if variant == "precomputed_knn":
+    if variant in {"production", "precomputed_knn"}:
         assert diagnostic["recovered"] >= 7

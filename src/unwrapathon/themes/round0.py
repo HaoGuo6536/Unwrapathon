@@ -14,8 +14,18 @@ def min_cluster_size(n: int, settings: Settings) -> int:
     return max(settings.min_cluster_floor, ceil(settings.min_cluster_frac * n))
 
 
-def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict) -> np.ndarray:
+def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict, *,
+             max_cluster_share: float | None = None) -> np.ndarray:
     size = min_cluster_size(len(emb), settings)
+    if max_cluster_share is not None and not 0 < max_cluster_share <= 1:
+        raise ValueError("round0_max_cluster_share must be in (0, 1] or None")
+    cap = max(1, int(len(emb) * max_cluster_share)) if max_cluster_share is not None else None
+    if cap is not None and cap < size:
+        # A cap below the cluster floor forbids every cluster (n < 80 at the 10%
+        # default), so it cannot mitigate a collapse there. Leave it off.
+        meta["max_cluster_cap_skipped"] = f"cap {cap} < min_cluster_size {size}"
+        cap = None
+    meta.update(max_cluster_size=cap, max_cluster_share=max_cluster_share)
     try:
         from hdbscan import HDBSCAN
         kwargs = {"core_dist_n_jobs": 1}
@@ -27,6 +37,10 @@ def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict) -> np.ndarray:
         log_fallback(get_logger(__name__), "HDBSCAN", "using sklearn.cluster.HDBSCAN")
     if len(emb) < max(size, settings.min_samples + 1):
         return np.full(len(emb), -1, dtype=np.int64)
+    # hdbscan's no-cap default is 0; sklearn's is None. Omit the argument
+    # when disabled to retain each backend's original semantics (EOM only).
+    if cap is not None:
+        kwargs["max_cluster_size"] = cap
     return HDBSCAN(min_cluster_size=size, min_samples=settings.min_samples,
                    metric="euclidean", **kwargs).fit_predict(emb).astype(np.int64)
 
@@ -64,7 +78,7 @@ def exact_umap_knn(emb: np.ndarray, k: int, *, chunk: int = 1024) -> tuple:
 
 def round0(
     emb: np.ndarray, settings: Settings, csr: csr_matrix | None = None,
-    *, meta: dict | None = None, precomputed_exact: bool = False,
+    *, meta: dict | None = None, precomputed_exact: bool | None = None,
 ) -> np.ndarray:
     """Return labels; an optional caller-owned dict records the actual backend.
 
@@ -74,6 +88,8 @@ def round0(
     """
     emb = unit_embeddings(emb)
     meta = {} if meta is None else meta
+    if precomputed_exact is None:
+        precomputed_exact = settings.round0_exact_knn
     try:
         import umap
     except ImportError:
@@ -83,7 +99,8 @@ def round0(
     meta.update(round0_path="umap_hdbscan", min_cluster_size=min_cluster_size(len(emb), settings),
                 umap_knn="precomputed_exact" if precomputed_exact else "internal")
     if len(emb) < max(min_cluster_size(len(emb), settings), settings.min_samples + 1):
-        return _hdbscan(emb, settings, meta)
+        meta["umap_knn"] = "not_fitted"  # Too few rows: all noise, nothing fitted.
+        return _hdbscan(emb, settings, meta, max_cluster_share=settings.round0_max_cluster_share)
     from numba import get_num_threads, set_num_threads
 
     threads = get_num_threads()
@@ -102,7 +119,8 @@ def round0(
         ).fit_transform(emb)
     finally:
         set_num_threads(threads)
-    return _hdbscan(reduced, settings, meta)
+    return _hdbscan(reduced, settings, meta,
+                    max_cluster_share=settings.round0_max_cluster_share)
 
 
 def round0_labelprop(
@@ -112,6 +130,8 @@ def round0_labelprop(
 
     [assumed] Fit HDBSCAN directly in the unit-sphere sample's Euclidean space,
     using the sample-sized cluster floor. No UMAP dependency on this fallback.
+    R3 caps only the measured UMAP path, not these sampled seeds: propagation
+    can grow labels beyond any seed cap, and this alternative was not adopted.
     Label ties go to the smallest id; adopted labels become fixed on the next step.
     """
     emb = unit_embeddings(emb)
@@ -127,7 +147,8 @@ def round0_labelprop(
     sample = np.sort(np.random.default_rng(SEED).choice(
         len(emb), size=ceil(len(emb) * settings.labelprop_sample_frac), replace=False,
     ))
-    meta.update(round0_path="labelprop", min_cluster_size=min_cluster_size(len(emb), settings),
+    meta.update(round0_path="labelprop", umap_knn="not_used",
+                min_cluster_size=min_cluster_size(len(emb), settings),
                 sample_min_cluster_size=min_cluster_size(len(sample), settings))
     labels = np.full(len(emb), -1, dtype=np.int64)
     labels[sample] = _hdbscan(emb[sample], settings, meta)

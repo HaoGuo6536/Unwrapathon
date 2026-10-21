@@ -25,6 +25,12 @@ class Settings:
     umap_n_components: int = 10
     umap_n_neighbors: int = 15
     umap_metric: str = "cosine"
+    # Owner decision R3 (2026-10-21): exact kNN + 10% HDBSCAN cap, together.
+    # False / None retains the old internal-kNN, uncapped measurement path; exact
+    # kNN without the cap is a measurement setting only. Exact kNN needs the cosine
+    # metric. The cap is skipped when it is below min_cluster_size (round0._hdbscan).
+    round0_exact_knn: bool = True
+    round0_max_cluster_share: float | None = 0.1
     min_cluster_floor: int = 8
     min_cluster_frac: float = 0.005
     min_samples: int = 5

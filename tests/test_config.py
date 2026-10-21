@@ -25,6 +25,7 @@ def test_settings_match_spec() -> None:
         "embed_fallback": "sentence-transformers/all-MiniLM-L6-v2",
         "knn_k": 15, "knn_min_sim": 0.5, "knn_mutual": False,
         "umap_n_components": 10, "umap_n_neighbors": 15, "umap_metric": "cosine",
+        "round0_exact_knn": True, "round0_max_cluster_share": 0.1,  # owner decision R3
         "min_cluster_floor": 8, "min_cluster_frac": 0.005, "min_samples": 5,
         "labelprop_sample_frac": 0.20, "tau_merge": 0.85, "tau_adopt": 0.6,
         "consolidation_space": "centered", "centered_tau_merge": 0.6,

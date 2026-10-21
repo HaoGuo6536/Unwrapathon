@@ -96,10 +96,23 @@ def blob_run():
 
 def test_e2_blobs_fast(blob_run):
     emb, truth, labels0, themes, seconds, total = blob_run
-    baseline = evaluate(truth, labels0)
-    final = evaluate(truth, top_labels(themes, len(emb)))
-    print("BLOBS_E2", json.dumps({"round0": baseline, "final": final,
+    production = evaluate(truth, top_labels(themes, len(emb)))
+    print("BLOBS_E2", json.dumps({"round0": evaluate(truth, labels0), "final": production,
                                   "round0_seconds": seconds, "total_seconds": total}))
+    # Pinned R3 result: each blob is exactly the 10% cap (200 of 2,000 rows), so
+    # attached noise pushes it over and HDBSCAN rejects it whole; two topics get
+    # no seed (E9 record, third attempt). Fail on any further loss.
+    assert production["recovered"] >= 6
+    # These Gaussian blobs pin the legacy uncapped backend: a topic has n/10
+    # rows before any noise joins it. R3 can split/drop those oversized seeds.
+    # Keep the old assertions on the old path, without tuning the production cap.
+    # Production E2 is the 2,000-text fixture below; blob stability still uses R3.
+    legacy = replace(Settings(), round0_exact_knn=False, round0_max_cluster_share=None)
+    legacy0 = round0(emb, legacy)
+    baseline = evaluate(truth, legacy0)
+    legacy_themes = themes_for(emb, legacy0, consolidate(emb, legacy0, legacy), legacy)
+    final = evaluate(truth, top_labels(legacy_themes, len(emb)))
+    print("BLOBS_E2_LEGACY", json.dumps({"round0": baseline, "final": final}))
     assert baseline["recovered"] >= 7
     assert final["recovered"] >= 7
     assert all(p["purity"] >= 0.9 for p in final["per_topic"] if p["recovered"])
@@ -522,6 +535,7 @@ def test_noise_fixture_varied_and_repeatable():
 
 
 def test_round0_passes_precomputed_exact_knn(monkeypatch):
+    import hdbscan
     import umap
 
     vectors = np.random.default_rng(71).normal(size=(32, 9)).astype(np.float32)
@@ -538,14 +552,22 @@ def test_round0_passes_precomputed_exact_knn(monkeypatch):
             return emb
 
     monkeypatch.setattr(umap, "UMAP", StubUMAP)
-    module = sys.modules[round0.__module__]
-    monkeypatch.setattr(module, "_hdbscan", lambda emb, settings, meta: np.zeros(len(emb), dtype=int))
+    hdbscan_args = {}
+
+    class StubHDBSCAN:  # 32 rows: the 10% cap (3) is below the floor (8), so it is skipped.
+        def __init__(self, **kwargs):
+            hdbscan_args.update(kwargs)
+
+        def fit_predict(self, emb):
+            return np.zeros(len(emb), dtype=int)
+
+    monkeypatch.setattr(hdbscan, "HDBSCAN", StubHDBSCAN)
     before = vectors.copy()
-    round0(vectors, Settings())
-    assert "precomputed_knn" not in seen  # Off by default: it collapsed spotify_90d (E9 record).
-    seen.clear()
     meta = {}
-    round0(vectors, Settings(), meta=meta, precomputed_exact=True)
+    round0(vectors, Settings(), meta=meta)
+    assert "max_cluster_size" not in hdbscan_args
+    assert meta["max_cluster_size"] is None and meta["max_cluster_share"] == 0.1
+    assert meta["max_cluster_cap_skipped"] == "cap 3 < min_cluster_size 8"
     indices, distances, search = seen["precomputed_knn"]
     scores = expected @ expected.T
     np.fill_diagonal(scores, -np.inf)
@@ -559,6 +581,11 @@ def test_round0_passes_precomputed_exact_knn(monkeypatch):
     assert search is None and meta["umap_knn"] == "precomputed_exact"
     assert seen["n_components"] == 10 and seen["n_neighbors"] == 15
     assert seen["metric"] == "cosine" and seen["random_state"] == SEED
+    seen.clear()
+    hdbscan_args.clear()
+    round0(vectors, replace(Settings(), round0_exact_knn=False, round0_max_cluster_share=None), meta=meta)
+    assert "precomputed_knn" not in seen and "max_cluster_size" not in hdbscan_args
+    assert meta["umap_knn"] == "internal" and meta["max_cluster_size"] is None
 
 
 def test_exact_umap_knn_ties_and_negative_cosines():
