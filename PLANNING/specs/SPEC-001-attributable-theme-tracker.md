@@ -55,7 +55,8 @@ made explicit in §4.2 so the pitch can still tell that story honestly.
 - **No HDRS / diffusion model training.** No denoising objective, no byte model, no GPU runs.
 - **No import of UT-DOM code.** Not EGKS, not FGDN, not the HDRS spine. Contracts are
   re-implemented by hand (§2.4); the FGDN *idea* is re-derived as a ~40-line module (S6).
-  The one exception is discussed in S6.4 and is off by default.
+  The one exception is S6.4's real FGDN run, which happens only from a separate clone outside
+  this repo (approved 2026-10-21).
 - **No cross-block SAI / graph-SAI.** The "blocks connected through SAI" idea becomes a plain
   kNN graph over block embeddings (S4).
 - **No learned trust scorer.** Trust dimensions are hand-set formulas (S9) and are labelled
@@ -202,7 +203,11 @@ EGKS (S9).
    `ingestion.py:87–109`.)
 3. **Near-dupe** (after embedding): records whose embedding cosine ≥ 0.97 with an earlier
    record are marked `near_duplicate_of` and excluded from *counts* but kept as evidence.
-   Reposts and copy-pasted reviews otherwise inflate theme sizes.
+   Reposts and copy-pasted reviews otherwise inflate theme sizes. **Non-Latin exception**
+   (amended 2026-10-21): when either text is mostly non-Latin (share of letters outside the
+   Latin script above 0.5 by default), the pair collapses only on exact duplicates (step 2),
+   never on embedding similarity. The English-only embedder (S3) places unrelated non-Latin
+   texts above 0.97: they are 0.6% of records but were 2.8% of near-duplicate pairs (E1 record).
 4. **Minimum length**: drop records under 20 characters after normalisation.
 
 *Acceptance.* Re-ingesting the same cache produces zero new records. A planted duplicate is
@@ -219,7 +224,8 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
 **S3 Embedding**
 
 - Model: `BAAI/bge-small-en-v1.5` (384-d) by default; `all-MiniLM-L6-v2` as the fallback if
-  download or speed is a problem. Both run on CPU at > 500 blocks/s batched.
+  download or speed is a problem. Both run on CPU at > 500 blocks/s batched. Both are
+  English-only, so near-duplicate marking skips mostly non-Latin text (S1 step 3).
 - L2-normalise; store as float32 `.npy` keyed by block id in `data/cache/embeddings/`.
 - Cache by `(model_name, content_hash)` so a re-run never re-embeds.
 
@@ -238,11 +244,21 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   (min_cluster_size = max(8, 0.5% of blocks), min_samples = 5). Noise label −1 stays noise.
   Alternative when UMAP is too slow: label propagation on the kNN graph (S4) seeded by
   HDBSCAN on a 20% sample.
-- **S5.2 Rounds 1..R.** Each round: (1) compute cluster centroids; (2) merge any pair of
-  clusters whose centroid cosine ≥ τ_merge (start 0.85); (3) re-assign noise blocks to the
-  nearest centroid if cosine ≥ τ_adopt (start 0.6), otherwise they stay noise; (4) stop
-  when no merges and < 1% of blocks changed cluster, or after R = 5 rounds. "Strong" themes
-  have ≥ `min_records` distinct records (default 10) after near-dupe exclusion.
+- **S5.2 Rounds 1..R** (amended 2026-10-21 to the shipped design). Similarities are computed
+  in the **mean-centred, re-normalised** embedding space: subtract the mean block vector, then
+  L2-normalise. Raw bge-small vectors are anisotropic, and in raw space merging every pair at
+  0.85 chained 28 sensible clusters into one theme (E2 record). Each round: (1) compute cluster
+  centroids; (2) merge greedily, highest-similarity pair first, under centroid linkage, and
+  accept a merge only if the merged centroid stays ≥ τ_merge to the centroid of **every
+  founding cluster** it contains, so themes cannot chain (some pairs ≥ τ_merge are
+  deliberately left unmerged); (3) re-assign noise blocks to the nearest centroid if the
+  centred cosine ≥ τ_adopt, otherwise they stay noise; (4) stop when no merges and < 1% of
+  blocks changed cluster, or after R = 5 rounds. **τ_merge = τ_adopt = 0.6** (centred). This
+  value was chosen after the pre-registered 1/√2 failed E2 (3 of 8 topics recovered), so it is
+  post-hoc; it was the only alternative tried and was declared before running. Raw mode
+  (τ_merge 0.85, τ_adopt 0.6) stays selectable with `Settings(consolidation_space="raw")`.
+  "Strong" themes have ≥ `min_records` distinct records (default 10) after near-dupe
+  exclusion.
 - **S5.3 Hierarchy.** Keep the pre-merge clusters as children of the merged theme so the UI
   can drill from "housing" into "lease scams" / "rent increases". Record `parent_theme_id`.
 
@@ -274,8 +290,10 @@ This is where the novelty budget goes. It is deliberately tiny.
   is a plain EMA with α = 0.12 — the **baseline** the learned gate must beat.
 
   **Emerging score.** `e_{i,t} = (x_{i,t} - s_{i,t-1}) / (s_{i,t-1} + ε)` — current share
-  relative to decayed memory, reported as "n× its baseline". Flag **Emerging** when
-  `e_{i,t} ≥ 2` and `n_{i,t} ≥ 5` for two consecutive buckets; **Fading** when
+  relative to decayed memory, reported as "(e + 1)× its baseline". Flag **Emerging** when
+  `e_{i,t} ≥ 1` (current share at least 2× the decayed memory; `Settings.emerging_threshold`)
+  and `n_{i,t} ≥ 5` for two consecutive buckets. Amended 2026-10-21 from `e ≥ 2`, which needs
+  about 3× the base share and so missed the 2× events that S6.4 labels (E3 record); **Fading** when
   `s_{i,t} < 0.25 · max_τ≤t s_{i,τ}`.
 - **S6.3 Readout.** `rank_i = softmax_i( log(1 + s_{i,t}) + λ · max(0, e_{i,t}) )` with
   λ = 0.5 by default; this is the ranked theme list on the main view. The Emerging tab sorts
@@ -284,19 +302,23 @@ This is where the novelty budget goes. It is deliberately tiny.
   piecewise-constant base rates, injected spikes (step, ramp, one-bucket blip), traffic
   swings in `N_t`, and Poisson sampling. Label each bucket `emerging ∈ {0,1}` by the
   generator's ground truth (a spike ≥ 2× base that persists ≥ 2 buckets). Train `w, b` by
-  logistic loss on `e_{i,t} ≥ 2` vs label, or directly on a binary head over `[s, x, e]`.
+  logistic loss on `e_{i,t} ≥ 1` vs label, or directly on a binary head over `[s, x, e]`.
   Compare against the α = 0.12 EMA baseline and a z-score detector; report precision/recall
   and detection delay. The gated version is expected to win on blips-vs-steps (it should
   learn to ignore one-bucket blips by raising `a` when the gap feature is large).
 
-  *Optional, off by default:* if hackathon rules allow and time permits, run the real FGDN
+  *Optional second experiment (approved 2026-10-21, PLAN-013 Part C):* run the real FGDN
   layer (reference repo `src/memory/fgdn/fgdn_core.py`, standalone PyTorch, CPU-capable)
-  over the per-bucket sequence of theme-centroid embeddings as a second experiment. This is
-  the only place the reference repo's code could be executed, and it would be imported from
-  a separate checkout, never vendored. Decided at the event (§5).
+  over the per-bucket sequence of theme-centroid embeddings. This is the only place the
+  reference repo's code is executed. It runs from a clean clone pinned at a recorded commit,
+  in a runner outside this repo with its own `torch` environment; this repo writes and reads
+  `.npz` files only, never imports the clone or the runner, and never vendors its code.
 
-*Acceptance.* On held-out synthetic series: recall ≥ 0.9 on persistent spikes, FPR ≤ 0.1 on
-blips, detection delay ≤ 1 bucket after onset. On real data: the top-3 Emerging themes for a
+*Acceptance.* On held-out synthetic series: recall ≥ 0.9 and detection delay ≤ 1 bucket after
+onset on **guard-eligible** persistent spikes (expected count ≥ `emerging_min_n` = 5 at onset
+and onset + 1, pre-registered by the generator), with all-event recall reported alongside;
+FPR ≤ 0.1 on blips. Scoped 2026-10-21: the `n ≥ 5` two-bucket guard caps any detector at 0.54
+recall over all events (E3 record). On real data: the top-3 Emerging themes for a
 known week make sense to a human (e.g. finals week → "study spaces", move-in → "parking").
 
 **S7 LLM labelling**
@@ -386,8 +408,11 @@ total "heuristic trust (hand-set weights)".
   themes.
 - **`/ask`**: embed the question, pick the top-k themes by centroid cosine (and the
   requested time window if the question names one), hand their *verified* evidence to the
-  LLM with the same quoting rules, run the same verifier, render the answer as a card. No
-  retrieval outside the verified set.
+  LLM with the same quoting rules, run the same verifier, render the answer as a card. The
+  evidence pool is the records cited by passing citations in the final verification of each
+  selected theme **and of its child themes**, each shown with its record date so time-window
+  questions can be answered; the window filter applies to those dates (amended 2026-10-21).
+  No retrieval outside the verified set.
 
 ### 2.6 Evaluation pass bars (E1–E6)
 
@@ -397,10 +422,10 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 |---|---|---|---|
 | E1 | Dedupe | planted exact + paraphrase dupes | both caught; re-ingest adds 0 |
 | E2 | Clustering | 8 planted topics + 20% noise | ≥ 7 recovered, purity ≥ 0.9, stable ids |
-| E3 | Temporal gate | synthetic spikes/blips/ramps | recall ≥ 0.9 persistent, FPR ≤ 0.1 blips, delay ≤ 1 bucket; beats EMA baseline |
+| E3 | Temporal gate | synthetic spikes/blips/ramps | on guard-eligible persistent events: recall ≥ 0.9, delay ≤ 1 bucket (all-event recall reported); FPR ≤ 0.1 blips; beats EMA baseline |
 | E4 | Verifier | adversarial citation set (S8) | 100% of bad citations caught, 100% of good pass |
 | E5 | Labelling | 20 themes on real data | ≥ 80% `VERIFIED` after one retry |
-| E6 | End-to-end | cold start from cache | ≤ 60 s to cards for 20k blocks on a laptop CPU |
+| E6 | End-to-end | cold start from cache | **informational** (since 2026-10-21): report the time to cards for about 20k blocks and the machine used; no pass bar (was ≤ 60 s on a laptop CPU) |
 
 ---
 
@@ -462,7 +487,8 @@ Reference repo: `C:\Users\Hao Guo\Documents\CodingProjects\AI Model\UT-DOM_Proje
 `C:\Users\Hao Guo\Documents\CodingProjects\AI Model\docs\specs\`.
 
 **Rules.** Never edit it from this project. Never `import` it or add it to `sys.path` (the
-single, off-by-default exception is S6.4 and would use a separate checkout). Copy *shapes
+single exception is S6.4, approved 2026-10-21: a runner outside this repo imports a separate
+clone, and this repo only exchanges `.npz` files with it). Copy *shapes
 and ideas* by hand and cite the path in a comment.
 
 | Reference path | What it is | Borrowed? | How |
@@ -540,9 +566,9 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | Question | Why it matters | Owner | Needed by |
 |----------|----------------|-------|-----------|
 | ~~Primary demo dataset: campus subreddit vs. one app's reviews?~~ **Resolved 2026-10-21:** Google Play reviews of one app are primary; Reddit is optional (§2.3). Still open: which app. | Drives which adapters (PLAN-002) must be solid and what the demo story says | Hao Guo | which app: 2026-10-23 (event hour 0) |
-| Frontend: React + TypeScript from the start, or Streamlit first? Recommendation: React from the start, Streamlit fallback at event hour 22. | Largest schedule risk (PLAN-010) | Hao Guo | 2026-10-23 (event hour 0) |
+| ~~Frontend: React + TypeScript from the start, or Streamlit first?~~ **Resolved 2026-10-21:** both are built (PLAN-010): React + TypeScript (Vite) first, with the Streamlit fallback over the same API; topic groups are the main list, with their themes inside. | Largest schedule risk (PLAN-010) | Hao Guo | done |
 | ~~Bucket size per source (day vs. week)?~~ **Resolved 2026-10-21 (PLAN-006 §9):** 1 day for Google Play reviews too. Spotify has a median of 409 countable reviews a day, 75% of theme-days reach n ≥ 5, and daily buckets match the gate's daily training series; weekly gives only 14 buckets and puts traffic far outside the training range | Sets S6.1 inputs and the emerging thresholds | Hao Guo | done |
-| Run the optional FGDN layer (S6.4)? Default no. | Only path that would execute reference-repo code; depends on the rules on pre-existing code | Hao Guo | 2026-10-23, after reading the rules |
+| ~~Run the optional FGDN layer (S6.4)? Default no.~~ **Resolved 2026-10-21:** yes, from a separate clone and a runner outside this repo, exchanging `.npz` files only (PLAN-013 Part C; AGENTS.md exception). | Only path that executes reference-repo code | Hao Guo | done |
 | ~~Label provider: Anthropic vs. Gemini?~~ **Resolved 2026-10-21:** Gemini by default behind a provider switch (S7). Label model measured 2026-10-21 (E5, PLAN-008): Gemini 3.8 Flash and 3.5 Flash-Lite both gave 100% `VERIFIED`; Flash stays the default and Flash-Lite (2.5× faster) is one `--model` flag away. | Cost/latency vs. `VERIFIED` rate (E5) | Hao Guo | done |
 
 ---
@@ -572,3 +598,9 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | Primary source changed from Reddit to Google Play reviews (§2.1, §2.2, §2.3, §3 layout, §4.5, §5) because Reddit closed self-service API access; Reddit kept as an optional source. Approved by Hao Guo. | Claude |
 | 2026-10-21 | S7, §3.2 and §5 amended in place: labelling goes through a provider switch with Gemini (`gemini-3.8-flash`, bulk `gemini-3.5-flash-lite`) as the default and the Anthropic path kept as specified; prompt-caching wording made provider-neutral. Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | Steam user reviews added as an optional source (§2.3 row, D1 `source_type` enum, S9 constant 0.7, §3.3 scripts); Google Play stays primary. Adapter `ingest/adapters/steam.py`, daily buckets like every source. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | E3 and S6.2 amended (A1): recall and delay are scored on guard-eligible persistent events with all-event recall reported; Emerging fires at `e ≥ 1` (2× baseline, shown as `(e + 1)×`) to match the 2× labels; S6.4's training target follows. Owner decision by Hao Guo (`docs/records/2026-10-21-owner-decisions.md`). | Claude |
+| 2026-10-21 | E6 made informational (A2): the end-to-end time is reported, not a pass bar. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | S5.2 rewritten to the shipped consolidation (A3): mean-centred space, greedy centroid linkage with the every-founder guard, centred τ_merge = τ_adopt = 0.6 marked post-hoc (E2 record); raw mode kept selectable. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | S1 step 3 and S3 amended (A4): mostly non-Latin texts collapse only on exact duplicates, not embedding near-duplicates (E1 record). Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | S10 `/ask` amended (A5): the verified evidence pool adds child themes' passing citations, and each record's date goes into the prompt for time windows. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | §5 frontend and FGDN questions closed; §1.1, §3.5 and S6.4 reworded for the approved separate-clone FGDN run (A6). Owner decision by Hao Guo. | Claude |
