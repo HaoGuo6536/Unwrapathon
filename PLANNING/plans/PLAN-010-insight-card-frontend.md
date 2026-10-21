@@ -88,6 +88,8 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 | React vs Streamlit first | open question | SPEC-001 §5 | Decide 2026-10-23 (Hao Guo) |
 | S8 "only VERIFIED quotes get the ✓" is ambiguous for passing quotes in `PARTIAL` cards; S6.2 "n× its baseline" could mean `e` or `e + 1` | spec ambiguity | Badge and multiplier wording | `[assumed]` readings in changes 2–3; flag for SPEC-001 S8 / S6.2 |
 | §2.1 step 1 "pick a dataset" has no matching S10 endpoint | spec gap | Step 1 is narrated, not clicked | Dataset picker deferred (PLAN-009 §7) |
+| `/ask` evidence is only the 3–5 records each selected theme's label cites (SPEC-001 S10: "no retrieval outside the verified set"), and the prompt carries no record dates | spec limit | Windowed questions get little or no evidence: "What went wrong with the new widget last week?" found 2 records and answered that the evidence has no timing details | Rehearse questions without time windows; options for the owner: add children's verified citations to the pool and put each record's date in the prompt (both stay inside the verified set) |
+| Rehearsed answers are tied to one `run.json` | technical | A rebuilt run can invalidate them | `create_app` re-verifies each cached answer against the current run and drops mismatches with a FALLBACK; re-run `prerun_ask.py` after a rebuild |
 
 ## 7. Deferred follow-ups
 
@@ -105,3 +107,8 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | Scope | Pre-event run covers the backend only (changes 6, 7, 10): `/ask` + `ask_cache.json`. No `web/`, no Streamlit fallback; those stay for the event (PLAN-011) | owner decision 2026-10-21 |
+| 2026-10-21 | Changes 6, 7, 10 (Sol) | `report/ask.py` (windows, theme selection, verified evidence, bounded prompt, single live call with timeout, verify, cache I/O), `POST /ask` in `api.py`, `serve.py` background question model and `--offline` / `--no-ask-model`, `scripts/prerun_ask.py`, `tests/test_ask.py` (40 tests). Two `test_api.py` assertions pinned to the old 501 stub were updated by the orchestrator | `unwrap-p010-sol-1` |
+| 2026-10-21 | Opus review → fixes (orchestrator) | FAIL (MAJOR: provider failures were cached and later served as HTTP 200). Fixed: only answers and "no evidence" replies are cached or served; one attempt with an HTTP timeout on both providers; evidence in theme-rank order; cached answers re-verified against the current run; entry-by-entry cache loading and no overwrite of an unreadable cache; prerun writes next to the run; `--offline` skips the question model; neutral error names; "last 1 day". 8 tests added. Re-review: PASS; its minor follow-ups were applied too (tests for stale-cache drops, strict per-entry loading in prerun, evidence must still be cited by the theme, a clearer no-model message). `gitnexus detect-changes`: risk high via `create_app`; every caller (serve.py, test_api, test_ask, measure_e6) re-run green | commit `e3921ba` |
+| 2026-10-21 | Rehearsed questions (live, `gemini-3.8-flash`) | `spotify_90d`: "Why are people angry about ads?" `VERIFIED` (12 evidence records); "What do users say about shuffle?" `VERIFIED` (11); "What do users dislike about the new widget?" `VERIFIED` (12). A windowed widget question was dropped (see §6) | `data/processed/spotify_90d/ask_cache.json` |
+| 2026-10-21 | Status | Backend done; §8 items need `web/` (event work), so the plan stays LIVE | — |
