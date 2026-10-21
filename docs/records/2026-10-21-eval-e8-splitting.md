@@ -136,10 +136,10 @@ data/cache/splitter/development.json and params.json.
 
 | Measurement | Observed |
 |---|---:|
-| Selected / accepted / failed excluded | 1,300 / 1,299 / 1 |
+| Selected / accepted / failed excluded, all splits | 1,300 / 1,299 / 1 |
 | Teacher boundaries, all accepted rows | 1,307 |
 | Polarity-changing boundaries, all accepted rows | 654 / 1,307 (0.5003825554705432) |
-| Selected records with content_raw != content | 4 |
+| Selected records with content_raw != content, all splits | 4 |
 | Accepted TRAIN reviews | 999 |
 | TRAIN boundaries / mapped / excluded | 1,031 / 1,016 / 15 |
 | TRAIN polarity-changing boundaries | 514 / 1,031 (0.498545101842871) |
@@ -272,3 +272,181 @@ Minor findings, addressed in attempt 2:
 - `test_train_splitter.py:90` has a dead branch.
 
 The 15 unmapped boundaries all start inside a whitespace-delimited token (for example `this...|you`). They are true misses under any word-gap rule.
+
+## Attempt 2: pre-registration
+
+Registered before new measurements. This attempt uses the same pre-rebuild group
+snapshot and TRAIN reviews as attempt 1. The test split remains PENDING until
+after the rebuild and a retrain; `--score-test` will not be run here.
+
+### The one production rule change: suppression
+
+First qualify gaps with p_boundary >= 0.5 AND gain >= m. Visit qualifying gaps
+by descending p, breaking ties by earlier character offset. Keep a gap only if
+it is more than **2 words** from every already-kept gap. Distance uses indices
+in the full whitespace-delimited word list, not candidate ranks or characters.
+Return kept offsets in text order. The window is fixed and will not be tuned.
+
+Everything else remains attempt 1: balanced LR, p >= 0.5, top-8 candidates,
+features, PCA, label tolerance, one-to-one scoring, and the i/40 margin grid
+(-2 through 2). Apply the <=5% random-TRAIN-single-point false-split rule to
+the suppressed cuts at each m. Suppression always retains at least one qualifying
+gap, so it cannot change whether a review has any cut, only the cut count.
+
+### Owner-decision diagnostics: not the registered rule
+
+Exploratory TRAIN CV only, on the same five review-grouped outer folds (shuffled
+KFold, seed 42). Report pooled OOF precision, recall, F1 and false-split rate:
+
+- (a) Unweighted LR with suppression; threshold from {0.3, 0.4, ..., 0.9}
+  chosen by nested four-fold shuffled KFold (seed 42) inside each outer fitting
+  fold. Maximise pooled inner-held boundary F1 after suppression and the m gate;
+  exact ties choose the lower threshold. Fit PCA/scaler/LR and calibrate m on
+  inner fitting reviews only, then refit on the outer fitting reviews and
+  recalibrate m at the selected threshold. No outer-held outcomes select it.
+- (b) Polarity-change boundaries only: retain only adjacent teacher-point pairs
+  whose polarity labels differ (including transitions to/from mixed), with the
+  unchanged next-span-start mapping and unmappable exclusions. Use this target
+  for BOTH candidate labels and boundary scoring. Keep balanced LR, p >= 0.5,
+  features, top 8, suppression and the m rule unchanged.
+- (c) Combine (b)'s labels/scoring with (a)'s unweighted LR and nested threshold.
+
+For all variants, m calibration and reported OOF false-split rate use original
+random-half single-point reviews, not multi-point reviews relabelled as having
+zero polarity changes. Keep all accepted TRAIN reviews in all folds. Diagnostics
+do not replace the registered model in params.json. No test row may enter any
+fit, calibration, threshold search, or diagnostic score.
+
+### Artifact and regression checks
+
+Preserve attempt-1 development and parameter artifacts before replacement.
+Teacher summary counts in the new development.json are TRAIN-only and labelled
+as such; historical all-split counts remain explicitly labelled. Extend source
+fingerprints to verifier.py, ingest/spans.py, themes/groups.py and every Python
+module recursively under group/. No group-building behaviour changes.
+
+Add suppression ordering/window/gate tests, a non-vacuous named no-cut fixture,
+and cached canonical-model token-offset/special-token/bitwise-repeatability
+coverage. Verify nested fitting isolation, polarity-only target consistency,
+fingerprint coverage and existing annotation callers. Run focused/full pytest,
+Ruff, the offline trainer, and the split.py structural prohibition check.
+
+## Attempt 2: results
+
+Offline training completed against the same PRE-REBUILD snapshot. These are
+TRAIN development figures, not E8 test results. The test section remains PENDING;
+no `--score-test` run, real test receipt, or test-results artifact was created.
+
+### Registered rule versus attempt 1
+
+| Pooled five-fold TRAIN CV | Attempt 1 | Attempt 2, registered suppression |
+|---|---:|---:|
+| TP / FP / FN | 433 / 1,403 / 583 | 397 / 605 / 619 |
+| Precision | 0.235839 | 0.396208 |
+| Recall | 0.426181 | 0.390748 |
+| F1 | 0.303647 | 0.393459 |
+| OOF random-single false splits | 11/269 (4.089219%) | 11/269 (4.089219%) |
+| Final m / each fold's m | 0.075 | 0.075 |
+
+Attempt-2 fold F1 values: 0.433566, 0.417476, 0.380952, 0.369565,
+0.359897. Suppressed predictions before the gain gate have P 0.354081,
+R 0.593504, F1 0.443545 (603 TP, 1,100 FP, 413 FN). This ungated number is
+informational, not a replacement rule. Polarity accuracy remains
+0.865024630541872 and four-class macro-F1 remains 0.5764935690407389.
+
+### Owner-decision diagnostics — not the registered rule
+
+| Exploratory TRAIN CV variant | P | R | F1 | OOF random-single false-split rate |
+|---|---:|---:|---:|---:|
+| (a) Unweighted LR + suppression + nested threshold | 0.440440 | 0.433071 | 0.436725 | 12/269 (4.460967%) |
+| (b) Polarity-change labels AND scoring + balanced LR + suppression | 0.280156 | 0.569170 | 0.375489 | 16/269 (5.947955%) |
+| (c) Polarity-change labels AND scoring + unweighted LR + suppression + nested threshold | 0.511568 | 0.393281 | 0.444693 | 2/269 (0.743494%) |
+
+Outer-fold thresholds: (a) [0.3, 0.3, 0.3, 0.3, 0.3]; (b) fixed 0.5;
+(c) [0.3, 0.3, 0.3, 0.4, 0.3]. Outer-fold m values:
+(a) [-2, 0.025, -2, -2, -2]; (b) [0, -0.05, 0, 0.025, -0.075];
+(c) [-2, -2, -2, -2, -2]. All inner folds and threshold curves are saved.
+The polarity-only target has 514 TRAIN boundaries, 506 mapped and 8 excluded.
+It is a different target, so its F1 is not a like-for-like improvement on E8.
+
+**No variant reaches E8's 0.7 boundary-F1 bar.** Variant (b) also exceeds the
+5% OOF false-split bar, despite fitting-fold calibration passing. The best
+exploratory F1 is 0.444693; the registered F1 is 0.393459. The owner's boundary
+definition/features/bar decision remains open; no diagnostic is promoted.
+
+### Counts, preservation and verification
+
+- New teacher counts are TRAIN-only: 1,000 selected, 999 accepted, 1 failed;
+  1,031 boundaries, 1,016 mapped, 15 excluded; 514 polarity changes; one TRAIN
+  record differs between raw and normalised content. Historical 1,300/1,299/1,
+  1,307 boundaries, 654 polarity changes and four differing records cover ALL
+  splits, including TEST. The byte-preserved attempt-1 development artifact's
+  `teacher` field is that historical all-split summary, not a TRAIN summary.
+- Top 8 retained: 862/1,016 oracle hits, optimistic F1 ceiling
+  0.9179978700745475. No candidate expansion or window tuning occurred.
+- Audit of saved artifacts: current source/input hashes match params and
+  development; every registered fitted model parameter, group-space value,
+  candidate limit, m and grid equals attempt 1. All 999 TRAIN feature caches
+  are bitwise identical to their attempt-1 counterparts. Outer review folds
+  match attempt 1; nested folds are disjoint and contain only outer-fit TRAIN IDs.
+- Attempt 1 is preserved byte-for-byte as `params_attempt1.json` and
+  `development_attempt1.json`; the latter's SHA-256 is
+  `05655add39ff8f35b081c3712840b23baae467b6336165df349daeba254c7c58`.
+  The preserved params hash still matches the attempt-1 stop hash above.
+- New `params.json` SHA-256:
+  `5026fc380f565e5d6f4bd8c8260f01d774ff40e77ca44a2f5ed5047f543a3765`.
+  New `development.json` SHA-256:
+  `23429c141d8e8a6fbfaf8b503a3ce9b9ba4c441f8d8e0f43c06d930103296239`.
+- Focused pytest: `83 passed in 22.06s`, including annotation tests and the
+  real cached canonical-model token test. Full pytest:
+  `991 passed, 1 skipped, 15 warnings in 156.63s (0:02:36)`.
+  The skip is the opt-in live test; warnings are the existing UMAP/HDBSCAN ones.
+- Ruff: `All checks passed!`. The initial invocation used invalid
+  `RUFF_NO_CACHE=1`; changing this execution-only setting to `true` resolved it.
+  ast-grep `import re` in split.py: no matches (exit 1). The AST word-list
+  prohibition test passes. No detector function or annotation source changed.
+- GitNexus was current at f449b83. It reported HIGH for `fingerprints`,
+  `fit_models` and `evaluate` (training/CV/scoring dependants), LOW for `train`
+  and `score_test`. Splitter functions and changed tests had zero graph callers:
+  treated as UNKNOWN, confirmed with ast-grep, not accepted as LOW. Warnings
+  were given before code edits. No index or planning file was written.
+- Logs and the read-only artifact audit are under `data/cache/splitter/`:
+  `attempt2-train.txt`, `attempt2-focused.txt`, `attempt2-full.txt`,
+  `attempt2-audit.txt`, and `attempt2_audit.py`. No commits or pushes.
+
+## Review notes, attempt 2 (Opus, high effort)
+
+Verdict: **PASS WITH MINORS**. The reviewer recomputed every number independently from the cached TRAIN features, and all of them match exactly:
+
+| Variant | Hits / false cuts / misses | P | R | F1 | False splits |
+|---|---|---|---|---|---|
+| Registered rule | 397 / 605 / 619 | 0.3962 | 0.3907 | 0.3935 | 11/269 |
+| Ungated | 603 / 1,100 / 413 | — | — | 0.4435 | 53/269 |
+| (a) | 440 / 559 / 576 | — | — | 0.4367 | 12/269 |
+| (b) | 288 / 740 / 218 | — | — | 0.3755 | 16/269 |
+| (c) | 199 / 190 / 307 | — | — | 0.4447 | 2/269 |
+
+**Checks passed:**
+- **Production cuts:** the production `select_offsets` matches an independent implementation on every held-out review.
+- **Pre-registration:** it comes before the results and was not tuned in this attempt. The window of 2 came from the attempt-1 reviewer's table on these same folds, so 0.393 is slightly optimistic.
+- **Suppression:** it applies only after the gate, as greedy `(-p, offset)` over the same word indices used in scoring. m is recalibrated after it, and stays at 0.075 because suppression never empties a review's cuts.
+- **Diagnostics:** no leakage, and kept out of `params.json`.
+- **Fingerprint:** now covers the verifier, spans, groups and `group/`. Counts are TRAIN-only and labelled.
+- **Real-model `token_states` test:** it ran rather than skipped. It checks against the tokenizer's `special_tokens_mask` and is bitwise repeatable.
+- **Attempt-1 artifacts:** preserved (`params_attempt1.json` = `cb7b010c…`).
+- **No test scoring:** there is no `test.started.json`.
+
+**Minors, and what was done:**
+1. **Suppression-order test.** The test did not pin "qualify first, then suppress". **Fixed:** added the case `([3, 5], [.99, .8], [0, .2]) → [5]`.
+2. **The no-cut test** is honest but toy-level; its fixture LR is a stricter gain cut. Accepted as is. The real named-case check is in `--score-test`.
+3. **Attempt-1 count lines gained ", all splits".** Brief item 3 asked for that labelling and the values are unchanged, so it is **accepted as sanctioned**.
+4. **Leftover test folders.** `data/cache/splitter/pytest-tmp/` and `tmp/` were deleted by the orchestrator.
+5. **m calibration.** m is calibrated on in-sample probabilities, which is why (b) overshoots out of fold. This is the inherited rule, not leakage.
+
+**For the owner (review item 8).** The gain gate costs about 0.05 F1 (0.394 against 0.444 ungated) but cuts false splits about 4× (11/269 against 53/269). Variant (a) gets the same false-split control from the model's own probability, at F1 0.437. No variant approaches 0.7; the top-8 candidate ceiling is 0.918, so the shortfall is in discrimination. The options:
+1. Relax E8 to about 0.40–0.44, keeping the registered rule or promoting (a) as a new pre-registered rule.
+2. Use polarity-change boundaries only, as in (c): F1 0.445 at 0.7% false splits. This is a different target.
+3. Approve new boundary features or a stronger model, as a new change with a new train-CV round.
+4. Keep the splitter out of the pipeline (`--no-split`) and rely on change 11's span attribution.
+
+Whatever the choice, it is made before the one-time `--score-test` receipt is spent. **This is the second and last attempt for change 9 under the orchestration rules. E8's boundary bar is recorded as blocked on the owner's decision.**
