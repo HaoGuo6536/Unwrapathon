@@ -4,7 +4,7 @@ type: plan
 title: A pure-function verifier catches every bad citation
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -81,11 +81,13 @@ GitNexus impact check: not needed — new files only.
 
 ## 8. Definition of done
 
-- [ ] `tests/test_verifier.py` passes the full E4 set at 100% both ways.
-- [ ] `test_no_model_imports` passes and the ast-grep rule finds nothing.
-- [ ] `docs/records/YYYY-MM-DD-eval-e4-verifier.md` records E4 with commit hash.
+- [x] `tests/test_verifier.py` passes the full E4 set at 100% both ways.
+- [x] `test_no_model_imports` passes and the ast-grep rule finds nothing.
+- [x] `docs/records/YYYY-MM-DD-eval-e4-verifier.md` records E4 with commit hash.
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |------|------|--------|----------|
+| 2026-10-21 | Changes 1–6 | Implemented by gpt-6.1-sol. Opus review PASS; follow-up fixes: a non-string `record_id` is rejected instead of raising; record A4 added so composed↔decomposed `é` is tested both ways; subprocess import test. One commit for the plan (owner's choice), not test-first and code as two commits | commit 60bd037; 65 tests pass |
+| 2026-10-21 | §4 step 3 | E4 PASS: 10/10 bad caught with the exact reason, 11/11 good pass | [docs/records/2026-10-21-eval-e4-verifier.md](../../docs/records/2026-10-21-eval-e4-verifier.md) |
