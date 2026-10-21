@@ -12,7 +12,8 @@ themes → per-theme gated exponential-decay temporal memory for emerging-issue 
 labels each theme citing record IDs and verbatim quotes → verifier checks every quote → insight
 cards with a "verified" badge.
 
-Full design: [`docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md`](docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md).
+Full design: [`PLANNING/specs/SPEC-001-attributable-theme-tracker.md`](PLANNING/specs/SPEC-001-attributable-theme-tracker.md).
+Implementation plans: [`PLANNING/index.md`](PLANNING/index.md).
 Agent and contributor rules: [`AGENTS.md`](AGENTS.md).
 
 ## Layout
@@ -23,6 +24,7 @@ Agent and contributor rules: [`AGENTS.md`](AGENTS.md).
 | `tests/` | Tests |
 | `scripts/` | Pipeline and utility scripts |
 | `data/` | Local data; raw, cache and processed data are gitignored |
-| `docs/` | Plans, records and research — index in [`docs/README.md`](docs/README.md) |
+| `PLANNING/` | Specs and implementation plans — registry in [`PLANNING/index.md`](PLANNING/index.md) |
+| `docs/` | Records and research — index in [`docs/README.md`](docs/README.md) |
 | `pyproject.toml` | Project metadata and dependencies |
 | `.env.example` | Template for API keys (copy to `.env`) |

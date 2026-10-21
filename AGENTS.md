@@ -5,8 +5,9 @@ public customer text, clusters it into themes, flags emerging issues over time, 
 label each theme with cited record IDs and verbatim quotes that a verifier checks before any
 insight card earns a "verified" badge.
 
-**Design spec:** [`docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md`](docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md).
-Read it before planning or implementing anything.
+**Design spec:** [`PLANNING/specs/SPEC-001-attributable-theme-tracker.md`](PLANNING/specs/SPEC-001-attributable-theme-tracker.md).
+Read it before planning or implementing anything. Implementation plans and their status are
+registered in [`PLANNING/index.md`](PLANNING/index.md).
 
 ## Hackathon rule caution
 
@@ -30,18 +31,22 @@ contracts (`src/knowledge/egks/contracts.py`: `EvidenceRecord`, `TrustBreakdown`
 
 ## Planning documents
 
-All planning docs live under `docs/`. Nothing but `README.md`, `AGENTS.md` and `CLAUDE.md`
-belongs at the repo root (plus tooling files such as `pyproject.toml`).
+Specs and implementation plans live under `PLANNING/`, managed by the `/docs-plans` skill; other
+docs live under `docs/`. Nothing but `README.md`, `AGENTS.md` and `CLAUDE.md` belongs at the repo
+root (plus tooling files such as `pyproject.toml`, and the `PLANNING/` folder).
 
 | Directory | Contents |
 |---|---|
-| `docs/plans/active/` | **The live plans.** Plan from these. The spec lives here. |
-| `docs/plans/superseded/` | **Obsolete.** Every file carries a `> **SUPERSEDED**` header naming its replacement. Do not plan from these. |
+| `PLANNING/index.md` | **The registry.** One row per spec/plan with its id and status. Check it first. |
+| `PLANNING/specs/` | Design authority (`SPEC-nnn`). Status `DRAFT` or `LIVE` only. |
+| `PLANNING/plans/` | Unfinished implementation plans (`PLAN-nnn`). Status `DRAFT` or `LIVE` only; execute only `LIVE` ones. |
+| `PLANNING/archive/` | `COMPLETED`, `SUPERSEDED` or `CANCELLED` specs and plans. Do not plan from these. |
+| `docs/plans/` | Inbox for `gitnexus-plan` generated plans only; never put hand-written plans here. |
 | `docs/records/` | Execution records and decisions — what happened, not what will happen. |
 | `docs/research/` | Research notes and findings (hackathon intel, dataset notes). |
 
-When a plan is replaced, move it to `docs/plans/superseded/` and add the header; do not delete
-it. Index: `docs/README.md`.
+Never copy a spec or plan; move it, and change its status with `/docs-plans status`. Never
+delete one: `CANCELLED` + archive is the strongest action. Index of `docs/`: `docs/README.md`.
 
 ## Stack
 

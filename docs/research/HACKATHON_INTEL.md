@@ -30,6 +30,6 @@
 ## Implications (inference)
 
 - An attributable theme tracker on public data covers theme discovery, emerging issues and
-  trustworthy AI at once; see `docs/plans/active/UNWRAPATHON_PROTOTYPE_SPEC.md`.
+  trustworthy AI at once; see `PLANNING/specs/SPEC-001-attributable-theme-tracker.md`.
 - A React + TypeScript frontend would match Unwrap's own stack.
 - Re-check the official rules on pre-written code before the event (see `AGENTS.md`).
