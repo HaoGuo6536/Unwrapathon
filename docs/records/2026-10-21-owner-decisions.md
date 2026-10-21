@@ -63,3 +63,16 @@ From the batched review page (`docs/records/2026-10-21-owner-review.md`), answer
 | R4 | E3 is **accepted as failed** (item 7, option a) | Documented. PLAN-006 §8 item 2 and PLAN-013 §8 item 1 close as failed, and PLAN-006 is archived |
 | R5 | E8: **new boundary features or a stronger model** (item 8, option 3) | A new PLAN-012 change (16) with its own pre-registered CV round. The 0.7 bar is unchanged; the one-time test scoring follows the rebuild and retrain |
 
+## Owner review answers, second batch (2026-10-21)
+
+Answered in-session on 2026-10-21 (review items 9 and 10, plus two questions from the owner).
+
+| # | Decision | Effect |
+|---|---|---|
+| R6 | Round 0 gets the **stronger guard** (item 9): a cluster that HDBSCAN rejects only because it exceeds the 10% cap, and that has no selected descendant, is kept as a cluster | S5.1 is amended again. E2 re-runs (the blob test should return to 8/8) and E9 re-runs on both datasets. If Spotify's round-0 themes change, pass 1 is rebuilt and relabelled |
+| R7 | Splitter: **align the teacher, widen the data, retrain** (item 10). The owner wants reviews with several points handled, not avoided | (a) Diagnostic: compare the Gemini teacher with the free Nous Portal models and a fresh Gemini run on 100 TRAIN reviews (owner request, in-session). (b) Rewrite the teacher guideline so cuts follow an explicit rule, chosen by agreement on TRAIN only. (c) Pull reviews from more Google Play apps and a range of Steam games, one raw cache per app. (d) Build teacher set v2 across sources, with its own frozen TRAIN/TEST partition, annotated in batched, cached calls. (e) Retrain the splitter on change 16's infrastructure and score TEST once. The E8 bars are unchanged |
+| R8 | **Duplicate themes are a priority** (owner question with item 9). They are not yet fixed: on the rebuilt `spotify_90d`, ads/Premium variants span about 6 topic groups, against E7's bar of ≤ 2 | New PLAN-012 change 17 targets E7's real-data bar before the owner signs off the group list |
+
+Answers given in-session:
+- **More than two segments.** The splitter is not limited to two segments. It scores every word gap and may cut at any number of them, suppressing cuts within two words of a stronger one. Each piece becomes its own block (`record_id:ordinal`, exact offsets).
+- **Reviews with several points.** Each piece is embedded and clustered on its own, so one review can count toward several themes. Change 11 then requires each quote to come from the theme's own piece.
