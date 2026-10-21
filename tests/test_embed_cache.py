@@ -15,7 +15,8 @@ from unwrapathon.config import Settings
 from unwrapathon.contracts import EvidenceRecord
 from unwrapathon.embed import stage
 from unwrapathon.embed.cache import EmbeddingCache
-from unwrapathon.embed.model import Embedder
+from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+from unwrapathon.embed.stage import round_embeddings
 from unwrapathon.ingest.stage import run_stage as ingest_stage
 from unwrapathon.io import read_jsonl, write_bytes_atomic
 from unwrapathon.log import drain_fallbacks
@@ -72,7 +73,8 @@ def test_second_run_zero_encodes(fake_stage):
     assert json.loads((fake_stage / "embed_stats.json").read_text(encoding="utf-8")) == second
     assert set(second) == {"model_used", "dim", "n_blocks", "n_records", "new_vectors", "cache_hits",
                            "blocks_per_s", "near_duplicates", "knn_edges", "mean_degree",
-                           "isolated_blocks", "fallbacks"}
+                           "isolated_blocks", "fallbacks", "encoding_scheme", "embedding_grid",
+                           "embedding_sha256"}
 
 
 def test_single_block_record_shares_vector(fake_stage):
@@ -90,7 +92,8 @@ def test_single_block_record_shares_vector(fake_stage):
             assert FakeEmbedder.encoded.count(record.content) == 1
         offset += len(record.blocks)
     assert stats["new_vectors"] == len(set(FakeEmbedder.encoded))
-    np.testing.assert_allclose(np.linalg.norm(record_emb, axis=1), 1, atol=1e-5)
+    expected = round_embeddings(FakeEmbedder().encode([r.content for r in records]), Settings().embedding_grid)
+    np.testing.assert_array_equal(record_emb, expected)
 
 
 def test_blocks_per_s_counts_only_new_blocks(fake_stage, monkeypatch):
@@ -108,12 +111,35 @@ def test_blocks_per_s_counts_only_new_blocks(fake_stage, monkeypatch):
 def test_model_slug_windows_safe():
     name = "vendor/model:revision"
     cache = EmbeddingCache(name)
-    assert cache.directory.name == "vendor_model_revision-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+    assert cache.directory.name == ("vendor_model_revision-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+                                    + "--" + ENCODING_SCHEME + "-"
+                                    + hashlib.sha256(ENCODING_SCHEME.encode()).hexdigest()[:8])
     assert "/" not in cache.directory.name and ":" not in cache.directory.name
 
 
 def test_model_slugs_do_not_collide():
     assert EmbeddingCache("a/b").directory != EmbeddingCache("a__b").directory
+
+
+def test_encoding_schemes_and_legacy_cache_never_mix():
+    embedder = FakeEmbedder()
+    model = embedder.model_name
+    legacy = cache_dir("embeddings") / ("fake_model-" + hashlib.sha256(model.encode()).hexdigest()[:8])
+    legacy.mkdir(parents=True)
+    (legacy / "cache.npz").write_bytes(b"legacy must stay untouched")
+    canonical = EmbeddingCache(model)
+    canonical.get_or_encode(["alpha"], embedder)
+    assert canonical.new_vectors == 1
+    assert (legacy / "cache.npz").read_bytes() == b"legacy must stay untouched"
+    embedder.encoding_scheme = "other/scheme"
+    other = EmbeddingCache(model, encoding_scheme=embedder.encoding_scheme)
+    other.get_or_encode(["alpha"], embedder)
+    assert other.new_vectors == 1 and other.directory != canonical.directory
+    assert other.directory != EmbeddingCache(model, encoding_scheme="other_scheme").directory
+    # A reused object must switch schemes before trusting a warm hit.
+    canonical.get_or_encode(["alpha"], embedder)
+    assert canonical.directory == other.directory
+    assert canonical.encoding_scheme == embedder.encoding_scheme
 
 
 def test_cache_reopen_order_and_model_separation():
@@ -375,7 +401,7 @@ def test_lazy_model_load_and_encode_options(monkeypatch):
     assert embedder.encode(["text"]).dtype == np.float32
     assert loaded == [(Settings().embed_model, "cpu")]
     assert embedder.encode([]).shape == (0, 384) and len(loaded) == 1
-    assert options == [{"batch_size": 12, "normalize_embeddings": True,
+    assert options == [{"batch_size": 1, "normalize_embeddings": True,
                         "convert_to_numpy": True, "show_progress_bar": False}]
     import os
     assert "HF_HUB_OFFLINE" not in os.environ
@@ -560,7 +586,7 @@ def test_one_model_per_run_when_default_fails_mid_cache(monkeypatch):
     fallback = Settings().embed_fallback
     assert stats["model_used"] == fallback and stats["dim"] == 384
     blocks = np.load(processed_dir("sample") / "block_embeddings.npy")
-    np.testing.assert_array_equal(blocks, seeded(fallback, block_texts))
+    np.testing.assert_array_equal(blocks, round_embeddings(seeded(fallback, block_texts), Settings().embedding_grid))
 
 
 def test_stale_lock_break_keeps_new_owner_lock():

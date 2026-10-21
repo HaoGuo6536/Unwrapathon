@@ -84,6 +84,52 @@ def test_invalid_alignment():
         mark_near_duplicates([record("a", 1)], np.empty((0, 384)))
 
 
+@pytest.mark.parametrize("left,right,expected", [
+    ("यह ऐप कई दिनों से ठीक से काम नहीं कर रहा है।", "इस ऐप में बहुत सारे विज्ञापन आते हैं।", False),
+    ("The ads interrupt every song.", "The ads interrupt each song.", True),
+    ("अआ", "Latin", False),
+    ("Latin", "अआ", False),
+    ("aअ", "bआ", True),  # Exactly half non-Latin: the rule says exceeds, not >=.
+    ("aअआ", "Latin", False),
+    ("abअ", "cdआ", True),
+    ("café déjà vu", "naïve résumé", True),
+    ("a\u0301अ", "b\u0301आ", True),  # Combining marks are not letters.
+    ("123 !!!", "456 ???", True),  # No letters has share zero.
+])
+def test_script_rule_filters_both_sides(left, right, expected):
+    records = [record("a", 1), record("b", 2)]
+    records[0].content, records[1].content = left, right
+    vectors = np.array([[1., 0.], [.99, np.sqrt(1 - .99 ** 2)]], dtype=np.float32)
+    assert float(vectors[0] @ vectors[1]) > .97
+    assert mark_near_duplicates(records, vectors) == ({"b": "a"} if expected else {})
+
+
+def test_script_filter_selects_eligible_second_best_and_clears_stale():
+    records = [record("hindi", 1), record("latin", 2), record("later", 3)]
+    records[0].content = "इस ऐप में बहुत सारे विज्ञापन आते हैं।"
+    records[0].near_duplicate_of = "stale"
+    vectors = np.array([[1., 0.], [.99, np.sqrt(1 - .99 ** 2)], [1., 0.]])
+    assert mark_near_duplicates(records, vectors) == {"later": "latin"}
+    assert records[0].near_duplicate_of is None
+
+
+def test_script_threshold_is_configurable():
+    records = [record("a", 1), record("b", 2)]
+    records[0].content = "abअ"
+    assert mark_near_duplicates(records, np.ones((2, 1)), non_latin_max=.3) == {}
+    assert mark_near_duplicates(records, np.ones((2, 1)), non_latin_max=.4) == {"b": "a"}
+    with pytest.raises(ValueError, match="non_latin_max"):
+        mark_near_duplicates(records, np.ones((2, 1)), non_latin_max=1.1)
+
+
+def test_near_dupe_normalises_rounded_or_scaled_rows():
+    records = [record("a", 1), record("b", 2)]
+    vectors = np.array([[.1, 0], [.2, 0]], dtype=np.float32)
+    original = vectors.copy()
+    assert mark_near_duplicates(records, vectors) == {"b": "a"}
+    np.testing.assert_array_equal(vectors, original)
+
+
 @pytest.mark.slow
 def test_paraphrase_marked(monkeypatch):
     settings = Settings()

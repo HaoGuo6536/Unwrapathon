@@ -115,6 +115,8 @@ def test_fixture_regenerates_identically(dataset, tmp_path):
         payload.pop("generated_at")
         for key in ("commit", "commit_dirty"):
             payload["meta"].pop(key)
+        # New optional provenance is absent in the legacy fixture.
+        assert payload["meta"].pop("embedding_sha256", None) is None
     assert generated == stored
 
 
@@ -196,6 +198,27 @@ def test_meta_names_models_used(dataset):
     assert all(value is None for value in meta.timings_s.model_dump().values())
     write_json_atomic(dataset / "pipeline_timings.json", {"embed": .125})
     assert artifact.build_run("fixture").meta.timings_s.embed == .125
+
+
+@pytest.mark.parametrize("embed_hash,themes_hash", [
+    ("a" * 64, "a" * 64), (None, None),
+    ("a" * 64, "b" * 64), ("a" * 64, None), (None, "b" * 64),
+])
+def test_embedding_hash_propagates_or_fails_closed(dataset, embed_hash, themes_hash):
+    for filename, value in (("embed_stats.json", embed_hash), ("themes_meta.json", themes_hash)):
+        payload = json.loads((dataset / filename).read_text(encoding="utf-8"))
+        if value is not None:
+            payload["embedding_sha256"] = value
+        write_json_atomic(dataset / filename, payload)
+    if embed_hash != themes_hash:
+        with pytest.raises(ValueError, match="embedding_sha256 mismatch"):
+            artifact.build_run("fixture")
+    else:
+        run = artifact.build_run("fixture")
+        assert run.meta.embedding_sha256 == embed_hash
+        artifact.write_run(run, dataset / "run.json")
+        assert artifact.RunArtifact.model_validate_json(
+            (dataset / "run.json").read_text(encoding="utf-8")).meta.embedding_sha256 == embed_hash
 
 
 def test_fallbacks_union_across_stats_files(dataset):

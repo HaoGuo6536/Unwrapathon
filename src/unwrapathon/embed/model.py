@@ -5,8 +5,12 @@ import numpy as np
 from unwrapathon.config import Settings
 from unwrapathon.log import get_logger, log_fallback
 
+ENCODING_SCHEME = "single_text_v1"
+
 
 class Embedder:
+    encoding_scheme = ENCODING_SCHEME
+
     def __init__(
         self, model_name: str | None = None,
         fallback: str | None = None, batch_size: int = 64,
@@ -46,6 +50,9 @@ class Embedder:
         if not texts:
             return np.empty((0, self.dim), dtype=np.float32)
         return np.asarray(self._model.encode(
-            texts, batch_size=self.batch_size, normalize_embeddings=True,
+            # batch_size stays accepted for compatibility, but cannot affect vectors.
+            # Measured bitwise equal to separate encode([text]) calls; even exact
+            # token-length buckets with larger batches failed that check.
+            texts, batch_size=1, normalize_embeddings=True,
             convert_to_numpy=True, show_progress_bar=False,
         ), dtype=np.float32)

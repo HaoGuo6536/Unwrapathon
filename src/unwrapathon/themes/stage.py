@@ -1,11 +1,13 @@
 """S5 file stage; records and embedding artifacts are read-only inputs."""
 
+import json
 from time import perf_counter
 
 import numpy as np
 
 from unwrapathon.config import SEED, Settings
 from unwrapathon.contracts import EvidenceRecord, Theme
+from unwrapathon.embed.stage import embedding_sha256
 from unwrapathon.graph.export import load_graph
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.log import drain_fallbacks, get_logger
@@ -28,6 +30,11 @@ def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan") ->
     mapping = block_records(records)
     if len(ids) != len(emb) or len(set(ids)) != len(ids) or set(ids) != set(mapping):
         raise ValueError("Block ids, embeddings and records are not row-aligned")
+    stats_path = directory / "embed_stats.json"
+    embed_stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.exists() else {}
+    source_hash = embed_stats.get("embedding_sha256")
+    if source_hash is not None and source_hash != embedding_sha256(emb, ids):
+        raise ValueError("embedding_sha256 mismatch: embed stats and theme inputs")
     graph = None
     if (directory / "knn.npz").exists():
         graph, graph_ids = load_graph(dataset)
@@ -40,7 +47,7 @@ def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan") ->
     emb = emb[order]
     if graph is not None:
         graph = graph[order][:, order].tocsr()
-    meta = {}
+    meta = {"embedding_sha256": source_hash}
     start = perf_counter()
     if round0 == "labelprop":
         if graph is None:

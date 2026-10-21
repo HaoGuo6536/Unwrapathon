@@ -88,7 +88,10 @@ def test_random_graph_equals_brute_force_reference(mutual, chunk):
     vectors = np.random.default_rng(2026).normal(size=(300, 16)).astype(np.float32)
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
     k, min_sim = 5, 0.5
-    similarities = vectors @ vectors.T
+    # Production re-normalises every row (stored rows are rounded, not unit length), so the
+    # reference does too; that moves already-unit float32 rows by ~1 ulp.
+    unit = vectors / np.linalg.norm(vectors, axis=1, keepdims=True)
+    similarities = unit @ unit.T
     directed = np.zeros((len(vectors), len(vectors)), dtype=np.float32)
     for i in range(len(vectors)):
         neighbours = sorted(

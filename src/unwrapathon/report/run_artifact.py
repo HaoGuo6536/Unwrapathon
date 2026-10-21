@@ -47,6 +47,7 @@ class RunMeta(BaseModel):
     commit: str
     commit_dirty: bool | None
     embedding_model: str | None
+    embedding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     round0_path: str | None
     hdbscan_impl: str | None
     gate_source: str | None
@@ -166,6 +167,9 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
             "ingest_stats.json", "embed_stats.json", "themes_meta.json", "temporal.json", "label_stats.json",
         )
     ]
+    source_hash = embed.get("embedding_sha256")
+    if source_hash != clustering.get("embedding_sha256"):
+        raise ValueError("embedding_sha256 mismatch between embed and themes stages")
     attempts: dict[str, list[LabelAttempt]] = {}
     if (directory / "labels.jsonl").exists():
         for attempt in read_jsonl(directory / "labels.jsonl", LabelAttempt):
@@ -215,6 +219,7 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
     commit, dirty = _git_state()
     meta = RunMeta(
         commit=commit, commit_dirty=dirty, embedding_model=embed.get("model_used"),
+        embedding_sha256=source_hash,
         round0_path=clustering.get("round0_path"), hdbscan_impl=clustering.get("hdbscan_impl"),
         gate_source=temporal_meta.get("gate_source"),
         label_models_served=sorted(label["models_served"]) if "models_served" in label else None,

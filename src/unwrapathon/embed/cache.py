@@ -10,7 +10,7 @@ from zipfile import BadZipFile
 
 import numpy as np
 
-from unwrapathon.embed.model import Embedder
+from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
 from unwrapathon.io import _replace, write_bytes_atomic
 from unwrapathon.log import get_logger, log_fallback
 from unwrapathon.paths import cache_dir
@@ -23,10 +23,15 @@ def text_key(text: str) -> str:
 
 
 class EmbeddingCache:
-    def __init__(self, model_name: str) -> None:
+    def __init__(self, model_name: str, *, encoding_scheme: str = ENCODING_SCHEME) -> None:
         self.model_name = model_name
+        if not encoding_scheme:
+            raise ValueError("encoding_scheme must not be empty")
+        self.encoding_scheme = encoding_scheme
         slug = re.sub(r"[^A-Za-z0-9._-]", "_", model_name)
         slug += "-" + hashlib.sha256(model_name.encode()).hexdigest()[:8]
+        scheme_slug = re.sub(r"[^A-Za-z0-9._-]", "_", encoding_scheme)
+        slug += "--" + scheme_slug + "-" + hashlib.sha256(encoding_scheme.encode()).hexdigest()[:8]
         self.directory = cache_dir("embeddings") / slug
         self.path = self.directory / "cache.npz"
         self.new_vectors = 0
@@ -112,10 +117,11 @@ class EmbeddingCache:
     def has_all(self, keys: list[str]) -> bool:
         return all(key in self.rows for key in keys)
 
-    def _use_model(self, model_name: str) -> None:
-        if model_name != self.model_name:
-            actual = EmbeddingCache(model_name)
+    def _use_model(self, model_name: str, encoding_scheme: str) -> None:
+        if model_name != self.model_name or encoding_scheme != self.encoding_scheme:
+            actual = EmbeddingCache(model_name, encoding_scheme=encoding_scheme)
             self.model_name = actual.model_name
+            self.encoding_scheme = actual.encoding_scheme
             self.directory, self.path, self.rows = actual.directory, actual.path, actual.rows
 
     def _merge_write(self, additions: dict[str, np.ndarray]) -> None:
@@ -140,12 +146,13 @@ class EmbeddingCache:
             raise ValueError("hashes and texts must be row-aligned")
         if any(re.fullmatch(r"[0-9a-f]{64}", key) is None for key in keys):
             raise ValueError("hashes must be sha256 hex digests")
-        self._use_model(embedder.model_name)
+        scheme = getattr(embedder, "encoding_scheme", ENCODING_SCHEME)
+        self._use_model(embedder.model_name, scheme)
         if any(key not in self.rows for key in keys):
             # Loading may switch to fallback. Never mix model namespaces, and
             # re-check misses in that namespace before encoding any text.
             embedder.load()
-            self._use_model(embedder.model_name)
+            self._use_model(embedder.model_name, scheme)
         missing = {}
         for key, text in zip(keys, texts):
             if key not in self.rows and key not in missing:

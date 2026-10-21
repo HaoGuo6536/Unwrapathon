@@ -8,7 +8,7 @@ def knn_graph(
     emb: np.ndarray, k: int = 15, min_sim: float = 0.5,
     mutual: bool = False, chunk: int = 1024,
 ) -> csr_matrix:
-    """Build a symmetric weighted graph over L2-normalised embedding rows."""
+    """Build a symmetric cosine graph, normalising even rounded source rows."""
     vectors = np.asarray(emb, dtype=np.float32)
     if vectors.ndim != 2 or not np.isfinite(vectors).all():
         raise ValueError("emb must be a finite two-dimensional array")
@@ -16,6 +16,8 @@ def knn_graph(
         raise ValueError("k must be non-negative and chunk must be positive")
     if not np.isfinite(min_sim) or not -1 <= min_sim <= 1:
         raise ValueError("min_sim must be a cosine in [-1, 1]")
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    vectors = np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 0)
     n = len(vectors)
     count = min(k, max(0, n - 1))
     if count == 0:
