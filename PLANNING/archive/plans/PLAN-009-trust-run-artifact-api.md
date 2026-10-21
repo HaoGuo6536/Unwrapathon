@@ -2,22 +2,22 @@
 id: PLAN-009
 type: plan
 title: One pipeline run writes run.json and FastAPI serves it offline
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
-updated: 2026-10-20
+updated: 2026-10-21
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 52dfb0e, ad17421; docs/records/2026-10-21-eval-e6-end-to-end.md
+archived: 2026-10-21
 ---
 
 # PLAN-009 — One pipeline run writes run.json and FastAPI serves it offline
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S9, the S10 backend read endpoints (`/ask` is PLAN-010), the API (application programming interface) row of §3.2, the §3.4 offline-API constraint, and populates D6 (type from PLAN-001); evaluation bar E6. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S9, the S10 backend read endpoints (`/ask` is PLAN-010), the API (application programming interface) row of §3.2, the §3.4 offline-API constraint, and populates D6 (type from PLAN-001); evaluation bar E6. Direction linkage n/a. See [../index.md](../../index.md).
 
 ## 1. Objective
 

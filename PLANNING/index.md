@@ -14,7 +14,6 @@ PLAN-011 sequences the whole build around the event.
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-21 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-006 | plan | Per-theme gated memory flags emerging and fading themes | LIVE | 2026-10-20 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-006-temporal-gated-memory.md |
-| PLAN-009 | plan | One pipeline run writes run.json and FastAPI serves it offline | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-009-trust-run-artifact-api.md |
 | PLAN-010 | plan | Judges browse verified insight cards and ask questions | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-010-insight-card-frontend.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
 
@@ -29,3 +28,4 @@ PLAN-011 sequences the whole build around the event.
 | PLAN-004 | plan | Blocks are embedded, near-duplicates marked, and a kNN graph built | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `9bc8308` (code), `fe2ffad`; E1 PASS ([record](../docs/records/2026-10-21-eval-e1-dedupe.md)) | archive/plans/PLAN-004-embeddings-and-knn-graph.md |
 | PLAN-005 | plan | Blocks consolidate into stable, hierarchical themes | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `149b029` (code), `fbc2e82`; E2 PASS with a post-hoc centred threshold ([record](../docs/records/2026-10-21-eval-e2-clustering.md)) | archive/plans/PLAN-005-theme-consolidation.md |
 | PLAN-008 | plan | Themes get LLM labels that pass verification after one retry | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `2365aad` (code), `e5e1489`; E5 PASS, 100% VERIFIED ([record](../docs/records/2026-10-21-eval-e5-labelling.md)) | archive/plans/PLAN-008-llm-theme-labelling.md |
+| PLAN-009 | plan | One pipeline run writes run.json and FastAPI serves it offline | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `52dfb0e` (code), `ad17421`; E6 PASS, 36.7 s for 19,923 blocks ([record](../docs/records/2026-10-21-eval-e6-end-to-end.md)) | archive/plans/PLAN-009-trust-run-artifact-api.md |

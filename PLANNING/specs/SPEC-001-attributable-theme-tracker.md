@@ -557,7 +557,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-006 — LIVE — [plans/PLAN-006-temporal-gated-memory.md](../plans/PLAN-006-temporal-gated-memory.md)
 - PLAN-007 — COMPLETED 2026-10-21 — [archive/plans/PLAN-007-citation-verifier.md](../archive/plans/PLAN-007-citation-verifier.md)
 - PLAN-008 — COMPLETED 2026-10-21 — [archive/plans/PLAN-008-llm-theme-labelling.md](../archive/plans/PLAN-008-llm-theme-labelling.md)
-- PLAN-009 — LIVE — [plans/PLAN-009-trust-run-artifact-api.md](../plans/PLAN-009-trust-run-artifact-api.md)
+- PLAN-009 — COMPLETED 2026-10-21 — [archive/plans/PLAN-009-trust-run-artifact-api.md](../archive/plans/PLAN-009-trust-run-artifact-api.md)
 - PLAN-010 — LIVE — [plans/PLAN-010-insight-card-frontend.md](../plans/PLAN-010-insight-card-frontend.md)
 - PLAN-011 — LIVE — [plans/PLAN-011-event-build-and-demo.md](../plans/PLAN-011-event-build-and-demo.md)
 
