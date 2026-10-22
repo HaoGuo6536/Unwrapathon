@@ -10,7 +10,7 @@ export function Emerging({ meta }: { meta: RunMeta | null }) {
   const themes = result.data?.themes
   return <section aria-labelledby="emerging-heading">
     <div className="page-heading"><p className="eyebrow">Newly rising</p><h1 id="emerging-heading">Emerging</h1>
-      <p className="muted">Ranked by emergence score e, not size. The badge reports (e + 1)× baseline.</p></div>
+      <p className="muted">Themes whose current-bucket share has outrun their decayed baseline, ranked by emergence score e rather than size. The badge reports (e + 1)× baseline.</p></div>
     <LoadState {...result} />
     {themes?.length === 0 && <p className="empty-state">No theme met the Emerging rule.</p>}
     <div className="card-list">{themes?.map((theme) => <InsightCard key={theme.theme_id} insight={theme} meta={result.data?.meta ?? meta} />)}</div>

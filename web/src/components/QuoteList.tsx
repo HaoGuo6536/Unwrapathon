@@ -1,7 +1,17 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, getRecord, isAbortError } from '../api/client'
 import type { Citation, RecordDetail, ThemeLabel, VerificationResult } from '../api/types'
+import { Icon } from './Icon'
 
+// Plain-language glosses for the verifier's failure codes (SPEC-001 S8). The code itself
+// is always shown; unknown codes are shown without a gloss, never dropped.
+const glosses: Record<string, string> = {
+  QUOTE_NOT_VERBATIM: 'Not a verbatim substring of the cited record',
+  ID_NOT_IN_THEME: 'The cited record is not a member of this theme',
+  ID_UNKNOWN: 'No record has this ID',
+  QUOTE_TOO_SHORT: 'Shorter than the minimum quote length',
+  OUTSIDE_MEMBER_SPAN: 'Outside the span of the record that belongs to this theme',
+}
 function safeSource(uri: string): string | undefined {
   try {
     const parsed = new URL(uri)
@@ -21,18 +31,19 @@ function Quote({ citation, mark, reason }: { citation: Citation; mark: string; r
   }, [citation.record_id, retry])
   const source = record && safeSource(record.source_uri)
   return <li className={`quote ${reason ? 'quote-failed' : ''}`}>
-    <span className="quote-mark">{mark}</span>
+    <span className="quote-mark">{reason ? <Icon name="x-circle" /> : mark === '✓ verified' ? null : <Icon name="dot" />}{mark}</span>
     <blockquote>{citation.quote}</blockquote>
-    {reason && <p className="failure-reason">{reason}</p>}
+    {reason && <p className="failure-reason"><code>{reason}</code>{glosses[reason] && <span>{glosses[reason]}</span>}</p>}
     <div className="quote-actions">
       {source ? <a href={source} target="_blank" rel="noopener noreferrer">Source ↗</a> :
         <span className="muted">{record ? 'Source link unavailable' : error ? 'Record unavailable' : 'Loading source…'}</span>}
-      <button type="button" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide record' : 'Show record'}</button>
+      <button type="button" className="btn-sm" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide record' : 'Show record'}</button>
     </div>
     {shown && <div className="record-panel">
-      <p className="record-id">Record: {citation.record_id}</p>
-      {error ? <><p role="alert">{error}</p><button onClick={() => setRetry(retry + 1)}>Retry record</button></> :
-        record ? <><p>{record.source_type} · {new Date(record.timestamp_source * 1000).toISOString()}</p><p className="raw-text">{record.content_raw}</p></> : <p role="status">Loading record…</p>}
+      <p className="record-id">Record: <code>{citation.record_id}</code></p>
+      {error ? <><p role="alert" className="error">{error}</p><button className="btn-sm" onClick={() => setRetry(retry + 1)}>Retry record</button></> :
+        record ? <><p className="record-meta"><span className="chip">{record.source_type}</span><span>{new Date(record.timestamp_source * 1000).toISOString()}</span></p>
+          <p className="raw-text">{record.content_raw}</p></> : <p role="status">Loading record…</p>}
     </div>}
   </li>
 }
@@ -49,6 +60,6 @@ export function QuoteList({ label, verification }: { label: ThemeLabel | null; v
       {remaining.map((citation, i) => <Quote key={`citation-${i}`} citation={citation} mark={mark} />)}
       {failures.map((failure, i) => <Quote key={`failure-${i}`} citation={failure} mark="failed" reason={failure.reason} />)}
     </ol>
-    {!label.citations.length && !failures.length && <p>No citations supplied.</p>}
+    {!label.citations.length && !failures.length && <p className="muted">No citations supplied.</p>}
   </section>
 }

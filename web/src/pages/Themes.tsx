@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { ApiError, getTopics } from '../api/client'
 import type { RunMeta, Theme } from '../api/types'
 import { useResource } from '../hooks/useResource'
+import { Icon } from '../components/Icon'
 import { InsightCard } from '../components/InsightCard'
 import { TopicList } from '../components/TopicList'
 import { LoadState } from '../components/LoadState'
@@ -17,9 +18,9 @@ export function Themes({ themes, meta, onFallback }: { themes: Theme[]; meta: Ru
   const topics = result.data?.topics
   return <section aria-labelledby="themes-heading">
     <div className="page-heading"><p className="eyebrow">The conversation, organised</p><h1 id="themes-heading">Topics</h1>
-      <p className="muted">Open a topic to explore its themes and original evidence. Failures stay visible.</p></div>
+      <p className="muted">Each topic groups related themes. Open one to read its themes and the original evidence behind every claim; failed checks stay visible.</p></div>
     <LoadState {...result} />
-    {fallback && <><p className="notice">Topics unavailable: showing themes in softmax readout order.</p>
+    {fallback && <><p className="notice"><Icon name="info" />Topics unavailable: showing themes in softmax readout order.</p>
       <div className="card-list">{themes.map((theme) => <InsightCard key={theme.theme_id} insight={theme} meta={meta} />)}</div>
       {!themes.length && <p className="empty-state">No themes in this run.</p>}</>}
     {topics && <TopicList topics={topics} themes={themes} meta={result.data?.meta ?? meta} />}

@@ -10,15 +10,15 @@ export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) 
   const load = useCallback((signal: AbortSignal) => getTheme(id, signal), [id])
   const result = useResource(load)
   return <section aria-label="Theme detail">
-    <div className="page-heading"><a href="#/topics">← All topics</a><h1>Theme detail</h1></div>
+    <div className="page-heading"><a className="back-link" href="#/topics">← All topics</a><h1>Theme detail</h1>
+      {result.data?.parent_theme_id && <p className="muted"><a href={`#/themes/${encodeURIComponent(result.data.parent_theme_id)}`}>↑ Parent theme</a></p>}</div>
     <LoadState {...result} />
     {result.data && <>
-      {result.data.parent_theme_id && <p><a href={`#/themes/${encodeURIComponent(result.data.parent_theme_id)}`}>↑ Parent theme</a></p>}
       <InsightCard insight={result.data} meta={meta} detail />
       {result.data.drift?.shifting && !!result.data.drift.quotes?.length && <section aria-label="Why Shifting">
         <h2 className="section-title">Why Shifting</h2>
-        <p>{shiftingText(result.data.drift, meta)}. Synthetic-calibrated threshold; exploratory signal, not verified semantic change.</p>
-        {result.data.drift.quotes.map((item) => <figure key={item.block_id}>
+        <p className="drift-note">{shiftingText(result.data.drift, meta)}. Synthetic-calibrated threshold; exploratory signal, not verified semantic change.</p>
+        {result.data.drift.quotes.map((item) => <figure className="drift-quote" key={item.block_id}>
           <blockquote className="raw-text">{item.quote}</blockquote>
           <figcaption>Record: {item.record_id} · Block: {item.block_id}</figcaption>
         </figure>)}

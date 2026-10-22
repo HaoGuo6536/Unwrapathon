@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getThemes } from '../api/client'
 import { useResource } from '../hooks/useResource'
 import { AskBox } from '../components/AskBox'
+import { Icon } from '../components/Icon'
 import { LoadState } from '../components/LoadState'
 import { Themes } from './Themes'
 import { Emerging } from './Emerging'
@@ -36,10 +37,10 @@ export default function Shell() {
       document.getElementById('main')?.focus()
     }}>Skip to content</a>
     <header className="site-header">
-      <a href="#/topics" className="brand">Unwrapathon <span>attributable themes</span></a>
+      <a href="#/topics" className="brand"><span className="brand-mark"><Icon name="quote" size={18} /></span><span>Unwrapathon <span className="brand-sub">Attributable themes</span></span></a>
       <p className="dataset">Dataset: <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>
     </header>
-    <nav aria-label="Main navigation">
+    <nav className="site-nav" aria-label="Main navigation">
       <a href="#/topics" aria-current={route.path === '/topics' ? 'page' : undefined}>Topics</a>
       <a href="#/emerging" aria-current={route.path === '/emerging' ? 'page' : undefined}>Emerging</a>
     </nav>
@@ -49,7 +50,7 @@ export default function Shell() {
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} onFallback={onFallback} />}
         {route.path === '/emerging' && <Emerging meta={meta} />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
-        {route.path === '/not-found' && <section><h1>Page not found</h1><a href="#/topics">Return to topics</a></section>}
+        {route.path === '/not-found' && <section className="page-heading"><h1>Page not found</h1><p className="muted">That address does not match a topic, theme or tab.</p><a className="back-link" href="#/topics">← Return to topics</a></section>}
       </>}
       <AskBox meta={meta} />
     </main>
@@ -57,7 +58,7 @@ export default function Shell() {
       <p><strong>UI: React</strong> · Mechanical citation checks, not model claims.</p>
       <p>Embedding model: {meta?.embedding_model ?? 'unavailable'} · Label models: {meta?.label_models_served?.join(', ') || 'unavailable'} · Gate: {meta?.gate_source ?? 'unavailable'}</p>
       <p>Fallbacks:</p>
-      {fallbacks.length ? <ul>{fallbacks.map((item) => <li key={item}>{item}</li>)}</ul> : <p>{meta ? 'None' : 'Metadata unavailable'}</p>}
+      {fallbacks.length ? <ul className="fallback-list">{fallbacks.map((item) => <li key={item}>{item}</li>)}</ul> : <p>{meta ? 'None' : 'Metadata unavailable'}</p>}
     </footer>
   </div>
 }

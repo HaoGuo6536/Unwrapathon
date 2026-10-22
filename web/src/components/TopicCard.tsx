@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react'
 import { getTheme } from '../api/client'
 import type { RunMeta, Theme, Topic } from '../api/types'
 import { useResource } from '../hooks/useResource'
+import { Icon } from './Icon'
 import { InsightCard } from './InsightCard'
 import { LoadState } from './LoadState'
 
@@ -22,7 +23,7 @@ export function TopicCard({ topic, themes, meta }: { topic: Topic; themes: Theme
   return <section className="topic-card">
     <InsightCard insight={topic} meta={meta} kind="Topic" />
     <details className="member-disclosure" onToggle={(event) => { if (event.currentTarget.open) setOpened(true) }}>
-      <summary>{topic.theme_ids.length} member {topic.theme_ids.length === 1 ? 'theme' : 'themes'} · open cards</summary>
+      <summary><Icon name="chevron" />{topic.theme_ids.length} member {topic.theme_ids.length === 1 ? 'theme' : 'themes'} · open cards</summary>
       {opened && <Members topic={topic} themes={themes} meta={meta} />}
     </details>
   </section>

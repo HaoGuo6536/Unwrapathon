@@ -40,14 +40,19 @@ override is supported.
   in a new tab with noopener noreferrer. Show record exposes the original text,
   timestamp, ID, and retrieval errors; failed requests can be retried.
 - Emerging reports (e + 1) times baseline; strength is a zero-based inline SVG
-  of state.s with the latest value in its accessible title.
+  of state.s, with the latest value shown beside it ("latest strength") and in its
+  accessible title. Stateless topics chart records per bucket with the "latest bucket"
+  count. A pass/fail meter beside the verifier's explanation repeats its n/m passed
+  counts; only VERIFIED cards draw the passed part green.
 - Trust formulas and label are server-provided (default: heuristic and hand-set), visible
   on hover, keyboard focus, or disclosure activation. Confidence is explicitly
   a model self-report. Optional drift.shifting shows a Shifting tag.
 - /ask uses the same InsightCard and S8 treatment, including failed or missing
   answers, cache/live source, HTTP 503 errors, and 422 validation messages.
-- Plain CSS supports 360px through desktop and system light/dark preference.
-  No external fonts, chart/router libraries, analytics, or runtime CDN requests.
+- Plain CSS (design tokens as custom properties at the top of src/styles.css) supports
+  360px through desktop and system light/dark preference, with reduced-motion honoured.
+  Inter is bundled from @fontsource-variable/inter; no chart/router libraries, analytics,
+  or runtime CDN requests.
 
 ## Verification
 

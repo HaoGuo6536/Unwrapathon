@@ -32,23 +32,23 @@ export function AskBox({ meta }: { meta: RunMeta | null }) {
     } finally { if (!controller.signal.aborted) setBusy(false) }
   }
   return <section className="ask-box" aria-labelledby="ask-heading">
-    <p className="eyebrow">Ask the evidence</p>
-    <h2 id="ask-heading">What do you want to understand?</h2>
-    <p className="muted">Answers use the same citation checks. Rehearsed questions work offline.</p>
+    <p className="eyebrow">Question box</p>
+    <h2 id="ask-heading">Ask the evidence</h2>
+    <p className="muted">Answers draw only on records behind passing citations, and their quotes go through the same verifier. Rehearsed questions work offline.</p>
     <form onSubmit={submit}>
       <label htmlFor="question">Your question</label>
       <div className="ask-controls"><input id="question" value={question} maxLength={500} required disabled={busy}
         onChange={(event) => setQuestion(event.target.value)} placeholder="What changed this week?" />
-        <button type="submit" disabled={busy}>{busy ? 'Checking evidence…' : 'Ask'}</button></div>
+        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Checking evidence…' : 'Ask'}</button></div>
     </form>
     {busy && <p role="status">Waiting for the answer…</p>}
     {error && <p role="alert" className="error">{error}</p>}
     <div className="ask-answer" aria-live="polite">{answer && <>
-      <p>Source: <strong>{answer.source}</strong> · {answer.question}</p>
+      <p className="answer-meta"><span className="chip">Source: <strong>{answer.source}</strong></span><span>{answer.question}</span></p>
       {answer.window && <p className="muted">Window: {String(answer.window.label ?? 'filtered')}</p>}
       {answer.error && answer.label && <p className="error">{answer.error}</p>}
       <InsightCard insight={answer} meta={meta} />
-      {!!answer.theme_ids.length && <p>Related themes: {answer.theme_ids.map((id) => <a className="related-link" key={id} href={`#/themes/${encodeURIComponent(id)}`}>{id}</a>)}</p>}
+      {!!answer.theme_ids.length && <p className="related">Related themes: {answer.theme_ids.map((id) => <a className="related-link" key={id} href={`#/themes/${encodeURIComponent(id)}`}>{id}</a>)}</p>}
     </>}</div>
   </section>
 }
