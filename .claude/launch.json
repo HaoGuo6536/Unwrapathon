@@ -18,6 +18,12 @@
       "runtimeExecutable": "npm.cmd",
       "runtimeArgs": ["--prefix", "web", "run", "dev"],
       "port": 5173
+    },
+    {
+      "name": "streamlit",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "streamlit", "run", "scripts/streamlit_app.py", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false", "--", "--api", "http://127.0.0.1:8000"],
+      "port": 8501
     }
   ]
 }
