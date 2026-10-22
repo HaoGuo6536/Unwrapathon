@@ -89,12 +89,24 @@ def test_size_cap_variant_matches_production_and_uncapped_stays_isolated(monkeyp
         def fit_transform(self, emb):
             return emb
 
+    class StubTree:
+        # One root with point children only: nothing for the R6 cap guard to rescue.
+        def to_numpy(self):
+            rows = [(100, i, 1.0, 1) for i in range(100)]
+            return np.array(rows, dtype=[("parent", np.intp), ("child", np.intp),
+                                         ("lambda_val", float), ("child_size", np.intp)])
+
+        def _select_clusters(self):
+            return [100]
+
     class StubHDBSCAN:
         def __init__(self, **kwargs):
             seen.append(kwargs)
 
-        def fit_predict(self, emb):
-            return np.zeros(len(emb), dtype=np.int64)
+        def fit(self, emb):
+            self.labels_ = np.zeros(len(emb), dtype=np.int64)
+            self.condensed_tree_ = StubTree()
+            return self
 
     monkeypatch.setattr(umap, "UMAP", StubUMAP)
     monkeypatch.setattr(hdbscan, "HDBSCAN", StubHDBSCAN)

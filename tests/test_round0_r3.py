@@ -12,8 +12,140 @@ from test_themes import records_for
 
 from unwrapathon.config import Settings
 from unwrapathon.io import write_jsonl_atomic
-from unwrapathon.themes.round0 import _hdbscan, round0, round0_labelprop
+from unwrapathon.themes.round0 import (
+    _hdbscan,
+    _rescue_over_cap,
+    round0,
+    round0_labelprop,
+)
 from unwrapathon.themes.stage import run_stage
+
+
+def capped_fit(sizes, centers):
+    from hdbscan import HDBSCAN
+
+    rng = np.random.default_rng(42)
+    emb = np.concatenate([rng.normal([center, 0], 0.001, size=(size, 2))
+                          for size, center in zip(sizes, centers)])
+    fitted = HDBSCAN(min_cluster_size=8, min_samples=5, max_cluster_size=len(emb) // 10,
+                     metric="euclidean", core_dist_n_jobs=1).fit(emb)
+    return emb, fitted
+
+
+def test_cap_rescues_one_compact_blob_and_preserves_selected_labels():
+    emb, fitted = capped_fit([30] + [10] * 7, [0] + list(range(10, 80, 10)))
+    assert np.all(fitted.labels_[:30] == -1)
+    meta = {}
+    labels = _hdbscan(emb, Settings(), meta, max_cluster_share=0.1)
+    assert len(set(labels[:30])) == 1 and labels[0] == fitted.labels_.max() + 1
+    np.testing.assert_array_equal(labels[30:], fitted.labels_[30:])
+    assert meta["cap_guard"] == "rescue_unselected_over_cap_v1"
+    assert meta["cap_rescued"] == [30]
+
+
+def test_cap_rescues_two_blobs_not_their_over_cap_ancestor():
+    emb, fitted = capped_fit([30, 30] + [10] * 4, [0, 1, 100, 110, 120, 130])
+    assert np.all(fitted.labels_[:60] == -1)
+    tree = fitted.condensed_tree_.to_numpy()
+    clusters = tree[tree["child_size"] > 1]
+    large = clusters[clusters["child_size"] == 30]
+    assert len(large) == 2 and len(set(large["parent"])) == 1
+    meta = {}
+    labels = _hdbscan(emb, Settings(), meta, max_cluster_share=0.1)
+    assert meta["cap_rescued"] == [30, 30]
+    assert len(set(labels[:30])) == len(set(labels[30:60])) == 1
+    assert labels[0] != labels[30]
+    # New labels follow node id, not traversal or member order.
+    for offset, node in enumerate(sorted(large["child"])):
+        members = tree["child"][(tree["parent"] == node) & (tree["child_size"] == 1)]
+        assert np.all(labels[members] == fitted.labels_.max() + 1 + offset)
+    np.testing.assert_array_equal(labels[60:], fitted.labels_[60:])
+
+
+def test_cap_leaves_over_cap_nodes_with_selected_descendants_unchanged():
+    emb, fitted = capped_fit([10] * 10, [0, 0.1] + list(range(100, 900, 100)))
+    tree = fitted.condensed_tree_.to_numpy()
+    assert np.any((tree["child_size"] > 10) & (tree["child_size"] < len(emb)))
+    meta = {}
+    labels = _hdbscan(emb, Settings(), meta, max_cluster_share=0.1)
+    np.testing.assert_array_equal(labels, fitted.labels_)
+    assert meta["cap_guard"] == "rescue_unselected_over_cap_v1"
+    assert meta["cap_rescued"] == []
+
+
+def test_cap_uses_library_selected_clusters(monkeypatch):
+    from hdbscan.plots import CondensedTree
+
+    original = CondensedTree._select_clusters
+    seen = []
+
+    def selection(self):
+        selected = original(self)
+        seen.append(selected)
+        return selected
+
+    emb, fitted = capped_fit([30] + [10] * 7, [0] + list(range(10, 80, 10)))
+    expected = fitted.condensed_tree_._select_clusters()
+    monkeypatch.setattr(CondensedTree, "_select_clusters", selection)
+    meta = {}
+    labels = _hdbscan(emb, Settings(), meta, max_cluster_share=0.1)
+    assert seen == [expected]
+    assert meta["cap_selection_source"] == "condensed_tree._select_clusters"
+    np.testing.assert_array_equal(labels[30:], fitted.labels_[30:])
+
+
+def test_cap_selected_clusters_fallback_matches_library(monkeypatch):
+    from hdbscan.plots import CondensedTree
+
+    emb, _ = capped_fit([30, 30] + [10] * 4, [0, 1, 100, 110, 120, 130])
+    expected = _hdbscan(emb, Settings(), {}, max_cluster_share=0.1)
+    monkeypatch.setattr(CondensedTree, "_select_clusters", None)
+    meta = {}
+    labels = _hdbscan(emb, Settings(), meta, max_cluster_share=0.1)
+    np.testing.assert_array_equal(labels, expected)
+    assert meta["cap_selection_source"] == "labels_tree_lca"
+    assert meta["cap_rescued"] == [30, 30]
+
+
+def test_cap_never_rescues_root():
+    meta = {}
+    labels = _hdbscan(np.ones((100, 2)), Settings(), meta, max_cluster_share=0.1)
+    assert np.all(labels == -1)
+    assert meta["cap_rescued"] == []
+
+
+@pytest.mark.parametrize("library_selection", [True, False])
+def test_cap_walks_descendants_and_fallback_uses_common_ancestor(library_selection):
+    # Deliberately non-topological ids. Node 300 is rescued before 500; node
+    # 600 includes points in two unselected, under-cap child clusters. The
+    # selected node 200 has no direct point rows, so fallback must find its LCA.
+    rows = [(100, 500, 1, 30), (100, 200, 1, 8), (100, 600, 1, 12),
+            (500, 300, 2, 15), (300, 400, 3, 6), (600, 700, 2, 6),
+            (600, 800, 2, 6), (200, 210, 2, 4), (200, 220, 2, 4)]
+    for node, start, stop in [(400, 0, 6), (300, 6, 15), (500, 15, 30),
+                              (700, 30, 36), (800, 36, 42), (210, 42, 46), (220, 46, 50)]:
+        rows.extend((node, point, 4, 1) for point in range(start, stop))
+    tree = np.array(rows, dtype=[("parent", "i8"), ("child", "i8"),
+                                ("lambda_val", "f8"), ("child_size", "i8")])
+    condensed = SimpleNamespace(to_numpy=lambda: tree)
+    if library_selection:
+        condensed._select_clusters = lambda: [200]
+    fitted = SimpleNamespace(condensed_tree_=condensed)
+    labels = np.array([-1] * 42 + [0] * 8)
+    meta = {"cap_rescued": []}
+    actual = _rescue_over_cap(fitted, labels.copy(), 10, meta)
+    assert actual.tolist() == [1] * 15 + [-1] * 15 + [2] * 12 + [0] * 8
+    assert meta["cap_rescued"] == [15, 12]
+    labels[0] = 0
+    with pytest.raises(RuntimeError, match="only relabel noise"):
+        _rescue_over_cap(fitted, labels, 10, {"cap_rescued": []})
+
+
+@pytest.mark.parametrize("n,share", [(100, None), (79, 0.1)])
+def test_cap_disabled_or_below_floor_is_not_applied(n, share):
+    meta = {}
+    _hdbscan(np.ones((n, 2)), Settings(), meta, max_cluster_share=share)
+    assert meta["cap_guard"] == "not_applied" and meta["cap_rescued"] == []
 
 
 @pytest.mark.parametrize("themes,reference,share,share_ok,count_ok", [
@@ -36,7 +168,7 @@ def test_collapse_guard_boundaries(themes, reference, share, share_ok, count_ok)
 
 @pytest.mark.parametrize("backend", ["hdbscan", "sklearn"])
 @pytest.mark.parametrize("cap", [0.1, None])
-def test_both_hdbscan_constructor_caps(monkeypatch, backend, cap):
+def test_both_hdbscan_constructor_caps(monkeypatch, caplog, backend, cap):
     import hdbscan
     import sklearn.cluster
 
@@ -46,8 +178,13 @@ def test_both_hdbscan_constructor_caps(monkeypatch, backend, cap):
         def __init__(self, **kwargs):
             seen.update(kwargs)
 
-        def fit_predict(self, emb):
-            return np.zeros(len(emb), dtype=int)
+        def fit(self, emb):
+            self.labels_ = np.full(len(emb), -1, dtype=int)
+            tree = np.array([(len(emb), i, 1.0, 1) for i in range(len(emb))],
+                            dtype=[("parent", "i8"), ("child", "i8"),
+                                   ("lambda_val", "f8"), ("child_size", "i8")])
+            self.condensed_tree_ = SimpleNamespace(to_numpy=lambda: tree, _select_clusters=list)
+            return self
 
     monkeypatch.setattr(hdbscan if backend == "hdbscan" else sklearn.cluster, "HDBSCAN", Stub)
     original = builtins.__import__
@@ -63,6 +200,12 @@ def test_both_hdbscan_constructor_caps(monkeypatch, backend, cap):
     assert meta["hdbscan_impl"] == backend
     assert meta["max_cluster_size"] == (10 if cap else None)
     assert meta["max_cluster_share"] == cap
+    assert meta["cap_guard"] == ("not_applied" if not cap else
+                                  "unavailable_sklearn" if backend == "sklearn" else
+                                  "rescue_unselected_over_cap_v1")
+    assert meta["cap_rescued"] == []
+    # The guard's fallback is logged only when a cap is in force.
+    assert ("FALLBACK: HDBSCAN cap guard: unavailable_sklearn" in caplog.text) == (backend == "sklearn" and bool(cap))
     assert seen["metric"] == "euclidean"
     assert seen["min_cluster_size"] == 8 and seen["min_samples"] == 5
     assert seen["core_dist_n_jobs" if backend == "hdbscan" else "n_jobs"] == 1
@@ -105,8 +248,9 @@ def test_labelprop_seeds_remain_uncapped(monkeypatch):
         def __init__(self, **kwargs):
             assert "max_cluster_size" not in kwargs
 
-        def fit_predict(self, emb):
-            return np.full(len(emb), -1)
+        def fit(self, emb):
+            self.labels_ = np.full(len(emb), -1)
+            return self
 
     monkeypatch.setattr(hdbscan, "HDBSCAN", Stub)
     meta = {}
@@ -182,8 +326,13 @@ def test_round0_caps_at_ten_percent_once_above_the_floor(monkeypatch):
         def __init__(self, **kwargs):
             seen.update(kwargs)
 
-        def fit_predict(self, emb):
-            return np.zeros(len(emb), dtype=int)
+        def fit(self, emb):
+            self.labels_ = np.full(len(emb), -1, dtype=int)
+            tree = np.array([(len(emb), i, 1.0, 1) for i in range(len(emb))],
+                            dtype=[("parent", "i8"), ("child", "i8"),
+                                   ("lambda_val", "f8"), ("child_size", "i8")])
+            self.condensed_tree_ = SimpleNamespace(to_numpy=lambda: tree, _select_clusters=list)
+            return self
 
     monkeypatch.setattr(umap, "UMAP", StubUMAP)
     monkeypatch.setattr(hdbscan, "HDBSCAN", StubHDBSCAN)

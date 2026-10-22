@@ -14,6 +14,81 @@ def min_cluster_size(n: int, settings: Settings) -> int:
     return max(settings.min_cluster_floor, ceil(settings.min_cluster_frac * n))
 
 
+def _rescue_over_cap(clusterer, labels: np.ndarray, cap: int, meta: dict) -> np.ndarray:
+    """Keep bottom-most over-cap nodes without selected/rescued descendants (R6).
+
+    With hdbscan 0.8.44 EOM an under-cap leaf is always covered by a selection, so the
+    rescued nodes are exactly the over-cap leaves; a rescued cluster has no upper size
+    bound (E9's collapse guard is the backstop). ``_select_clusters`` is the library's
+    private plotting helper, derived from the fitted labels: it may name a descendant
+    of a selected node, which still blocks every node that could be rescued.
+    """
+    condensed = clusterer.condensed_tree_
+    tree = condensed.to_numpy()
+    root = int(tree["parent"].min())
+    children, points, parents, sizes = {}, {}, {}, {}
+    for row in tree:
+        parent, child = int(row["parent"]), int(row["child"])
+        if row["child_size"] > 1:
+            children.setdefault(parent, []).append(child)
+            parents[child] = parent
+            sizes[child] = int(row["child_size"])
+        else:
+            points.setdefault(parent, []).append(child)
+    # Reverse a parent-before-child walk, without relying on library node numbering.
+    order, depth, pending = [], {root: 0}, [root]
+    while pending:
+        node = pending.pop()
+        order.append(node)
+        for child in children.get(node, []):
+            depth[child] = depth[node] + 1
+            pending.append(child)
+    selection = getattr(condensed, "_select_clusters", None)
+    if callable(selection):
+        selected = set(selection())
+        meta["cap_selection_source"] = "condensed_tree._select_clusters"
+    else:
+        # The selected node is the LCA of its labelled points' tree parents.
+        # Unlike a minimum-id shortcut this also handles renumbered/deep trees.
+        by_label = {}
+        for node, members in points.items():
+            for label in np.unique(labels[members]):
+                if label < 0:
+                    continue
+                left, right = by_label.get(label, node), node
+                while left != right:
+                    if depth[left] >= depth[right]:
+                        left = parents[left]
+                    else:
+                        right = parents[right]
+                by_label[label] = left
+        selected = set(by_label.values())
+        meta["cap_selection_source"] = "labels_tree_lca"
+    occupied, rescued = {}, []
+    for node in reversed(order):
+        blocked = node in selected or any(occupied[c] for c in children.get(node, []))
+        rescue = node != root and sizes[node] > cap and not blocked
+        occupied[node] = blocked or rescue
+        if rescue:
+            rescued.append(node)
+    next_label = int(labels.max()) + 1
+    for node in sorted(rescued):
+        members, pending = [], [node]
+        while pending:
+            descendant = pending.pop()
+            members.extend(points.get(descendant, []))
+            pending.extend(children.get(descendant, []))
+        # Raise, not assert: python -O must not let a broken invariant relabel clusters.
+        if len(members) != sizes[node]:
+            raise RuntimeError("cap rescue member count differs from the condensed tree")
+        if not np.all(labels[members] == -1):
+            raise RuntimeError("cap rescue must only relabel noise")
+        labels[members] = next_label
+        next_label += 1
+        meta["cap_rescued"].append(len(members))
+    return labels
+
+
 def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict, *,
              max_cluster_share: float | None = None) -> np.ndarray:
     size = min_cluster_size(len(emb), settings)
@@ -25,7 +100,8 @@ def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict, *,
         # default), so it cannot mitigate a collapse there. Leave it off.
         meta["max_cluster_cap_skipped"] = f"cap {cap} < min_cluster_size {size}"
         cap = None
-    meta.update(max_cluster_size=cap, max_cluster_share=max_cluster_share)
+    meta.update(max_cluster_size=cap, max_cluster_share=max_cluster_share,
+                cap_guard="not_applied", cap_rescued=[])
     try:
         from hdbscan import HDBSCAN
         kwargs = {"core_dist_n_jobs": 1}
@@ -35,14 +111,22 @@ def _hdbscan(emb: np.ndarray, settings: Settings, meta: dict, *,
         kwargs = {"n_jobs": 1}
         meta["hdbscan_impl"] = "sklearn"
         log_fallback(get_logger(__name__), "HDBSCAN", "using sklearn.cluster.HDBSCAN")
+        if cap is not None:
+            meta["cap_guard"] = "unavailable_sklearn"
+            log_fallback(get_logger(__name__), "HDBSCAN cap guard", "unavailable_sklearn")
     if len(emb) < max(size, settings.min_samples + 1):
         return np.full(len(emb), -1, dtype=np.int64)
     # hdbscan's no-cap default is 0; sklearn's is None. Omit the argument
     # when disabled to retain each backend's original semantics (EOM only).
     if cap is not None:
         kwargs["max_cluster_size"] = cap
-    return HDBSCAN(min_cluster_size=size, min_samples=settings.min_samples,
-                   metric="euclidean", **kwargs).fit_predict(emb).astype(np.int64)
+    clusterer = HDBSCAN(min_cluster_size=size, min_samples=settings.min_samples,
+                        metric="euclidean", **kwargs).fit(emb)
+    labels = clusterer.labels_.astype(np.int64)
+    if cap is not None and meta["hdbscan_impl"] == "hdbscan":
+        meta["cap_guard"] = "rescue_unselected_over_cap_v1"
+        labels = _rescue_over_cap(clusterer, labels, cap, meta)
+    return labels
 
 
 def exact_umap_knn(emb: np.ndarray, k: int, *, chunk: int = 1024) -> tuple:

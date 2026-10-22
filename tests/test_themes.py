@@ -99,14 +99,11 @@ def test_e2_blobs_fast(blob_run):
     production = evaluate(truth, top_labels(themes, len(emb)))
     print("BLOBS_E2", json.dumps({"round0": evaluate(truth, labels0), "final": production,
                                   "round0_seconds": seconds, "total_seconds": total}))
-    # Pinned R3 result: each blob is exactly the 10% cap (200 of 2,000 rows), so
-    # attached noise pushes it over and HDBSCAN rejects it whole; two topics get
-    # no seed (E9 record, third attempt). Fail on any further loss.
-    assert production["recovered"] >= 6
-    # These Gaussian blobs pin the legacy uncapped backend: a topic has n/10
-    # rows before any noise joins it. R3 can split/drop those oversized seeds.
-    # Keep the old assertions on the old path, without tuning the production cap.
-    # Production E2 is the 2,000-text fixture below; blob stability still uses R3.
+    # R6 rescues the two compact topics pushed over the 200-row cap by attached
+    # noise when they have no selected descendants. Consolidation recovers 8/8.
+    assert production["recovered"] >= 8
+    assert all(p["purity"] >= 0.9 for p in production["per_topic"])
+    # Retain the uncapped internal-kNN comparison; production stays exact/capped.
     legacy = replace(Settings(), round0_exact_knn=False, round0_max_cluster_share=None)
     legacy0 = round0(emb, legacy)
     baseline = evaluate(truth, legacy0)
@@ -558,8 +555,9 @@ def test_round0_passes_precomputed_exact_knn(monkeypatch):
         def __init__(self, **kwargs):
             hdbscan_args.update(kwargs)
 
-        def fit_predict(self, emb):
-            return np.zeros(len(emb), dtype=int)
+        def fit(self, emb):
+            self.labels_ = np.zeros(len(emb), dtype=int)
+            return self
 
     monkeypatch.setattr(hdbscan, "HDBSCAN", StubHDBSCAN)
     before = vectors.copy()
