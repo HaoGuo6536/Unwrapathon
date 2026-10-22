@@ -475,3 +475,26 @@ The production group stage gave 21 groups on each dataset. An offline sweep (sam
 **Result.** Of 8 merges, 6 join clear duplicates, 1 joins generic praise across two products, and 1 group gains a wrong member. No group joins a complaint with praise.
 
 **Sensitivity.** At 0.76, `gplay_apps` is unchanged. `steam_games` keeps only the cozy-farming and generic-praise merges, losing both the wrong member and four true duplicates. The frozen 0.74 stays; this check is descriptive, not a pre-registered bar.
+
+## Production relabel: attempt 1 fails the guard bar (orchestrator, 2026-10-21)
+
+The single-pass reports for `spotify_90d` and `spotify_6w` were regenerated (`--from temporal --until report --no-split`) to give the UI real topics.
+
+**The themes were re-labelled.** In single-pass mode the label stage runs after `temporal`, so its prompts differ from pass 1's. All 28 + 37 themes were re-labelled live (0 cache hits) and every label is VERIFIED, but the wording changed. With the new labels, change 17's frozen rule gives:
+
+- **`spotify_90d`: 7 topics.**
+  - Ads/Premium: 1 group of 8 themes ✓.
+  - Praise: 2 groups.
+  - **Crash × widget merged** ✗: "App Unusable and Buggy After Recent Updates" + "Discontent with New Widget Update".
+- **`spotify_6w`: 6 topics.**
+  - **Crash × shuffle merged** ✗: "App Unusable and Broken by Recent Updates" + "App Unusable Due to Errors and Bugs" + "Playlist Playback and Shuffle Repetition Issues", with "Ads and Playback Issues During Podcast Listening" also pulled in.
+
+**No single cut works across the two labelings** (offline sweep, same embedder):
+
+| Cut | 90d ads groups | 90d crash × widget | 6w crash × shuffle |
+|---|---|---|---|
+| 0.74 | 1 | merged | merged |
+| 0.76 | 2 | merged | apart |
+| 0.78 | 3 | apart | apart |
+
+**Verdict: E7's real-data bar fails** on the production labels with attempt 1's rule. Label-text cosine moves with Gemini's wording, so a raw-label threshold has no stable margin; the review's fragility finding is confirmed. Change 17 goes to a second attempt with a signal that does not depend on the wording. The current single-pass `run.json` files stay for UI testing, but they are not the topic list for owner sign-off.
