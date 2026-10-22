@@ -6,10 +6,10 @@ while they wait; each plan waits only on its own items. Status: **first batch an
 | # | Plan | Item | What to check | Evidence | Status |
 |---|---|---|---|---|---|
 | 1 | PLAN-013 / PLAN-006 | E3 guard-eligibility reading | SPEC-001 now scores E3 recall on events with an **observed** count ≥ 5 at onset and onset + 1, not an expected count. Your approved wording was "events the n ≥ 5 guard can see"; the expected-count wording I first wrote capped even a label-aware detector at 0.86–0.89 pooled recall, below the 0.9 bar. Expected-count recall stays reported. Approve, or revert to expected counts (then E3 cannot pass) | commit `4caefef`; Opus review of PLAN-013 Part A | **approved** 2026-10-21 |
-| 2 | PLAN-012 | Topic-group list on `spotify_90d` (change 17) | Duplicate merging now puts the 6 ads/Premium groups into 1 and the 3 praise groups into 1; 14 groups become 6, with no crash × shuffle or crash × widget merges. Decide the granularity: (a) one broad ads topic, which includes *paying subscribers hearing podcast ads*, or keep that churn signal apart; (b) *launch/login failure* and *in-app playback glitches* now share a group. Caveat: the 90d result is fragile (it passes only for cuts 0.733–0.771) and not independent of the development data. Independent check on Google Play and Steam: of 8 new merges, 6 join clear duplicates, 1 joins generic praise for two games, and 1 group gains a wrong member (joke "ruined my life" reviews under developer complaints) | `docs/records/2026-10-21-eval-e7-real-data.md` (Results, Review notes, Independent check, Production relabel) | not ready: attempt 1 failed after the production relabel. Attempt 2 (committed) meets the bar on both 90d labelings with no forbidden merge, but leaves many true duplicates apart (see its Review notes). The list for sign-off comes from the final two-pass run |
+| 2 | PLAN-012 | Topic-group list on `spotify_90d` (change 17) | Duplicate merging now puts the 6 ads/Premium groups into 1 and the 3 praise groups into 1; 14 groups become 6, with no crash × shuffle or crash × widget merges. Decide the granularity: (a) one broad ads topic, which includes *paying subscribers hearing podcast ads*, or keep that churn signal apart; (b) *launch/login failure* and *in-app playback glitches* now share a group. Caveat: the 90d result is fragile (it passes only for cuts 0.733–0.771) and not independent of the development data. Independent check on Google Play and Steam: of 8 new merges, 6 join clear duplicates, 1 joins generic praise for two games, and 1 group gains a wrong member (joke "ruined my life" reviews under developer complaints) | `docs/records/2026-10-21-eval-e7-real-data.md` (Results, Review notes, Independent check, Production relabel) | **ready**: the final run is single-pass (item 12), so the list below is final unless item 12 brings a splitter back. Attempt 2 meets E7's bar on both 90d labelings with no forbidden merge; see "Item 2 detail" |
 | 3 | PLAN-012 | 30 teacher annotations | Spans, polarity and gists are right. The 30 are seeded and stratified (11 train + 4 test per selection half). Note that the teacher splits finer than topic changes: 45% of random-half reviews have two or more points | `data/cache/aspects/spotcheck_30.md` (local, gitignored); `docs/records/2026-10-21-teacher-set.md` (Live annotation) | **approved** 2026-10-21 |
 | 4 | PLAN-013 | Shifting themes on real data | Each flagged theme's quotes show a real content shift. E10 passed on synthetic data, but its threshold was calibrated there and flags 20–31% of real theme-buckets, so judge the real list on its quotes | `docs/records/2026-10-21-eval-e10-drift.md`; `docs/records/2026-10-21-temporal-shifting-readout.md` (full quotes); preview list below | preview ready; final list after the rebuild (PLAN-013 step 7) |
-| 5 | PLAN-010 | Card-state walkthrough and the five §2.1 steps | Screenshots of VERIFIED / PARTIAL / REJECTED / unlabelled cards, topics, Emerging, ask; React and Streamlit | `docs/records/…-frontend-walkthrough.md` (to come) | not ready |
+| 5 | PLAN-010 | Card-state walkthrough and the five §2.1 steps | Screenshots of VERIFIED / PARTIAL / REJECTED / unlabelled cards, topics, Emerging, ask; React and Streamlit | `docs/records/2026-10-21-frontend-walkthrough.md`; screenshots in `data/cache/walkthrough/` (local, gitignored) | **ready**: all five steps run offline in React and Streamlit. Step 4's Emerging list is empty on real data (frozen gate memory, see the record's Findings), and the windowed question answers "insufficient evidence" |
 | 6 | PLAN-012 | Round-0 robustness (S5.1) | Tiny noise collapses themes. All four options were measured over 10 noise seeds on both datasets, and none passes E9's bar (every seed ARI ≥ 0.95) with usable themes: exact kNN + 10% HDBSCAN size cap gives 19/19 themes, largest share ≤ 12%, and ARI 0.62–0.81 with no collapses; label propagation passes only by producing 2–3 themes; consensus of 5 still collapses and is 5–8× slower; the baseline collapses on 2/10 (6w) and 6/10 (90d) seeds. **Recommended:** exact kNN + size cap as S5.1's round 0, keep same-machine cold/warm sameness as the E9 gate, report the perturbation ARI as a figure, and add a collapse guard (every seed: largest share ≤ 0.2, theme count within ±25% of the control). Adopting it amends S5.1, re-runs E2, and needs the rebuild + relabel (about 70 calls). Choose: accept the recommendation, keep the baseline with a reported-only figure, or another option | `docs/records/2026-10-21-eval-e9-reproducibility.md` (second attempt and its Review notes) | **decided** 2026-10-21: exact kNN + size cap |
 | 7 | PLAN-013 / PLAN-006 | E3 after two attempts | Best detector: recall 0.862 [0.83, 0.89] against ≥ 0.9, blip FPR 0.128 against ≤ 0.1, F1 0.75 against EMA's 0.23. Choose: (a) accept E3 as failed, document it, and close PLAN-006 item 2 as failed; (b) approve a third attempt (a ramp-sensitive feature, more than 1,000 validation blips, sign-free gate bounds, new held-out seeds 5000–5063); or (c) amend the bar (ramp onset, persistence window or event density), pre-registered | `docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md` (Review notes) | **decided** 2026-10-21: (a) accept as failed |
 | 8 | PLAN-012 | E8 boundary bar (after 2 attempts) | Train-CV boundary F1, with 0.7 as the `[assumed]` bar (hit = a cut within one word of a teacher boundary): **0.39** for the registered rule (duplicate-cut suppression; false splits 4.1%); 0.44 for (a), an unweighted model with a CV-chosen threshold (4.5%); 0.44 for (c), polarity-change boundaries only (0.7%). The top-8 candidate ceiling is 0.92, so the shortfall is the model's discrimination. The gain gate cuts false splits about 4×, at about 0.05 F1. Choose: (1) relax E8 to about 0.40–0.44, keeping the registered rule or adopting (a); (2) redefine teacher boundaries as polarity changes only, as in (c); (3) approve new boundary features or a stronger model (a new change and CV round); (4) keep the splitter out (`--no-split`) and rely on change 11's span attribution. The one-time test scoring waits for this decision and the rebuild. A dry run of the registered rule on real data is below | `docs/records/2026-10-21-eval-e8-splitting.md` (Review notes, attempts 1 and 2); `docs/records/2026-10-21-two-pass-pipeline.md` (Dry run) | **decided** 2026-10-21: (3) new features or model |
@@ -39,6 +39,41 @@ Hao Guo answered through the in-session question on 2026-10-21:
 - **Item 9: the stronger guard.** A cluster that the cap rejects and that has no selected descendant is kept. S5.1 is amended again; E2 and E9 re-run.
 - **Item 10: align the teacher, widen the data, retrain.** Cut labelling is made more consistent (a cross-model comparison first), reviews come from more Google Play apps and from Steam games, and the splitter is retrained. Reviews with several points stay the goal.
 - **Duplicate themes (owner question).** Not fixed yet: ads/Premium variants span about 6 groups on `spotify_90d`, against E7's ≤ 2. PLAN-012 change 17 targets it.
+
+## Item 2 detail: final `spotify_90d` topic groups (single-pass, change 17 attempt 2)
+
+There are 10 topics, and every topic label is VERIFIED. Member themes are listed with their record counts.
+
+1. **Excessive Ads and Free Tier Restrictions** (7 themes):
+   - Ads During Podcasts Despite Paying Premium (706);
+   - Excessive Ads Between Songs (365);
+   - App is Good Despite Excessive Ads (1,718);
+   - Excessive and Annoying Advertisements in App (437);
+   - User Frustration with Excessive Ads and Premium Restrictions (1,764);
+   - Excessive Ads and Free Tier Restrictions (1,949);
+   - Excessive Ads and Restrictions Without Premium (3,916).
+2. **Requirement to Purchase Premium Subscription**: 1 theme (1,920).
+3. **App Crashing and Playback Failures Following Updates** (2 themes):
+   - App Unusable and Buggy After Recent Updates (2,152);
+   - App Glitches and Song Playback Issues (1,510).
+4. **Discontent with New Widget Update**: 1 theme (289).
+5. **Shuffle Repeatedly Plays the Same Songs**: 1 theme (336).
+6. **Mixed Feedback on AI Features and DJ**: 1 theme (248).
+7. **Enjoyment of Music and Favorite Songs**: 1 theme (3,098).
+8. **Appreciation for Spotify Music Streaming**: 1 theme (2,381).
+9. **Appreciation for Music Streaming App Experience** (2 themes):
+   - Best Music App for Listening (2,951);
+   - Best Music Streaming App (294).
+10. **Positive App Feedback and Recommendations** (2 themes):
+    - Positive User Feedback and Love for App (2,458);
+    - App Praise and Recommendations (1,829).
+
+**To decide:**
+- **(a) Ads.** Paying subscribers who hear podcast ads (the churn signal) now sit inside the broad ads topic. "Requirement to Purchase Premium" stays separate, which makes 2 ads/Premium groups, within E7's limit of 2.
+- **(b) Crashes.** Post-update crashes and in-app playback glitches share one group. Crash, shuffle and widget themes stay apart.
+- **Praise.** It is spread across 4 groups (topics 7–10).
+
+Approve this granularity, or say which merges or splits you want.
 
 ## Item 4 detail: Shifting themes (pre-rebuild preview)
 
