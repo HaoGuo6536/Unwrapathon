@@ -8,6 +8,7 @@ import sqlite3
 from collections import Counter
 from pathlib import Path
 from time import time
+from types import SimpleNamespace
 from unicodedata import category
 
 # The detector memo was produced with one CPU compute thread. No direct torch import.
@@ -20,12 +21,14 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 import numpy as np
 import sklearn
 from sklearn.metrics import accuracy_score, f1_score
-from sklearn.model_selection import KFold
+from sklearn.model_selection import KFold, StratifiedKFold
 
 from unwrapathon.contracts import EvidenceRecord
 from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
 from unwrapathon.embed.stage import embedding_sha256
 from unwrapathon.ingest.split import (
+    POOL_LIMIT,
+    POOLED_VERSION,
     STRONG_VERSION,
     GapFeatures,
     boundary_counts,
@@ -39,6 +42,7 @@ from unwrapathon.ingest.split import (
     fit_polarity,
     fit_strong_boundary,
     gap_features,
+    pooled_gap_features,
     predict_polarity,
     select_offsets,
     strong_gap_features,
@@ -48,9 +52,18 @@ from unwrapathon.ingest.split import (
     token_states,
     word_spans,
 )
-from unwrapathon.ingest.split_stage import feature_source_hashes, load_group_inputs
+from unwrapathon.ingest.split_stage import (
+    SPACE_RULE,
+    V2_DATASETS,
+    V2_SOURCES,
+    SplitCache,
+    feature_source_hashes,
+    load_group_inputs,
+    load_params,
+    space_payload,
+)
 from unwrapathon.io import read_jsonl, write_bytes_atomic, write_json_atomic
-from unwrapathon.themes.groups import union_theme
+from unwrapathon.themes.groups import grouping_algorithm, union_theme
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "data/cache/splitter"
@@ -200,11 +213,11 @@ def teacher_summary(rows, records):
                                       for r in rows)}
 
 
-def load_reviews(rows, records, ratings_path, split):
+def load_reviews(rows, records, ratings_path, split, *, rating_map=None):
     selected = [r for r in rows if r["split"] == split and r["status"] == "accepted"]
     wanted = {records[r["record_id"]].provenance.external_id for r in selected}
     ratings = {}
-    for row in jsonl(ratings_path):
+    for row in jsonl(ratings_path) if rating_map is None else []:
         external = row["external_id"]
         if external not in wanted:
             continue
@@ -216,7 +229,7 @@ def load_reviews(rows, records, ratings_path, split):
     reviews, excluded, changes = [], 0, 0
     for row in selected:
         record = records[row["record_id"]]
-        if record.provenance.external_id not in ratings:
+        if rating_map is None and record.provenance.external_id not in ratings:
             raise ValueError("Missing star rating")
         previous_end = 0
         for point in row["points"]:
@@ -231,7 +244,8 @@ def load_reviews(rows, records, ratings_path, split):
         excluded += missing
         changes += sum(a["polarity"] != b["polarity"] for a, b in zip(row["points"], row["points"][1:]))
         reviews.append(row | {"content": record.content, "boundaries": boundaries,
-                              "rating": ratings[record.provenance.external_id]})
+                              "rating": ratings[record.provenance.external_id] if rating_map is None
+                              else rating_map.get(row["record_id"])})
     total = sum(len(r["points"]) - 1 for r in reviews)
     return reviews, {"accepted_reviews": len(reviews), "teacher_boundaries": total,
                      "mapped_boundaries": total - excluded, "unmapped_boundaries_excluded": excluded,
@@ -305,7 +319,8 @@ def extract(reviews, memo, space, limit, identity, output, *, version="9bc_v2"):
                 features = features_from_arrays(cached)
         else:
             tokens = token_states(review["content"], memo.embedder)
-            extractor = strong_gap_features if version == STRONG_VERSION else gap_features
+            extractor = (pooled_gap_features if version == POOLED_VERSION else
+                         strong_gap_features if version == STRONG_VERSION else gap_features)
             features = extractor(review["content"], memo, space, tokens, limit)
             write_bytes_atomic(path, lambda stream, features=features: np.savez_compressed(
                 stream, **feature_arrays(features)))
@@ -625,11 +640,13 @@ def predict_reviews(reviews, boundary):
     return np.split(probability, edges[:-1])
 
 
-def strong_selection(reviews):
+def strong_selection(reviews, *, source_aware=False):
     """Only inner OOF scores select a recipe; no outer-held row enters here."""
     require_train(reviews)
     folds, probabilities = [], [[None] * len(reviews) for _ in STRONG_GRID]
-    for train_ids, held_ids in KFold(4, shuffle=True, random_state=42).split(reviews):
+    splits = (source_folds(reviews, 4) if source_aware else
+              KFold(4, shuffle=True, random_state=42).split(reviews))
+    for train_ids, held_ids in splits:
         fitting, held = [reviews[i] for i in train_ids], [reviews[i] for i in held_ids]
         features = merge_features(fitting)
         projections = strong_projections(features)
@@ -645,7 +662,8 @@ def strong_selection(reviews):
         singles = [(r["content"], r["features"], p) for r, p in zip(reviews, values, strict=True)
                    if r["selection_half"] == "random" and len(r["points"]) == 1]
         for threshold in STRONG_THRESHOLDS:
-            margin, _ = choose_margin(singles, GRID, threshold=threshold)
+            margin, _ = choose_margin(singles, GRID, threshold=threshold,
+                                      max_rate=.035 if source_aware else .05)
             counts, false, n = diagnostic_score(reviews, values, threshold, margin)
             curve.append({"configuration_index": i, "threshold": threshold, "m": margin,
                           "false_splits": false, "single_reviews": n, **counts_metrics(counts)})
@@ -663,12 +681,14 @@ def fit_recipe(reviews, recipe):
     return boundary
 
 
-def strong_cv(reviews):
+def strong_cv(reviews, *, source_aware=False):
     require_train(reviews)
     counts, false, singles, folds = np.zeros(3, dtype=int), 0, 0, []
-    for number, (train_ids, held_ids) in enumerate(KFold(5, shuffle=True, random_state=42).split(reviews), 1):
+    splits = (source_folds(reviews, 5) if source_aware else
+              KFold(5, shuffle=True, random_state=42).split(reviews))
+    for number, (train_ids, held_ids) in enumerate(splits, 1):
         fitting, held = [reviews[i] for i in train_ids], [reviews[i] for i in held_ids]
-        recipe, inner = strong_selection(fitting)
+        recipe, inner = strong_selection(fitting, source_aware=True) if source_aware else strong_selection(fitting)
         boundary = fit_recipe(fitting, recipe)
         result, fp, n = diagnostic_score(held, predict_reviews(held, boundary), recipe["threshold"], recipe["m"])
         counts += result
@@ -770,15 +790,292 @@ def train(args, identity, rows, records, memo, space):
     if fingerprints(args) != identity:
         raise ValueError("Inputs changed during training; params not published")
     artifact_names(args)  # Re-check just before writing: another run may have finished.
-    write_json_atomic(args.output_dir / params_name, params)
-    if promoted:
-        write_json_atomic(args.output_dir / "params.json", params)
-    write_json_atomic(args.output_dir / development_name, stats)
-    write_json_atomic(args.output_dir / "development.json", stats)  # Latest run; labelled copy above.
+    exclusive_json(args.output_dir / params_name, params)
+    exclusive_json(args.output_dir / development_name, stats)
     print("CHANGE16 RESULT: " + json.dumps({"cv": params["promotion_cv"], "recipe": recipe, "promoted": promoted,
           "space_dir": params["space_dir"], "group_space_sha256": params["group_space_sha256"],
           "reference": {k: v for k, v in reference.items() if k != "folds"} if reference else None,
           "named_train_fit": named}), flush=True)
+
+
+V2_FEATURES = {**STRONG_FEATURES, "version": POOLED_VERSION,
+               "candidate": "six token-discontinuity peaks; suppress within two words",
+               "selection": "source-stratified nested CV; inner OOF random-single FSR <= .035",
+               "registration": "docs/records/2026-10-21-eval-e8-v2.md"}
+V2_RECEIPT = "test_v2.started.json"
+
+
+def source_folds(reviews, count):
+    require_train(reviews)
+    sources = [r["source"] for r in reviews]
+    if min(Counter(sources).values()) < count:
+        raise ValueError("Each source needs enough reviews for source-stratified folds")
+    return StratifiedKFold(count, shuffle=True, random_state=42).split(reviews, sources)
+
+
+def source_specs(values):
+    sources = [SimpleNamespace(name=name, aspects_dir=Path(aspects), input_dir=Path(space),
+                               space_dir=Path(space), ratings=Path(ratings))
+               for name, aspects, space, ratings in values]
+    if len(sources) < 2 or len({s.name for s in sources}) != len(sources):
+        raise ValueError("Multi-source training needs at least two uniquely named sources")
+    return sorted(sources, key=lambda source: source.name)
+
+
+def source_fingerprints(sources):
+    inputs, models = {}, set()
+    for source in sources:
+        stats = json.loads((source.space_dir / "embed_stats.json").read_text(encoding="utf-8"))
+        if stats.get("encoding_scheme", ENCODING_SCHEME) != ENCODING_SCHEME:
+            raise ValueError("Source encoding mismatch")
+        models.add(stats["model_used"])
+        inputs[source.name] = {
+            "space_dir": source.space_dir.resolve().as_posix(),
+            "aspects_dir": source.aspects_dir.resolve().as_posix(),
+            "groups": {name: file_hash(source.space_dir / name) for name in GROUP_FILES},
+            "ratings_path": source.ratings.resolve().as_posix(), "ratings": file_hash(source.ratings),
+            **{name: file_hash(source.aspects_dir / name) for name in ("teacher.jsonl", "selection.jsonl")}}
+    if len(models) != 1:
+        raise ValueError("All sources must share one embedding model")
+    names = ("scripts/train_splitter.py", "src/unwrapathon/ingest/normalise.py",
+             "src/unwrapathon/themes/groups.py", "src/unwrapathon/contracts.py",
+             "src/unwrapathon/io.py", "src/unwrapathon/embed/stage.py")
+    return {"sources": inputs, "model_name": models.pop(), "encoding_scheme": ENCODING_SCHEME,
+            "sklearn_version": sklearn.__version__, "feature_sources": feature_source_hashes(),
+            "source": {name: file_hash(ROOT / name) for name in names}, "features": V2_FEATURES}
+
+
+def load_sources(sources):
+    loaded, ids, texts = [], set(), set()
+    for source in sources:
+        records = {r.record_id: r for r in read_jsonl(source.input_dir / "records.jsonl", EvidenceRecord)}
+        rows = load_teacher(source, records)
+        selected_ids = {r["record_id"] for r in rows}
+        selected_texts = [records[r["record_id"]].content for r in rows]
+        if ids & selected_ids or texts.intersection(selected_texts) or len(set(selected_texts)) != len(selected_texts):
+            raise ValueError("Duplicate review ID or content across the frozen source selections")
+        ids.update(selected_ids)
+        texts.update(selected_texts)
+        space, memberships = load_space(source, records, None)
+        ratings = json.loads(source.ratings.read_text(encoding="utf-8"))
+        if not isinstance(ratings, dict):
+            raise TypeError("Multi-source ratings must be a record-ID keyed ratings.json sidecar")
+        loaded.append(SimpleNamespace(spec=source, records=records, rows=rows, space=space,
+                                       memberships=memberships, ratings=ratings))
+    if len({len(s.space.corpus_mean) for s in loaded}) != 1:
+        raise ValueError("Source embedding dimensions differ")
+    return loaded
+
+
+def source_reviews(source, split):
+    ratings = {}
+    for rid, record in source.records.items():
+        value = source.ratings.get(rid)
+        ratings[rid] = (value if record.source_type.value != "steam"
+                        and type(value) in (int, float) and np.isfinite(value) and 1 <= value <= 5 else None)
+    reviews, mapping = load_reviews(source.rows, source.records, None, split, rating_map=ratings)
+    selected = [row for row in source.rows if row["split"] == split]
+    mapping.update(selected_reviews=len(selected), failed_excluded=sum(row["status"] == "failed" for row in selected))
+    return [r | {"source": source.spec.name} for r in reviews], mapping
+
+
+def training_rating_policy(reviews):
+    require_train(reviews)
+    observed = [r["rating"] for r in reviews for _ in r["points"] if r["rating"] is not None]
+    return {"rule": "missing-train-mean-v1", "fallback_value": float(np.mean(observed)) if observed else 3.,
+            "observed_train_spans": len(observed), "steam": "missing; voted_up ignored"}
+
+
+def impute_reviews(reviews, policy):
+    return [r | {"rating": r["rating"] if r["rating"] is not None else policy["fallback_value"]} for r in reviews]
+
+
+def exclusive_json(path, payload):
+    """No replacement, including after a partial write or interrupted evaluation."""
+    with Path(path).open("x", encoding="utf-8", newline="\n") as stream:
+        json.dump(payload, stream, sort_keys=True, ensure_ascii=False, allow_nan=False)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def v2_label(label):
+    if not label or len(label) > 80 or any(not (c.isascii() and (c.isalnum() or c in "_-")) for c in label):
+        raise ValueError("v2 requires a portable --label (ASCII letters/digits, underscore or hyphen)")
+    return label
+
+
+def v2_artifacts(args):
+    label = v2_label(args.label)
+    names = [args.output_dir / f"{kind}_v2_{label}.json" for kind in ("params", "development")]
+    if any(path.exists() for path in names):
+        raise FileExistsError("v2 label already exists; artifacts are never overwritten")
+    return names
+
+
+def check_v2_receipt(output):
+    if (output / V2_RECEIPT).exists():
+        raise FileExistsError("v2 TEST receipt exists: neither re-scoring nor refitting is permitted")
+
+
+def claim_v2_receipt(output, payload):
+    exclusive_json(output / V2_RECEIPT, payload)
+
+
+def pool_ceiling(examples):
+    require_train(examples)
+    total = sum(len(r["boundaries"]) for r in examples)
+    hits = sum(boundary_counts(r["content"], r["features"].gaps.tolist(), r["boundaries"])[0] for r in examples)
+    recall = hits / total if total else 0.
+    return {"boundaries": total, "matched": hits, "matching_coverage": recall,
+            "matching_f1_ceiling": 2 * recall / (1 + recall)}
+
+
+def loso_cv(examples):
+    require_train(examples)
+    results = {}
+    for source in sorted({r["source"] for r in examples}):
+        fitting = [r for r in examples if r["source"] != source]
+        held = [r for r in examples if r["source"] == source]
+        recipe, inner = strong_selection(fitting, source_aware=True)
+        boundary = fit_recipe(fitting, recipe)
+        counts, false, n = diagnostic_score(held, predict_reviews(held, boundary), recipe["threshold"], recipe["m"])
+        results[source] = {"boundary": counts_metrics(counts), "false_splits": false, "single_reviews": n,
+                           "false_split_rate": false / n if n else None, "passed": n > 0 and false / n <= .05,
+                           "fit_review_ids": [r["record_id"] for r in fitting],
+                           "held_review_ids": [r["record_id"] for r in held], "recipe": recipe, "inner": inner}
+        print("v2 LOSO " + source + ": " + json.dumps({k: results[source][k] for k in
+              ("boundary", "false_splits", "single_reviews", "passed")}), flush=True)
+    return results
+
+
+def extract_sources(loaded, split, memo, identity, output):
+    examples, mapping = [], {}
+    for source in loaded:
+        reviews, mapping[source.spec.name] = source_reviews(source, split)
+        if not reviews:
+            raise ValueError(f"No accepted {split} reviews for {source.spec.name}")
+        rows, _ = extract(reviews, memo, source.space, POOL_LIMIT,
+                          [identity, source.spec.name, digest(space_payload(source.space))], output,
+                          version=POOLED_VERSION)
+        examples.extend(rows)
+    return examples, mapping
+
+
+def train_sources(args, sources, identity, loaded, memo):
+    check_v2_receipt(args.output_dir)
+    params_path, development_path = v2_artifacts(args)
+    examples, mapping = extract_sources(loaded, "train", memo, identity, args.output_dir)
+    ceiling = pool_ceiling(examples)
+    development = strong_cv(examples, source_aware=True)
+    transfer = loso_cv(examples)
+    recipe, selection = strong_selection(examples, source_aware=True)
+    boundary = fit_recipe(examples, recipe)
+    policy = training_rating_policy(examples)
+    polarity = fit_polarity(*polarity_data(impute_reviews(examples, policy)))
+    promoted = ({s.spec.name for s in loaded} == set(V2_SOURCES)
+                and ceiling["matching_f1_ceiling"] >= .7 and development["boundary"]["f1"] >= .7
+                and development["false_split_rate"] <= .05 and all(r["passed"] for r in transfer.values()))
+    space_rule = {"rule": SPACE_RULE, "dimension": len(loaded[0].space.corpus_mean),
+                  "accepted_datasets": list(V2_DATASETS), "grouping_algorithm": grouping_algorithm(),
+                  "training_spaces": {s.spec.name: digest(space_payload(s.space)) for s in loaded},
+                  "loso": {name: {k: row[k] for k in ("boundary", "false_splits", "single_reviews", "passed")}
+                           for name, row in transfer.items()}}
+    params = {"identity": identity, "features": V2_FEATURES, "candidate_limit": POOL_LIMIT,
+              "boundary": boundary, "polarity": polarity, "m": recipe["m"], "recipe": recipe,
+              "grid": GRID, "rating_policy": policy, "space_policy": space_rule, "promoted": promoted,
+              "test_receipt": (args.output_dir / V2_RECEIPT).resolve().as_posix(),
+              "membership_snapshot": "multi-source-pass1", "v1_test": "retired; never scored"}
+    stats = {"kind": "TRAIN development, NOT E8", "identity": identity, "train": mapping,
+             "oracle": ceiling, "cv": development, "loso": transfer, "final_selection": selection,
+             "recipe": recipe, "rating_policy": policy, "promoted": promoted, "memo": dict(memo.stats),
+             "test": "NOT SCORED"}
+    if source_fingerprints(sources) != identity:
+        raise ValueError("Source inputs changed during training; no artifacts published")
+    check_v2_receipt(args.output_dir)
+    v2_artifacts(args)
+    exclusive_json(development_path, stats)
+    exclusive_json(params_path, params)
+    print("V2 TRAIN RESULT: " + json.dumps({"promoted": promoted, "oracle": ceiling,
+          "cv": {k: v for k, v in development.items() if k != "folds"}, "params": str(params_path)}), flush=True)
+    return params, stats
+
+
+def score_sources(args, sources, identity, loaded, memo):
+    check_v2_receipt(args.output_dir)
+    v2_label(args.label)
+    params, pin = load_params(args.params, args.params_sha256)
+    if (params["features"] != V2_FEATURES or params["identity"] != identity
+            or params["test_receipt"] != (args.output_dir / V2_RECEIPT).resolve().as_posix()):
+        raise ValueError("v2 params inputs or experiment receipt path changed")
+    result_path = args.output_dir / f"test_results_v2_{args.label}.json"
+    if result_path.exists():
+        raise FileExistsError("v2 test results already exist")
+    claim_v2_receipt(args.output_dir, {"started_unix": time(), "params_sha256": pin, "identity": identity})
+    examples, mapping = extract_sources(loaded, "test", memo, identity, args.output_dir)
+    examples = impute_reviews(examples, params["rating_policy"])
+    result = evaluate(examples, params["boundary"], params["polarity"], params["m"])
+    per_source, synthetic, named = {}, [], []
+    for source in loaded:
+        rows = [r for r in examples if r["source"] == source.spec.name]
+        per_source[source.spec.name] = evaluate(rows, params["boundary"], params["polarity"], params["m"])
+        cases, generator = synthetic_joins(rows, source.memberships)
+        per_source[source.spec.name]["synthetic_generator"] = generator
+        for case in cases:
+            text = case["content"]
+            features = pooled_gap_features(text, memo, source.space, token_states(text, memo.embedder))
+            cuts = cut_offsets(text, features, params["boundary"], params["m"])
+            hits, extras, _ = boundary_counts(text, cuts, [case["join"]])
+            synthetic.append(case | {"source": source.spec.name, "cuts": cuts, "hit": bool(hits), "extras": extras})
+        for text, expected in NAMED:
+            features = pooled_gap_features(text, memo, source.space, token_states(text, memo.embedder))
+            cuts = cut_offsets(text, features, params["boundary"], params["m"])
+            named.append({"source": source.spec.name, "content": text, "cuts": cuts, "parts": cut_parts(text, cuts),
+                          "expected_cut": expected, "passed": bool(cuts) == expected})
+    subsets = {"pooled": synthetic, "punctuation": [c for c in synthetic if c["punctuation"]],
+               "no_punctuation": [c for c in synthetic if not c["punctuation"]]}
+    subsets.update({s.spec.name: [c for c in synthetic if c["source"] == s.spec.name] for s in loaded})
+    summaries = {key: {"cases": len(cases), "hits": sum(c["hit"] for c in cases),
+                       "recall": sum(c["hit"] for c in cases) / len(cases) if cases else None}
+                 for key, cases in subsets.items()}
+    passed = (result["boundary"]["f1"] >= .7 and result["single_reviews"] > 0 and result["false_split_rate"] <= .05
+              and summaries["pooled"]["cases"] > 0 and summaries["pooled"]["recall"] >= .8
+              and all(c["passed"] for c in named))
+    result.update(per_source=per_source, mapping=mapping, synthetic=summaries, synthetic_cases=synthetic, named=named,
+                  pooled_boundary_checks_passed=passed, full_e8="PENDING mixed themes and final attribution")
+    if source_fingerprints(sources) != identity or file_hash(args.params) != pin:
+        raise ValueError("Inputs changed during scoring; receipt retained, results not published")
+    exclusive_json(result_path, result)
+    return result
+
+
+def multisource_main(args):
+    check_v2_receipt(args.output_dir)
+    if args.retrain_recipe:
+        raise ValueError("v2 uses its registered nested selection, not a change-16 recipe")
+    if args.train:
+        v2_artifacts(args)
+    elif not args.params or not args.params_sha256 or not args.label:
+        raise ValueError("v2 scoring requires --params, --params-sha256 and --label")
+    # Training and scoring share an exclusive process guard, separate from the permanent receipt.
+    lock = args.output_dir / "v2.active.json"
+    exclusive_json(lock, {"pid": os.getpid(), "mode": "train" if args.train else "score-test"})
+    memo = None
+    try:
+        check_v2_receipt(args.output_dir)
+        sources = source_specs(args.source)
+        identity = source_fingerprints(sources)
+        loaded = load_sources(sources)
+        memo = SplitCache(Embedder(model_name=identity["model_name"], fallback=None), args.output_dir / "v2_cache")
+        if args.train:
+            train_sources(args, sources, identity, loaded, memo)
+        else:
+            score_sources(args, sources, identity, loaded, memo)
+    finally:
+        if memo is not None:
+            memo.close()
+        lock.unlink()
+    return 0
 
 
 def main(argv=None):
@@ -793,12 +1090,22 @@ def main(argv=None):
     parser.add_argument("--aspects-dir", type=Path, default=ROOT / "data/cache/aspects")
     parser.add_argument("--ratings", type=Path, default=ROOT / "data/raw/app_store/2026-10-21.jsonl")
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
+    parser.add_argument("--source", action="append", nargs=4,
+                        metavar=("NAME", "ASPECTS_DIR", "SPACE_DIR", "RATINGS_JSON"),
+                        help="repeat for v2 multi-source inputs; source space contains its records")
+    parser.add_argument("--params", type=Path, help="explicit reviewed v2 artifact for one-shot scoring")
+    parser.add_argument("--params-sha256", help="exact reviewed v2 artifact digest")
     args = parser.parse_args(argv)
     if args.retrain_recipe and not args.train:
         parser.error("--retrain-recipe requires --train")
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.source:
+        return multisource_main(args)
+    check_v2_receipt(args.output_dir)
     if (args.output_dir / "test.started.json").exists():
         raise FileExistsError("Test receipt exists: neither re-scoring nor refitting is permitted")
+    if args.score_test:
+        raise ValueError("v1 TEST is retired unscored; v2 scoring requires --source")
     identity = fingerprints(args)
     records = {r.record_id: r for r in read_jsonl(args.input_dir / "records.jsonl", EvidenceRecord)}
     rows = load_teacher(args, records)

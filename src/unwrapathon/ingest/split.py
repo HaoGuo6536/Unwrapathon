@@ -213,9 +213,9 @@ class GapFeatures:
 
 
 def gap_features(content: str, embedder, space: GroupSpace, tokens: TokenStates,
-                 limit: int | None = TOP_GAPS) -> GapFeatures:
+                 limit: int | None = TOP_GAPS, *, requested=None) -> GapFeatures:
     """9a's exact pair objective plus contextual features, before fitted PCA."""
-    requested = student_gaps(content, limit)
+    requested = student_gaps(content, limit) if requested is None else requested
     gaps, similarities, states = [], [], []
     words = dict(word_spans(content))
     for gap in requested:
@@ -292,7 +292,9 @@ def fit_boundary(features: GapFeatures, labels: np.ndarray, *, balanced=True) ->
 
 def boundary_probabilities(features: GapFeatures, params: dict) -> np.ndarray:
     if params.get("kind") == STRONG_VERSION:
-        return tree_probabilities(strong_matrix(features, params["projections"]), params)
+        matrix = (features.matrix if isinstance(features, ProjectedGapFeatures)
+                  else strong_matrix(features, params["projections"]))
+        return tree_probabilities(matrix, params)
     return logistic_probabilities(boundary_matrix(features, params["pca"]), params["logistic"])[:, 1]
 
 
@@ -319,7 +321,7 @@ def select_offsets(content: str, features: GapFeatures, probability: np.ndarray,
 
 
 def choose_margin(single_reviews: list[tuple[str, GapFeatures, np.ndarray]], grid,
-                  *, threshold: float = .5) -> tuple[float, list]:
+                  *, threshold: float = .5, max_rate: float = .05) -> tuple[float, list]:
     """Only callers with RANDOM/TRAIN single-point reviews may calibrate m."""
     if not single_reviews:
         raise ValueError("No random training single-point reviews for calibration")
@@ -333,7 +335,7 @@ def choose_margin(single_reviews: list[tuple[str, GapFeatures, np.ndarray]], gri
         curve.append({"m": margin, "false_splits": false, "reviews": len(single_reviews),
                       "rate": false / len(single_reviews)})
     for row in curve:
-        if row["rate"] <= .05:
+        if row["rate"] <= max_rate:
             return row["m"], curve
     raise ValueError("No registered margin meets the false-split bar")
 
@@ -354,6 +356,9 @@ def cut_parts(content: str, cuts: list[int]) -> list[dict]:
 
 
 STRONG_VERSION = "16a_multiscale_v1"
+POOLED_VERSION = "18e_pool6_float32_v1"
+POOL_LIMIT = 6
+PROJECTED_FIELD = "matrix"
 BASE_FIELDS = ("gaps", "gains", "similarities", "states")
 EXTRA_FIELDS = ("context", "encodings", "numeric")
 NUMERIC_DIM = 55  # Five position, three token-cosine, 32 character, 15 CLS-scale features.
@@ -366,7 +371,14 @@ class StrongGapFeatures(GapFeatures):
     numeric: np.ndarray
 
 
+@dataclass(frozen=True, kw_only=True)
+class ProjectedGapFeatures(GapFeatures):
+    matrix: np.ndarray
+
+
 def feature_arrays(features):
+    if isinstance(features, ProjectedGapFeatures):
+        return {name: getattr(features, name) for name in (*BASE_FIELDS, "excluded", PROJECTED_FIELD)}
     names = BASE_FIELDS + (("excluded",) + EXTRA_FIELDS if isinstance(features, StrongGapFeatures)
                            else ("excluded",))
     return {name: getattr(features, name) for name in names}
@@ -375,14 +387,16 @@ def feature_arrays(features):
 def features_from_arrays(data):
     base = [data[name].copy() for name in BASE_FIELDS]
     excluded = int(data["excluded"])
+    if PROJECTED_FIELD in data:
+        return ProjectedGapFeatures(*base, excluded, matrix=data[PROJECTED_FIELD].copy())
     if all(name in data for name in EXTRA_FIELDS):
         return StrongGapFeatures(*base, excluded, **{name: data[name].copy() for name in EXTRA_FIELDS})
     return GapFeatures(*base, excluded)
 
 
-def strong_gap_features(content, embedder, space, tokens, limit=None):
+def strong_gap_features(content, embedder, space, tokens, limit=None, *, requested=None):
     """Frozen change-16 features. No teacher, rating or fitted model is consulted."""
-    base = gap_features(content, embedder, space, tokens, limit)
+    base = gap_features(content, embedder, space, tokens, limit, requested=requested)
     words = word_spans(content)
     indices = {start: i for i, (start, _) in enumerate(words)}
     context, numeric, texts = [], [], []
@@ -443,7 +457,65 @@ def strong_matrix(features, projections):
     matrix = np.column_stack(columns)
     if not np.isfinite(matrix).all():
         raise ValueError("Nonfinite strong boundary features")
-    return matrix
+    return matrix.astype(np.float32) if features.numeric.dtype == np.float32 else matrix
+
+
+def pooled_gaps(content, tokens, limit=POOL_LIMIT):
+    """Bounded contextual-discontinuity pool; no lexical or punctuation prior."""
+    words = word_spans(content)
+    ranked, excluded = [], 0
+    for k, (gap, end) in enumerate(words[1:], 1):
+        left = tokens.vectors[tokens.offsets[:, 1] <= gap]
+        right_ids = np.flatnonzero(tokens.offsets[:, 0] >= gap)
+        if not len(left) or not len(right_ids) or tokens.offsets[right_ids[0], 0] >= end:
+            excluded += 1
+            continue
+        right = tokens.vectors[right_ids]
+        score = max(1 - float(_unit(left[-w:].mean(axis=0)) @ _unit(right[:w].mean(axis=0)))
+                    for w in (1, 3, 8))
+        ranked.append((-score, gap, k))
+    kept = []
+    for _, gap, k in sorted(ranked):
+        if len(kept) < limit and all(abs(k - other) > 2 for _, other in kept):
+            kept.append((gap, k))
+    return sorted(gap for gap, _ in kept), excluded
+
+
+class TextMemo:
+    """One input's transient CLS deduplication, not a corpus-sized vector cache."""
+
+    def __init__(self, embedder):
+        self.embedder, self.rows, self.calls = embedder, {}, 0
+
+    def encode(self, texts):
+        missing = list(dict.fromkeys(text for text in texts if text not in self.rows))
+        if missing:
+            vectors = np.asarray(self.embedder.encode(missing), dtype=np.float32)
+            if vectors.ndim != 2 or len(vectors) != len(missing) or not np.isfinite(vectors).all():
+                raise ValueError("Invalid transient CLS vectors")
+            self.rows.update(zip(missing, vectors, strict=True))
+            self.calls += len(missing)
+        if not texts:
+            return self.embedder.encode([])
+        return np.asarray([self.rows[text] for text in texts], dtype=np.float32)
+
+
+def pooled_gap_features(content, embedder, space, tokens, limit=POOL_LIMIT):
+    gaps, excluded = pooled_gaps(content, tokens, limit)
+    features = strong_gap_features(content, embedder, space, tokens, requested=gaps)
+    arrays = {name: value.astype(np.float32) if isinstance(value, np.ndarray)
+              and np.issubdtype(value.dtype, np.floating) else value
+              for name, value in feature_arrays(features).items()}
+    arrays["excluded"] = excluded
+    return features_from_arrays(arrays)
+
+
+def project_features(features, boundary):
+    """Persist only the model-specific float32 inference matrix in v2 deployment."""
+    n = len(features.gaps)
+    return ProjectedGapFeatures(features.gaps, features.gains, np.zeros(n, dtype=np.float32),
+                                np.empty((n, 0), dtype=np.float32), features.excluded,
+                                matrix=strong_matrix(features, boundary["projections"]).astype(np.float32))
 
 
 def fit_strong_boundary(features, labels, configuration, *, projections=None):

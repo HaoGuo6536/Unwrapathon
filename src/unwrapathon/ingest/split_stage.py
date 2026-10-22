@@ -21,15 +21,20 @@ from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.segment import segment
 from unwrapathon.ingest.split import (
     NUMERIC_DIM,
+    POOL_LIMIT,
+    POOLED_VERSION,
     STRONG_VERSION,
     GapFeatures,
     StrongGapFeatures,
+    TextMemo,
     build_group_space,
     cut_offsets,
     cut_parts,
     feature_arrays,
     features_from_arrays,
     gap_features,
+    pooled_gap_features,
+    project_features,
     strong_gap_features,
     token_states,
     validate_strong_boundary,
@@ -45,6 +50,9 @@ from unwrapathon.paths import cache_dir, processed_dir
 from unwrapathon.themes.groups import ThemeGroup, group_inputs, grouping_algorithm
 
 PARAMS_SHA256 = "5026fc380f565e5d6f4bd8c8260f01d774ff40e77ca44a2f5ed5047f543a3765"
+V2_SOURCES = ("gplay_apps", "spotify_90d", "steam_games")
+V2_DATASETS = (*V2_SOURCES, "spotify_6w")
+SPACE_RULE = "same-encoder-grouping-loso-v1"
 PROVENANCE = ("records.jsonl", "ratings.json", "themes.jsonl", "labels.jsonl", "groups.jsonl",
               "block_embeddings.npy", "block_ids.txt", "dataset.json", "ingest_stats.json",
               "embed_stats.json", "themes_meta.json", "label_stats.json", "group_stats.json",
@@ -73,7 +81,7 @@ def load_params(path=None, expected_sha256=None):
         raise ValueError("split params SHA-256 mismatch")
     params = json.loads(payload)
     version = params["features"]["version"]
-    if (version not in ("9bc_v2", STRONG_VERSION)
+    if (version not in ("9bc_v2", STRONG_VERSION, POOLED_VERSION)
             or params["identity"]["encoding_scheme"] != ENCODING_SCHEME):
         raise ValueError("split params feature/encoding mismatch")
     # Exercise both exported students on one row, validating shapes and finiteness.
@@ -81,12 +89,14 @@ def load_params(path=None, expected_sha256=None):
     from unwrapathon.ingest.split import boundary_probabilities, predict_polarity
     features = GapFeatures(np.array([1]), np.zeros(1), np.zeros(1), np.zeros((1, dim)))
     models = [params["polarity"]]
-    if version == STRONG_VERSION:
+    if version in (STRONG_VERSION, POOLED_VERSION):
         validate_strong_boundary(params["boundary"])
         features = StrongGapFeatures(features.gaps, features.gains, features.similarities, features.states,
                                      context=np.zeros((1, 4, dim)), encodings=np.zeros((1, 6, dim)),
                                      numeric=np.zeros((1, NUMERIC_DIM)))
-        if params["candidate_limit"] is not None or digest(params["group_space"]) != params["group_space_sha256"]:
+        if version == POOLED_VERSION:
+            validate_v2_params(params, dim)
+        elif params["candidate_limit"] is not None or digest(params["group_space"]) != params["group_space_sha256"]:
             raise ValueError("strong params candidate/group-space mismatch")
     else:
         models.append(params["boundary"]["logistic"])
@@ -99,17 +109,20 @@ def load_params(path=None, expected_sha256=None):
     if not np.isfinite(probabilities).all():
         raise ValueError("nonfinite boundary parameters")
     if (not np.isfinite(params["m"]) or not 1 <= params["polarity"]["mean"][-1] <= 5
-            or params["candidate_limit"] not in (8, 16, 32, None)):
+            or params["candidate_limit"] not in (8, 16, 32, None, POOL_LIMIT)):
         raise ValueError("invalid split params")
     return params, actual
 
 
 def rating_values(records, ratings, params):
     """Use the fitted scaler's last mean: TRAIN span-weighted review stars."""
-    mean = float(params["polarity"]["mean"][-1])
+    policy = params.get("rating_policy")
+    mean = float(policy["fallback_value"] if policy else params["polarity"]["mean"][-1])
     values, missing = {}, 0
     for record in records:
         rating = ratings.get(record.record_id)
+        if policy and record.source_type.value == "steam":
+            rating = None
         if type(rating) not in (int, float) or not np.isfinite(rating) or not 1 <= rating <= 5:
             rating = mean
             missing += 1
@@ -117,11 +130,54 @@ def rating_values(records, ratings, params):
     stats = {"missing": missing, "records": len(records),
              "missing_share": missing / len(records) if records else 0.0,
              "fallback_value": mean, "fallback_source": "polarity.mean[-1] (TRAIN span-weighted stars)"}
+    if policy:
+        stats["fallback_source"] = "rating_policy.fallback_value (observed TRAIN span-weighted stars)"
+        stats["policy"] = policy["rule"]
     logger.info("Missing star ratings: %d/%d (%.2f%%); training mean %.6f",
                 missing, len(records), 100 * stats["missing_share"], mean)
     if missing:
         log_fallback(logger, "split ratings", f"{missing}/{len(records)} missing; TRAIN mean {mean:.6f}")
     return values, stats
+
+
+def space_payload(space):
+    return {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
+            "group_ids": list(space.group_ids)}
+
+
+def validate_v2_params(params, dim):
+    policy = params["space_policy"]
+    transfer = policy["loso"]
+    if (params["candidate_limit"] != POOL_LIMIT or not params["promoted"]
+            or policy["rule"] != SPACE_RULE or policy["dimension"] != dim
+            or policy["grouping_algorithm"] != grouping_algorithm()
+            or set(policy["accepted_datasets"]) != set(V2_DATASETS)
+            or set(policy["training_spaces"]) != set(V2_SOURCES)
+            or set(transfer) != set(V2_SOURCES)
+            or any(row["single_reviews"] <= 0 or not 0 <= row["false_splits"] / row["single_reviews"] <= .05
+                   for row in transfer.values())):
+        raise ValueError("v2 params lack passing production-source transfer evidence")
+    rating = params["rating_policy"]
+    if (rating["rule"] != "missing-train-mean-v1"
+            or not np.isfinite(rating["fallback_value"]) or not 1 <= rating["fallback_value"] <= 5):
+        raise ValueError("invalid v2 rating policy")
+
+
+def check_group_space(params, space, dataset):
+    actual = digest(space_payload(space))
+    policy = params.get("space_policy")
+    if policy:
+        seen = actual in policy["training_spaces"].values()
+        accepted = (dataset in policy["accepted_datasets"] and policy["rule"] == SPACE_RULE
+                    and len(space.corpus_mean) == policy["dimension"]
+                    and policy["grouping_algorithm"] == grouping_algorithm())
+        rule = policy["rule"]
+    else:
+        trained = params.get("group_space")
+        seen = trained is not None and actual == digest(trained)
+        accepted, rule = trained is None or seen, "legacy-exact-space"
+    return {"group_space_sha256": actual, "seen_in_training": seen,
+            "accepted": accepted, "rule": rule}
 
 
 class SplitCache:
@@ -169,15 +225,23 @@ class SplitCache:
             raise ValueError("Invalid split cache vector")
         return rows
 
-    def features(self, text, space, limit, identity, version="9bc_v2"):
+    def features(self, text, space, limit, identity, version="9bc_v2", boundary=None):
         key = digest([identity, version, text])
+        if version == POOLED_VERSION:
+            key = digest([key, limit, space_payload(space), boundary])
         row = self.db.execute("SELECT value FROM features WHERE key=?", (key,)).fetchone()
         if row is not None:
             self.stats["feature_hits"] += 1
             with np.load(io.BytesIO(row[0]), allow_pickle=False) as data:
                 return features_from_arrays(data)
-        extractor = strong_gap_features if version == STRONG_VERSION else gap_features
-        result = extractor(text, self, space, token_states(text, self.embedder), limit)
+        if version == POOLED_VERSION:
+            memo = TextMemo(self.embedder)
+            result = pooled_gap_features(text, memo, space, token_states(text, self.embedder), limit)
+            result = project_features(result, boundary)
+            self.stats["new_cls_texts"] += memo.calls
+        else:
+            extractor = strong_gap_features if version == STRONG_VERSION else gap_features
+            result = extractor(text, self, space, token_states(text, self.embedder), limit)
         stream = io.BytesIO()
         np.savez_compressed(stream, **feature_arrays(result))
         self.db.execute("INSERT OR IGNORE INTO features VALUES (?, ?)", (key, stream.getvalue()))
@@ -296,10 +360,14 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
         raise ValueError("Split encoder differs from pass 1")
     space_payload = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
                      "group_ids": list(space.group_ids)}
-    trained_space = params.get("group_space")
-    if trained_space is not None and digest(trained_space) != digest(space_payload):
+    space_check = check_group_space(params, space, dataset)
+    logger.info("Split group space: %s", space_check)
+    if not space_check["accepted"]:
         # Gain features and the margin m are calibrated on the training groups.
-        return no_split(directory, "params trained on a different group space; retrain on this pass 1")
+        result = no_split(directory, "params trained on a different group space; retrain on this pass 1")
+        result["group_space"] = space_check
+        write_json_atomic(directory / "split_stats.json", result)
+        return result
     identity = [stats["model_used"], ENCODING_SCHEME, params["candidate_limit"],
                 space_payload, feature_source_hashes()]
     cache = SplitCache(embedder, cache_dir("split"))
@@ -312,8 +380,9 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
             for block in record.blocks:
                 if record.content[block.char_start:block.char_end] != block.text:
                     raise ValueError("Split block offsets do not round-trip")
+                options = {"boundary": params["boundary"]} if params["features"]["version"] == POOLED_VERSION else {}
                 features = cache.features(block.text, space, params["candidate_limit"], identity,
-                                          params["features"]["version"])
+                                          params["features"]["version"], **options)
                 excluded += features.excluded
                 cuts = cut_offsets(block.text, features, params["boundary"], params["m"])
                 count += len(cuts)
@@ -361,7 +430,8 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
              "cuts_per_record": {str(k): v for k, v in sorted(Counter(cuts_by_record.values()).items())},
              "cut_share": sum(n > 0 for n in cuts_by_record.values()) / len(cuts_by_record) if cuts_by_record else 0.0,
              "cuts_by_record": cuts_by_record, "excluded_token_candidates": excluded,
-             "ratings": rating_stats, "cache": cache_stats, "fallbacks": drain_fallbacks()}
+             "ratings": rating_stats, "cache": cache_stats, "fallbacks": drain_fallbacks(),
+             "group_space": space_check}
     write_json_atomic(directory / "split_stats.json", stats)
     write_json_atomic(manifest_path, manifest)
     return stats
