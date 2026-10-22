@@ -585,10 +585,11 @@ def test_topic_reverification_revokes_stale_badge(dataset):
 
 @pytest.mark.parametrize("changed", ["themes.jsonl", "labels.jsonl"])
 def test_stale_group_inputs_drop_topics_with_fallback(dataset, changed):
-    from unwrapathon.themes.groups import group_inputs
+    from unwrapathon.themes.groups import group_inputs, grouping_algorithm
 
     add_group_fixture(dataset)
-    write_json_atomic(dataset / "group_stats.json", {"inputs": group_inputs(dataset)})
+    write_json_atomic(dataset / "group_stats.json", {"inputs": group_inputs(dataset),
+                                                     "algorithm": grouping_algorithm()})
     assert len(artifact.build_run("fixture").topics) == 2
     path = dataset / changed
     path.write_bytes(path.read_bytes() + b"\n")
@@ -640,3 +641,17 @@ def test_report_scopes_both_theme_and_topic_labels(dataset, monkeypatch):
         assert card.verification.verdict is Verdict.PARTIAL
         assert card.verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN"
     assert (dataset / "labels.jsonl").read_bytes() == labels_before
+
+
+@pytest.mark.parametrize("algorithm", [None, {"name": "older_grouping", "version": 1, "parameters": {}}])
+def test_groups_from_another_algorithm_drop_topics_with_fallback(dataset, algorithm):
+    from unwrapathon.themes.groups import group_inputs
+
+    add_group_fixture(dataset)
+    stats = {"inputs": group_inputs(dataset)} | ({"algorithm": algorithm} if algorithm else {})
+    write_json_atomic(dataset / "group_stats.json", stats)
+    run = artifact.build_run("fixture")
+    assert run.topics == []
+    assert any(line.startswith("FALLBACK: topics: groups were made by another grouping algorithm")
+               for line in run.meta.fallbacks)
+

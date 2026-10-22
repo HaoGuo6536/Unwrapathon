@@ -42,7 +42,7 @@ from unwrapathon.io import (
 )
 from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
 from unwrapathon.paths import cache_dir, processed_dir
-from unwrapathon.themes.groups import ThemeGroup, group_inputs
+from unwrapathon.themes.groups import ThemeGroup, group_inputs, grouping_algorithm
 
 PARAMS_SHA256 = "5026fc380f565e5d6f4bd8c8260f01d774ff40e77ca44a2f5ed5047f543a3765"
 PROVENANCE = ("records.jsonl", "ratings.json", "themes.jsonl", "labels.jsonl", "groups.jsonl",
@@ -234,6 +234,8 @@ def load_group_inputs(directory):
     directory = Path(directory)
     groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
     stats = json.loads((directory / "group_stats.json").read_text(encoding="utf-8"))
+    if stats.get("algorithm") != grouping_algorithm():
+        raise ValueError("pass-1 grouping algorithm/version/parameters mismatch; rerun group")
     if not (directory / "labels.jsonl").exists() or stats["inputs"] != group_inputs(directory):
         raise ValueError("pass-1 groups/labels mismatch")
     themes = read_jsonl(directory / "themes.jsonl", Theme)

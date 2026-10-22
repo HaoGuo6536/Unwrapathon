@@ -23,6 +23,7 @@ from unwrapathon.themes.groups import (
     group_bucket_counts,
     group_inputs,
     group_themes,
+    grouping_algorithm,
     temporal_pin,
     union_theme,
 )
@@ -52,7 +53,11 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     embedder = embedder if embedder is not None else Embedder(model_name=model_name, fallback=None)
     if embedder.model_name != model_name or embedder.encoding_scheme != ENCODING_SCHEME:
         raise ValueError("Grouping requires the run's embedding model and single_text_v1 encoding")
-    groups = group_themes(themes, embedder)
+    corpus_path = directory / "block_embeddings.npy"
+    if not corpus_path.exists():
+        raise FileNotFoundError(f"Grouping needs {corpus_path.name} as its corpus reference; rerun embed")
+    corpus = np.load(corpus_path, allow_pickle=False)
+    groups = group_themes(themes, embedder, corpus_embeddings=corpus)
     if groups and all(len(group.theme_ids) == 1 for group in groups):
         log_fallback(get_logger(__name__), "topic grouping", "singleton-only grouping")
     temporal_path = directory / "temporal.json"
@@ -96,7 +101,8 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
                                      offline=offline, no_label_cache=no_label_cache, client=client))
     attempts = [attempt for group in groups for attempt in group.label_attempts]
     stats = {
-        "inputs": inputs, "tau_group": TAU_GROUP, "cut_metric": "cosine_similarity", "linkage": "average",
+        "inputs": inputs, "algorithm": grouping_algorithm(), "tau_group": TAU_GROUP,
+        "cut_metric": "cosine_similarity", "linkage": "centroid",
         "embedding_model": model_name, "encoding_scheme": ENCODING_SCHEME,
         "provider": provider or settings.label_provider,
         "model_requested": resolve_model(settings, provider or settings.label_provider, model),

@@ -33,11 +33,11 @@ from unwrapathon.temporal.stage import group_states
 from unwrapathon.temporal.stage import run_stage as temporal_stage
 from unwrapathon.themes.groups import (
     TAU_GROUP,
-    TAU_GROUP_RAW,
     ThemeGroup,
-    _merge_raw_groups,
+    _centroid_groups,
     group_id_for,
     group_themes,
+    grouping_algorithm,
 )
 from unwrapathon.verify.verifier import verify
 
@@ -62,6 +62,10 @@ def labelled(theme_id, verdict=Verdict.VERIFIED):
                                                  explanation="test grouping input"))
 
 
+def corpus(dim=2):
+    return np.concatenate([np.eye(dim), -np.eye(dim)])
+
+
 def test_unlabelled_rejected_and_children_not_clustered():
     themes = [labelled("a"), labelled("b", Verdict.PARTIAL), labelled("c"),
               labelled("bad", Verdict.REJECTED), labelled("none"), labelled("unchecked"), labelled("child")]
@@ -69,9 +73,9 @@ def test_unlabelled_rejected_and_children_not_clustered():
     themes[-2].verification = None
     themes[-1].parent_theme_id = "a"
     vectors = Vectors([[1, 0], [1, 0], [0, 1]])
-    groups = group_themes(themes, vectors)
+    groups = group_themes(themes, vectors, corpus_embeddings=corpus())
     assert {tuple(group.theme_ids) for group in groups} == {("a", "b"), ("c",), ("bad",), ("none",), ("unchecked",)}
-    assert vectors.texts == ["a. Some topic.", "b. Some topic.", "c. Some topic."]
+    assert vectors.texts == ["a", "b", "c", "a. Some topic.", "b. Some topic.", "c. Some topic."]
 
 
 def test_style_variants_merge_and_ids_ignore_input_order():
@@ -82,97 +86,152 @@ def test_style_variants_merge_and_ids_ignore_input_order():
     themes = [labelled(f"{topic}_{style}") for topic in range(8) for style in STYLES]
     vectors = np.array([np.eye(8)[int(theme.theme_id[0])]
                         for theme in sorted(themes, key=lambda theme: theme.theme_id)])
-    first = group_themes(themes, Vectors(vectors))
-    second = group_themes(list(reversed(themes)), Vectors(vectors))
+    first = group_themes(themes, Vectors(vectors), corpus_embeddings=corpus(8))
+    second = group_themes(list(reversed(themes)), Vectors(vectors), corpus_embeddings=corpus(8))
     assert first == second and len(first) == len(TOPICS)
     assert all(len(group.theme_ids) == 3 and len({tid[0] for tid in group.theme_ids}) == 1 for group in first)
     assert group_id_for(["a", "bc"]) != group_id_for(["ab", "c"])
 
 
 def test_fixed_cut_is_similarity_not_distance():
-    assert TAU_GROUP == .45
-    vectors = [[1, 0], [.5, np.sqrt(.75)], [-1, 0], [-.5, -np.sqrt(.75)]]
-    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors(vectors))
+    assert TAU_GROUP == .53
+    vectors = [[1, 0], [.6, .8], [-1, 0], [-.6, -.8]]
+    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors(vectors), corpus_embeddings=corpus())
     assert {tuple(group.theme_ids) for group in groups} == {("a", "b"), ("c", "d")}
 
 
 @pytest.mark.parametrize("similarity,expected", [
-    (.46, {("a", "b"), ("c", "d")}), (.44, {("a",), ("b",), ("c",), ("d",)})])
+    (.54, {("a", "b"), ("c", "d")}), (.52, {("a",), ("b",), ("c",), ("d",)})])
 def test_cut_boundary_at_tau(similarity, expected):
     # u, w, -u, -w already have zero mean, so centring leaves cos(u, w) = similarity.
     w = [similarity, np.sqrt(1 - similarity ** 2)]
     vectors = [[1, 0], w, [-1, 0], [-w[0], -w[1]]]
-    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors(vectors))
+    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors(vectors), corpus_embeddings=corpus())
     assert {tuple(group.theme_ids) for group in groups} == expected
 
 
-@pytest.mark.parametrize("vectors,expected", [([[1, 1], [1, 1]], 1), ([[0, 0], [0, 0]], 2)])
-def test_zero_centred_vectors_use_raw_direction_if_available(vectors, expected):
-    assert len(group_themes([labelled("a"), labelled("b")], Vectors(vectors))) == expected
+@pytest.mark.parametrize("vectors,expected", [([[1, 1], [1, 1]], 1), ([[0, 0], [0, 0]], 2),
+                                              ([[1, 0], [1, 0]], 2)])
+def test_zero_directions_stay_singleton(vectors, expected):
+    groups = group_themes([labelled("a"), labelled("b")], Vectors(vectors),
+                          corpus_embeddings=np.array([[1., 0.]]))
+    assert len(groups) == expected
 
 
-@pytest.mark.parametrize("similarity,expected", [(.7399, 2), (.7401, 1)])
-def test_raw_second_pass_cut_boundary(similarity, expected):
-    assert TAU_GROUP_RAW == .74
+@pytest.mark.parametrize("similarity,expected", [(.5299, 2), (.5301, 1)])
+def test_two_themes_are_not_artificial_antipodes(similarity, expected):
     vectors = [[1, 0], [similarity, np.sqrt(1 - similarity ** 2)]]
-    groups = group_themes([labelled("a"), labelled("b")], Vectors(vectors))
-    assert len(groups) == expected  # The centred two-theme pass is antipodal.
+    groups = group_themes([labelled("a"), labelled("b")], Vectors(vectors), corpus_embeddings=corpus())
+    assert len(groups) == expected
 
 
-def test_frequent_topic_component_is_retained_in_second_pass():
+def test_frequent_topic_component_is_not_its_own_reference():
     vectors = np.column_stack([np.ones(6), .2 * np.eye(6)])
     centered = vectors - vectors.mean(axis=0)
     unit = centered / np.linalg.norm(centered, axis=1, keepdims=True)
     assert np.max((unit @ unit.T)[np.triu_indices(6, 1)]) < TAU_GROUP
     themes = [labelled(str(i)) for i in range(6)]
-    groups = group_themes(themes, Vectors(vectors))
+    groups = group_themes(themes, Vectors(vectors), corpus_embeddings=corpus(7))
     assert [group.theme_ids for group in groups] == [[str(i) for i in range(6)]]
     assert groups[0].label is None and groups[0].verification is None
     assert groups[0].group_id == group_id_for([str(i) for i in range(6)])
 
 
-def test_second_pass_averages_all_members_not_seed_groups():
-    similarities = np.eye(5)
-    similarities[:3, 3] = similarities[3, :3] = .95
-    similarities[:3, 4] = similarities[4, :3] = .65
-    similarities[3, 4] = similarities[4, 3] = .90
-    assert _merge_raw_groups([[0, 1, 2], [3], [4]], similarities) == [[0, 1, 2, 3], [4]]
+def test_centroid_cut_is_inclusive_and_ties_are_canonical():
+    vectors = np.array([[1., 0., 0.], [.5, np.sqrt(.75), 0.], [.5, -np.sqrt(.75), 0.]])
+    assert _centroid_groups(vectors, .5) == [[0, 1], [2]]
 
 
-def test_second_pass_preserves_seeds_and_does_not_follow_one_high_pair():
-    similarities = np.array([[1, .7, .62], [.7, 1, .80], [.62, .80, 1]])
-    assert _merge_raw_groups([[0, 1], [2]], similarities) == [[0, 1], [2]]
+@pytest.mark.parametrize("tau", [.51, .53, .55])
+def test_rescaled_label_vectors_keep_corpus_geometry_and_guards(tau):
+    # Scale invariance only: the stub embedder ignores the text, so this is not a wording test.
+    themes = [labelled(tid) for tid in ("ads_a", "ads_b", "crash", "shuffle", "widget")]
+    vectors = np.eye(4)[[0, 0, 1, 2, 3]]
+    before = group_themes(themes, Vectors(vectors), corpus_embeddings=corpus(4), tau=tau)
+    for theme in themes:
+        theme.label.label = "A reworded title for " + theme.theme_id
+        theme.label.summary = "A differently worded summary."
+    # Different text and vector magnitudes, identical corpus-centred directions.
+    after = group_themes(themes, Vectors(vectors * np.arange(1, 6)[:, None]),
+                         corpus_embeddings=corpus(4) * 7, tau=tau)
+    assert [(g.group_id, g.theme_ids) for g in before] == [(g.group_id, g.theme_ids) for g in after]
+    assert {tuple(g.theme_ids) for g in after} == {("ads_a", "ads_b"), ("crash",), ("shuffle",), ("widget",)}
 
 
-def test_second_pass_inclusive_cut_and_canonical_ties():
-    similarities = np.array([[1, .74, .74], [.74, 1, 0], [.74, 0, 1]])
-    assert _merge_raw_groups([[2], [1], [0]], similarities) == [[0, 1], [2]]
+def test_every_founder_guard_skips_veto_and_continues_merging():
+    vectors = np.random.default_rng(1074).normal(size=(16, 3))
+    vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
+    left, right = [0, 1, 4, 8, 10, 11, 15], [2, 12, 13]
+    centers = np.array([vectors[g].mean(axis=0) for g in (left, right)])
+    centers /= np.linalg.norm(centers, axis=1, keepdims=True)
+    assert centers[0] @ centers[1] > TAU_GROUP
+    union = vectors[left + right].mean(axis=0)
+    union /= np.linalg.norm(union)
+    assert np.min(vectors[left + right] @ union) < TAU_GROUP
+    # The vetoed highest pair must not prevent the lower pair from adding theme 14.
+    groups = _centroid_groups(vectors, TAU_GROUP)
+    assert groups == [left, [2, 12, 13, 14], [3, 7, 9], [5, 6]]
+    for members in groups:
+        center = vectors[members].mean(axis=0)
+        center /= np.linalg.norm(center)
+        assert np.min(vectors[members] @ center) >= TAU_GROUP
+
+
+def test_dual_views_use_distinct_texts_and_fixed_weights():
+    titles = np.array([[1., 0.], [1., 0.]])
+    full = np.array([[1., 0.], [-1., 0.]])
+    calls = []
+
+    def encode(texts):
+        calls.append(texts)
+        return titles if len(calls) == 1 else full
+
+    groups = group_themes([labelled("a"), labelled("b")], SimpleNamespace(encode=encode),
+                          corpus_embeddings=corpus())
+    assert calls == [["a", "b"], ["a. Some topic.", "b. Some topic."]]
+    assert len(groups) == 2  # .75 * 1 + .25 * -1 = .5, below the .53 cut.
+
+
+def test_corpus_reference_uses_every_normalized_row():
+    themes = [labelled("a"), labelled("b")]
+    vectors = [[1, 0], [.6, .8]]
+    merged = group_themes(themes, Vectors(vectors), corpus_embeddings=corpus())
+    separated = group_themes(themes, Vectors(vectors), corpus_embeddings=np.array([[100., 0.]]))
+    assert len(merged) == 1 and len(separated) == 2
+
+
+@pytest.mark.parametrize("reference", [[], [[0, 0]], [[np.nan, 0]], [[np.inf, 0]], [[], []]])
+def test_invalid_corpus_fails_closed(reference):
+    with pytest.raises(ValueError, match="corpus vectors"):
+        group_themes([labelled("a"), labelled("b")], Vectors([[1, 0], [1, 0]]),
+                     corpus_embeddings=reference)
 
 
 def test_zero_raw_vectors_cannot_merge_via_centering():
-    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors([[0, 0], [0, 0], [1, 0], [1, 0]]))
+    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors([[0, 0], [0, 0], [1, 0], [1, 0]]),
+                          corpus_embeddings=corpus())
     assert {tuple(g.theme_ids) for g in groups} == {("a",), ("b",), ("c", "d")}
 
 
 def test_duplicate_ids_fail_before_encoding():
     with pytest.raises(ValueError, match="unique"):
-        group_themes([labelled("a"), labelled("a")], Vectors([]))
+        group_themes([labelled("a"), labelled("a")], Vectors([]), corpus_embeddings=corpus())
 
 
 def test_empty_and_singleton_do_not_load_model():
     def forbidden(*args):
         raise AssertionError("model unnecessary")
     embedder = SimpleNamespace(encode=forbidden)
-    assert group_themes([], embedder) == []
+    assert group_themes([], embedder, corpus_embeddings=[]) == []
     theme = labelled("one")
-    group = group_themes([theme], embedder)[0]
+    group = group_themes([theme], embedder, corpus_embeddings=[])[0]
     assert group.label == theme.label and group.verification == theme.verification
 
 
 @pytest.mark.parametrize("vectors", [[[np.nan, 0], [0, 1]], [[1, 0]], [[], []]])
 def test_invalid_vectors_fail_closed(vectors):
     with pytest.raises(ValueError, match="finite and row-aligned"):
-        group_themes([labelled("a"), labelled("b")], Vectors(vectors))
+        group_themes([labelled("a"), labelled("b")], Vectors(vectors), corpus_embeddings=corpus())
 
 
 @pytest.fixture
@@ -239,7 +298,7 @@ def test_singletons_reuse_labels_without_calls(group_inputs):
 
 def test_group_stage_report_counts_and_fallback(group_inputs):
     directory, themes, _records = group_inputs
-    # Two identical labels need a third eligible direction to avoid zero centring.
+    # The fixture corpus points along [1, 0]; label directions must differ from it.
     extra = themes[0].model_copy(update={"theme_id": "third", "parent_theme_id": None})
     source_themes = read_jsonl(directory / "themes.jsonl", Theme)
     source_themes.append(extra)
@@ -249,11 +308,14 @@ def test_group_stage_report_counts_and_fallback(group_inputs):
     attempts.append(next(a for a in attempts if a.theme_id == "verified" and a.attempt == 2).model_copy(
         update={"theme_id": "third"}))
     write_jsonl_atomic(directory / "labels.jsonl", attempts)
-    vectors = Vectors([[1, 0], [0, 1], [1, 0]])  # partial, third, verified
+    vectors = Vectors([[0, 1], [0, -1], [0, 1]])  # partial, third, verified
     good = themes[0].label.model_dump(mode="json")
     stats = run_stage("fixture", Settings(), client=Fake(gemini(good)), embedder=vectors)
     groups = read_jsonl(directory / "groups.jsonl", ThemeGroup)
     assert stats["multi_member_groups"] == stats["api_calls"] == 1
+    assert stats["algorithm"] == grouping_algorithm()
+    assert stats["linkage"] == "centroid" and stats["tau_group"] == .53
+    assert stats["inputs"]["block_embeddings_sha256"]
     multi = next(g for g in groups if len(g.theme_ids) == 2)
     assert multi.theme_ids == ["partial", "verified"]
     assert multi.bucket_counts == {0: 1, 1: 1, 2: 1, 4: 1, 5: 1}  # shared r2 once; near-dupe r3 never

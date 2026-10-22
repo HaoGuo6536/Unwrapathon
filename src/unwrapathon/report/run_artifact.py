@@ -318,11 +318,18 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
         ThemeGroup,
         group_bucket_counts,
         group_inputs,
+        grouping_algorithm,
         temporal_pin,
         union_theme,
     )
 
-    inputs = _optional(directory / "group_stats.json").get("inputs")
+    stats = _optional(directory / "group_stats.json")
+    if stats and stats.get("algorithm") != grouping_algorithm():
+        # Checked first: a new algorithm can also change the input fingerprint keys.
+        fallbacks.append("FALLBACK: topics: groups were made by another grouping algorithm or version; "
+                         "topics dropped, rerun group")
+        return []
+    inputs = stats.get("inputs")
     if inputs is not None and inputs != group_inputs(directory):
         # Re-clustered or relabelled since grouping: a now-REJECTED member must not stay grouped.
         fallbacks.append("FALLBACK: topics: themes or labels changed since the group stage; "

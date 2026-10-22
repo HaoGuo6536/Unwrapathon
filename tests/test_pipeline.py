@@ -18,7 +18,7 @@ from unwrapathon.ingest.segment import segment
 from unwrapathon.ingest.split import GapFeatures, fit_boundary, fit_polarity
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.paths import processed_dir
-from unwrapathon.themes.groups import ThemeGroup, group_inputs
+from unwrapathon.themes.groups import ThemeGroup, group_inputs, grouping_algorithm
 
 
 class Encoder:
@@ -86,7 +86,8 @@ def split_data(tmp_path, monkeypatch):
     write_jsonl_atomic(directory / "themes.jsonl", themes)
     write_jsonl_atomic(directory / "labels.jsonl", [])
     write_jsonl_atomic(directory / "groups.jsonl", groups)
-    write_json_atomic(directory / "group_stats.json", {"inputs": group_inputs(directory)})
+    write_json_atomic(directory / "group_stats.json", {"inputs": group_inputs(directory),
+                                                       "algorithm": grouping_algorithm()})
     write_json_atomic(directory / "embed_stats.json", {"model_used": "toy", "encoding_scheme": ENCODING_SCHEME,
                                                        "embedding_sha256": embedding_sha256(emb, ids)})
     write_json_atomic(directory / "ratings.json", {r.record_id: 5 for r in records})
@@ -196,6 +197,31 @@ def test_missing_group_inputs_are_nonmutating_fallback(split_data, name):
     assert not stats["enabled"] and stats["fallbacks"]
     assert (split_data.directory / "records.jsonl").read_bytes() == original
     assert not (split_data.directory / "pass1").exists()
+
+
+@pytest.mark.parametrize("change", ["missing", "name", "version", "parameters", "corpus"])
+def test_split_refuses_foreign_group_algorithm_without_cutting(split_data, change):
+    directory = split_data.directory
+    stats = json.loads((directory / "group_stats.json").read_text())
+    if change == "missing":
+        del stats["algorithm"]
+    elif change == "parameters":
+        stats["algorithm"]["parameters"]["tau_group"] = .74
+    elif change == "corpus":
+        matrix = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+        matrix[0] *= -1
+        np.save(directory / "block_embeddings.npy", matrix)
+    else:
+        stats["algorithm"][change] = "another_algorithm_generation"
+    write_json_atomic(directory / "group_stats.json", stats)
+    original = (directory / "records.jsonl").read_bytes()
+    with pytest.raises(ValueError, match="mismatch"):
+        split_stage.load_group_inputs(directory)
+    result = do_split(split_data)
+    assert not result["enabled"]
+    assert any("FALLBACK: split:" in message and "single-pass" in message for message in result["fallbacks"])
+    assert (directory / "records.jsonl").read_bytes() == original
+    assert not (directory / "pass1").exists() and not split_data.encoder.calls
 
 
 def test_split_rejects_hash_mismatch(split_data):

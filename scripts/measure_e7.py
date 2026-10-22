@@ -196,11 +196,10 @@ def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
     from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
     from unwrapathon.label.models import LabelAttempt
     from unwrapathon.themes.groups import (
-        TAU_GROUP,
-        TAU_GROUP_RAW,
         ThemeGroup,
         group_inputs,
         group_themes,
+        grouping_algorithm,
     )
     from unwrapathon.verify.verifier import verify
 
@@ -227,7 +226,8 @@ def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
     if embedder.model_name != stats["model_used"] or embedder.encoding_scheme != ENCODING_SCHEME:
         raise ValueError("Grouping requires the run's embedding model and single_text_v1 encoding")
     before = read_jsonl(directory / "groups.jsonl", ThemeGroup)
-    after = group_themes(themes, embedder)
+    corpus = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+    after = group_themes(themes, embedder, corpus_embeddings=corpus)
     by_id = {theme.theme_id: theme for theme in themes}
 
     def describe(groups):
@@ -241,7 +241,7 @@ def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
     multi = [group.group_id for group in after if len(group.theme_ids) > 1]
     result = {"status": "OWNER_REVIEW_REQUIRED", "input_directory": str(directory), "inputs": inputs,
               "embedding_model": embedder.model_name, "encoding_scheme": embedder.encoding_scheme,
-              "tau_group_centered": TAU_GROUP, "tau_group_raw_second_pass": TAU_GROUP_RAW,
+              "algorithm": grouping_algorithm(),
               "api_calls": 0, "before": describe(before), "after": describe(after),
               "group_labels_required": multi, "new_group_labels_required": [gid for gid in multi if gid not in prior_ids],
               "note": "Membership-only output: no group labelling, bucket counts or temporal states computed. "

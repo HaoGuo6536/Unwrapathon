@@ -1,4 +1,4 @@
-"""Centred topic groups followed by the PLAN-012 change-17 duplicate merge."""
+"""Corpus-referenced, dual-view topic groups with an every-founder merge guard."""
 
 import hashlib
 import json
@@ -21,11 +21,21 @@ from unwrapathon.contracts import (
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.label.models import LabelAttempt
 
-# The overlap probe's cuts are SIMILARITIES; scipy takes distance = 1 - similarity.
-TAU_GROUP = 0.45
-# Change 17's raw-label second pass, fixed on the style corpus and spotify_6w before 90d
-# scoring; 90d passes only for 0.733 < cut <= 0.771 (docs/records/2026-10-21-eval-e7-real-data.md).
-TAU_GROUP_RAW = 0.74
+# Attempt 2: development margin [.51, .55]; confirmatory two-pass run still pending.
+# See docs/records/2026-10-21-eval-e7-real-data.md for the selection and limitations.
+TAU_GROUP = 0.53
+TITLE_WEIGHT = 0.75
+GROUP_ALGORITHM = "corpus_dual_view_guarded_centroid"
+GROUP_VERSION = 2
+
+
+def grouping_algorithm() -> dict:
+    return {"name": GROUP_ALGORITHM, "version": GROUP_VERSION,
+            "parameters": {"tau_group": TAU_GROUP, "title_weight": TITLE_WEIGHT,
+                           "full_label_weight": 1 - TITLE_WEIGHT,
+                           "reference": "mean_unit_all_block_embeddings",
+                           "linkage": "centroid", "guard": "every_founder_at_tau",
+                           "cut_metric": "cosine_similarity"}}
 
 
 class ThemeGroup(BaseModel):
@@ -39,12 +49,13 @@ class ThemeGroup(BaseModel):
 
 
 def group_inputs(directory: Path) -> dict[str, str | None]:
-    """Hash the theme and final-label files a groups.jsonl was built from."""
+    """Pin memberships, final labels and the all-block centring reference."""
     def digest(name: str) -> str | None:
         path = directory / name
         return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
-    return {"themes_sha256": digest("themes.jsonl"), "labels_sha256": digest("labels.jsonl")}
+    return {"themes_sha256": digest("themes.jsonl"), "labels_sha256": digest("labels.jsonl"),
+            "block_embeddings_sha256": digest("block_embeddings.npy")}
 
 
 def temporal_pin(meta: Mapping) -> str | None:
@@ -61,32 +72,50 @@ def group_id_for(theme_ids: Sequence[str]) -> str:
     return "grp_" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
-def _merge_raw_groups(memberships: list[list[int]], similarities: np.ndarray,
-                      tau: float = TAU_GROUP_RAW) -> list[list[int]]:
-    """Average all cross-theme pairs, not equally weighted seed-group centroids."""
-    groups = sorted(sorted(members) for members in memberships)
+def _unit(vectors: np.ndarray) -> np.ndarray:
+    norms = np.linalg.norm(vectors, axis=-1, keepdims=True)
+    return np.divide(vectors, norms, out=np.zeros_like(vectors), where=norms > 1e-12)
+
+
+def _centroid_groups(vectors: np.ndarray, tau: float) -> list[list[int]]:
+    """One vote per founding theme; a veto must not hide another admissible pair.
+
+    Recomputes every centre per merge (about O(n^3 d)); fine for the tens of top-level
+    themes a run labels, not for thousands.
+    """
+    groups = [[i] for i in range(len(vectors))]
     while len(groups) > 1:
-        candidates = [(float(similarities[np.ix_(left, right)].mean()), i, j)
-                      for i, left in enumerate(groups) for j, right in enumerate(groups) if i < j]
-        similarity, i, j = max(candidates, key=lambda pair: (pair[0], -pair[1], -pair[2]))
-        if similarity < tau:
+        centers = _unit(np.asarray([vectors[members].mean(axis=0) for members in groups]))
+        similarities = centers @ centers.T
+        candidates = sorted(((float(similarities[i, j]), i, j)
+                             for i in range(len(groups)) for j in range(i + 1, len(groups))
+                             if similarities[i, j] >= tau), key=lambda pair: (-pair[0], pair[1], pair[2]))
+        for _, i, j in candidates:
+            members = sorted(groups[i] + groups[j])
+            center = _unit(vectors[members].mean(axis=0))
+            if np.all(vectors[members] @ center >= tau):
+                groups[i] = members
+                del groups[j]
+                groups.sort()
+                break
+        else:
             break
-        groups[i] = sorted(groups[i] + groups[j])
-        del groups[j]
-        groups.sort()
     return groups
 
 
-def group_themes(themes: Sequence[Theme], embedder) -> list[ThemeGroup]:
+def group_themes(themes: Sequence[Theme], embedder, *, corpus_embeddings: np.ndarray,
+                 tau: float = TAU_GROUP) -> list[ThemeGroup]:
     """Group only labelled roots; canonical input order also fixes linkage ties.
 
-    Centred average linkage seeds a raw-label average-linkage second pass: frequent
-    topics lose their shared component when it contributes to the centring mean.
-    Zero raw vectors stay singleton; zero centred vectors can join in the raw pass.
+    The all-block mean does not change with the number or wording of theme labels.
+    Titles anchor the topic; the full-label view retains supporting detail. This
+    is measured wording robustness, not invariance to arbitrary generated text.
     The injected embedder must use the run's model and canonical single_text_v1 encoding.
     """
     if len({theme.theme_id for theme in themes}) != len(themes):
         raise ValueError("theme IDs must be unique")
+    if not math.isfinite(tau) or not 0 < tau <= 1:
+        raise ValueError("group similarity cut must be in (0, 1]")
     roots = sorted((theme for theme in themes if theme.parent_theme_id is None),
                    key=lambda theme: theme.theme_id)
     eligible = [theme for theme in roots if theme.label is not None
@@ -96,39 +125,28 @@ def group_themes(themes: Sequence[Theme], embedder) -> list[ThemeGroup]:
     if len(eligible) < 2:
         memberships.extend([theme.theme_id] for theme in eligible)
     else:
-        from scipy.cluster.hierarchy import fcluster, linkage
-        from scipy.spatial.distance import pdist
-
-        vectors = np.asarray(embedder.encode([
-            theme.label.label + ". " + theme.label.summary for theme in eligible
-        ]), dtype=np.float64)
-        if (vectors.ndim != 2 or len(vectors) != len(eligible) or vectors.shape[1] == 0
-                or not np.isfinite(vectors).all()):
-            raise ValueError("label vectors must be finite and row-aligned")
-        raw_norms = np.linalg.norm(vectors, axis=1)
-        raw_unit = np.divide(vectors, raw_norms[:, None], out=np.zeros_like(vectors),
-                             where=raw_norms[:, None] > 1e-12)
-        vectors = vectors - vectors.mean(axis=0)
-        norms = np.linalg.norm(vectors, axis=1)
-        has_direction = (norms > 1e-12) & (raw_norms > 1e-12)
+        corpus = np.asarray(corpus_embeddings, dtype=np.float64)
+        if (corpus.ndim != 2 or not len(corpus) or not corpus.shape[1]
+                or not np.isfinite(corpus).all() or np.any(np.linalg.norm(corpus, axis=1) <= 1e-12)):
+            raise ValueError("corpus vectors (block_embeddings.npy) must be finite, nonzero and nonempty")
+        reference = _unit(corpus).mean(axis=0)
+        titles = [theme.label.label for theme in eligible]
+        full = [theme.label.label + ". " + theme.label.summary for theme in eligible]
+        views, has_direction = [], np.ones(len(eligible), dtype=bool)
+        for texts in (titles, full):
+            vectors = np.asarray(embedder.encode(texts), dtype=np.float64)
+            if vectors.shape != (len(eligible), corpus.shape[1]) or not np.isfinite(vectors).all():
+                raise ValueError("label vectors must be finite and row-aligned with the corpus dimension")
+            raw_norms = np.linalg.norm(vectors, axis=1)
+            centered = _unit(vectors) - reference
+            has_direction &= (raw_norms > 1e-12) & (np.linalg.norm(centered, axis=1) > 1e-12)
+            views.append(_unit(centered))
+        vectors = np.column_stack([math.sqrt(TITLE_WEIGHT) * views[0],
+                                   math.sqrt(1 - TITLE_WEIGHT) * views[1]])
         usable = np.flatnonzero(has_direction)
         memberships.extend([eligible[i].theme_id] for i in np.flatnonzero(~has_direction))
-        if len(usable) < 2:
-            memberships.extend([eligible[i].theme_id] for i in usable)
-        else:
-            distances = np.clip(pdist(vectors[usable], metric="cosine"), 0, 2)
-            labels = fcluster(linkage(distances, method="average"),
-                              t=1 - TAU_GROUP, criterion="distance")
-            for label in sorted(set(labels)):
-                memberships.append([eligible[i].theme_id
-                                    for i, cluster in zip(usable, labels, strict=True) if cluster == label])
-        indices = {theme.theme_id: i for i, theme in enumerate(eligible) if raw_norms[i] > 1e-12}
-        seeds = [[indices[tid] for tid in members] for members in memberships
-                 if all(tid in indices for tid in members)]
-        memberships = [members for members in memberships if any(tid not in indices for tid in members)]
-        similarities = np.clip(raw_unit @ raw_unit.T, -1, 1)
-        memberships.extend([eligible[i].theme_id for i in members]
-                           for members in _merge_raw_groups(seeds, similarities))
+        memberships.extend([eligible[usable[i]].theme_id for i in members]
+                           for members in _centroid_groups(vectors[usable], tau))
     by_id = {theme.theme_id: theme for theme in roots}
     result = []
     for members in memberships:

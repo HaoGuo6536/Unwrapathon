@@ -10,7 +10,7 @@ from test_run_artifact import make_dataset
 
 from unwrapathon.contracts import Theme
 from unwrapathon.io import read_jsonl, write_jsonl_atomic
-from unwrapathon.themes.groups import ThemeGroup, group_id_for
+from unwrapathon.themes.groups import ThemeGroup, group_id_for, grouping_algorithm
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -58,9 +58,11 @@ def test_real_report_is_offline_read_only_and_lists_members(monkeypatch, tmp_pat
     monkeypatch.setattr("unwrapathon.config.load_env", forbidden)
     monkeypatch.setattr("unwrapathon.label.run.label_groups", forbidden)
     output = tmp_path / "result"
-    result = script.measure_real(directory, output, embedder=Vectors([[1, 0], [1, 0]]))
+    result = script.measure_real(directory, output, embedder=Vectors([[0, 1], [0, 1]]))
     assert snapshot == {p.name: p.read_bytes() for p in directory.iterdir()}
     assert result["api_calls"] == 0 and result["status"] == "OWNER_REVIEW_REQUIRED"
+    assert result["algorithm"] == grouping_algorithm()
+    assert result["inputs"]["block_embeddings_sha256"]
     assert len(result["before"]) == 3 and len(result["after"]) == 2
     merged = next(g for g in result["after"] if len(g["members"]) > 1)
     assert [m["label"] for m in merged["members"]] == ["Partial downloads", "Verified downloads"]

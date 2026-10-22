@@ -198,7 +198,7 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
     db = sqlite3.connect(output_dir / "detector.sqlite")
     try:
         memo = MemoEmbedder(embedder, db)
-        groups = group_themes(themes, memo)
+        groups = group_themes(themes, memo, corpus_embeddings=matrix)
         space = build_group_space(groups, themes, block_ids, matrix)
         db.execute("CREATE TABLE IF NOT EXISTS detections (signature TEXT, rid TEXT, value TEXT, "
                    "PRIMARY KEY (signature, rid))")
