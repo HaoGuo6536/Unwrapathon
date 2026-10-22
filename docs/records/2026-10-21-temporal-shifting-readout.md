@@ -31,6 +31,11 @@ Discovery HEAD: `108593c4959c15cfc34ac10de7ac84719ef04a52`, branch main.
   by cos(block-centre, c_t) minus cos(block-centre, m_{t-1}), with block_id as
   deterministic tie-break. Use the carried pre-update memory, never m_t.
   Ordinary cosine is zero for a zero-norm pair. Take up to three eligible blocks.
+  **Superseded on 2026-10-21:** since the owner's report of off-topic quotes, only members at or
+  above the theme's 25th-percentile closeness to its centre are eligible, and each entry counts
+  `day_blocks` / `loose_blocks`. The quote lists below predate that fix; see
+  `docs/records/2026-10-21-shifting-quote-regression.md` and the regenerated
+  `docs/records/2026-10-21-shifting-examples.md`.
 - Existing Block offsets address normalised `content`, not `content_raw`.
   Map the exact span to raw using non-whitespace canonical-decomposition character
   positions (excluding ingestion's stripped zero-width characters), validate the
