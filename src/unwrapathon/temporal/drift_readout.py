@@ -16,12 +16,19 @@ from unwrapathon.ingest.normalise import normalise
 from unwrapathon.log import get_logger, log_fallback
 from unwrapathon.temporal.centroids import build_centroid_series
 from unwrapathon.temporal.vector_gate import VectorParams, run_vector_gate
+from unwrapathon.themes.rounds import centroid, consolidation_embeddings
 from unwrapathon.verify.verifier import verify
 
 # E10 attempt 2 freeze: docs/records/2026-10-21-eval-e10-drift.md.
 MODEL_SHA256 = "3359e2e42724101914c386610445f1a3bc3a17c6911462858fb88d4fab2aaeaf"
 THRESHOLD_SOURCE = "synthetic_e10"
 DAILY_SECONDS = 86400  # The frozen model was trained on daily buckets (burn-in 14).
+# [assumed] Quotes come only from a theme's tighter three quarters: members whose
+# consolidation-space cosine to the theme centroid is at least the theme's 25th
+# percentile. Ranking far from memory otherwise surfaces loose members (owner
+# review 2026-10-21: a lyrics insult quoted for an ads theme). Chosen after
+# reading the 11 final flags; evaluation-informed, not pre-registered.
+QUOTE_FLOOR_PERCENTILE = 25
 logger = get_logger(__name__)
 
 
@@ -66,15 +73,32 @@ def _cosine(left, right):
     return float(np.clip(np.dot(left, right) / denom, -1, 1)) if denom > 1e-24 else 0.0
 
 
-def _quotes(theme, bucket, centroid, previous, centre, owners, vectors, buckets):
-    ranked = []
+def _typical(theme, space_vectors, positions):
+    """Member blocks at or above the theme's QUOTE_FLOOR_PERCENTILE closeness to its centre."""
+    members = sorted(set(theme.member_block_ids))
+    rows = space_vectors[[positions[block_id] for block_id in members]]
+    closeness = rows @ centroid(rows)
+    floor = np.percentile(closeness, QUOTE_FLOOR_PERCENTILE)
+    return {block_id for block_id, value in zip(members, closeness, strict=True) if value >= floor}
+
+
+def _day_blocks(theme, bucket, owners, buckets):
+    """Countable member blocks whose record falls in this bucket, in id order."""
+    day = []
     for block_id in sorted(set(theme.member_block_ids)):
+        record, _ = owners[block_id]
+        if (is_countable(record) and record.record_id in theme.member_record_ids
+                and int((record.timestamp_source - buckets.origin) // buckets.bucket_seconds) == bucket):
+            day.append(block_id)
+    return day
+
+
+def _quotes(theme, candidates, day_centroid, previous, centre, owners, vectors):
+    ranked = []
+    for block_id in candidates:
         record, block = owners[block_id]
-        if (not is_countable(record) or record.record_id not in theme.member_record_ids
-                or int((record.timestamp_source - buckets.origin) // buckets.bucket_seconds) != bucket):
-            continue
         vector = vectors[block_id] - centre
-        score = _cosine(vector, centroid) - _cosine(vector, previous)
+        score = _cosine(vector, day_centroid) - _cosine(vector, previous)
         ranked.append((score, block_id, record, block))
     quotes = []
     for score, block_id, record, block in sorted(ranked, key=lambda row: (-row[0], row[1])):
@@ -93,8 +117,12 @@ def _quotes(theme, bucket, centroid, previous, centre, owners, vectors, buckets)
     return quotes
 
 
-def build_readout(themes, records, embeddings, block_ids, buckets, params, model_sha256):
-    """Pure readout on the stage grid; E10's top-level pooled centroid logic."""
+def build_readout(themes, records, embeddings, block_ids, buckets, params, model_sha256,
+                  space="centered"):
+    """Pure readout on the stage grid; E10's top-level pooled centroid logic.
+
+    ``space`` is the themes' consolidation space (S5.2), used only to choose quotes.
+    """
     drifts = {theme.theme_id: None for theme in themes}
     meta = _meta(model_sha256)
     top = [i for i, theme in enumerate(themes) if theme.parent_theme_id is None]
@@ -111,24 +139,43 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
         meta["flagged_share"] = meta["flagged_theme_buckets"] / meta["defined_theme_buckets"]
     owners = {block.block_id: (record, block) for record in records for block in record.blocks}
     vectors = dict(zip(block_ids, np.asarray(embeddings, float), strict=True))
+    positions = {block_id: i for i, block_id in enumerate(block_ids)}
+    space_vectors, space_failed = None, False  # Built once, only when some theme is Shifting.
     for i, theme in enumerate(roots):
         defined = np.flatnonzero(out["defined"][i])
         if not len(defined):
             continue
         t = int(defined[-1])
         shifting = bool(out["shifting"][i, t])
+        if shifting and space_vectors is None and not space_failed:
+            try:
+                space_vectors = consolidation_embeddings(embeddings, space)
+            except ValueError as error:
+                # Quotes are evidence only: losing them must not erase the flags.
+                space_failed = True
+                log_fallback(logger, "temporal drift quotes", f"none chosen; flags kept: {error}")
+        pooled = shifting and space_vectors is not None
+        quotes, day, candidates = [], [], []
+        if pooled:
+            day = _day_blocks(theme, t, owners, grid)
+            typical = _typical(theme, space_vectors, positions)
+            candidates = [block_id for block_id in day if block_id in typical]
+            quotes = _quotes(theme, candidates, arrays["c"][i, t], out["m"][i, t - 1],
+                             arrays["centre"], owners, vectors)
         drifts[theme.theme_id] = {
             "delta": float(out["delta"][i, t]), "p": float(out["p"][i, t]),
             "shifting": shifting, "shifting_buckets": np.flatnonzero(out["shifting"][i]).tolist(),
             "bucket": t, "model_sha256": model_sha256, "threshold_source": THRESHOLD_SOURCE,
-            "quotes": _quotes(theme, t, arrays["c"][i, t], out["m"][i, t - 1],
-                              arrays["centre"], owners, vectors, grid) if shifting else [],
+            "quotes": quotes,
+            # How much of the readout day the quote floor set aside (null unless quotes were chosen).
+            "day_blocks": len(day) if pooled else None,
+            "loose_blocks": len(day) - len(candidates) if pooled else None,
         }
         meta["shifting_themes"] += int(shifting)
     return drifts, meta
 
 
-def load_readout(directory: Path, themes, records, buckets):
+def load_readout(directory: Path, themes, records, buckets, space="centered"):
     """Fail closed for optional drift inputs; scalar temporal processing is independent."""
     digest = None
     try:
@@ -143,7 +190,7 @@ def load_readout(directory: Path, themes, records, buckets):
         params = VectorParams.from_dict(json.loads(blob)["models"]["vector"]["params"])
         embeddings = np.load(directory / "block_embeddings.npy", allow_pickle=False, mmap_mode="r")
         block_ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
-        return build_readout(themes, records, embeddings, block_ids, buckets, params, digest)
+        return build_readout(themes, records, embeddings, block_ids, buckets, params, digest, space)
     except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
         log_fallback(logger, "temporal drift", f"unavailable; drift is null: {error}")
         return {theme.theme_id: None for theme in themes}, _meta(digest)

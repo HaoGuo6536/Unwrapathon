@@ -89,6 +89,17 @@ class ThemeDrift(BaseModel):
     model_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     threshold_source: Literal["synthetic_e10"]
     quotes: list[DriftQuote] = Field(default_factory=list, max_length=3)
+    # Readout-day blocks, and those below the quote floor (absent on older runs).
+    day_blocks: int | None = Field(default=None, ge=0)
+    loose_blocks: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def _loose_within_day(self):
+        if (self.day_blocks is None) != (self.loose_blocks is None):
+            raise ValueError("day_blocks and loose_blocks are set together")
+        if self.day_blocks is not None and self.loose_blocks > self.day_blocks:
+            raise ValueError("loose_blocks cannot exceed day_blocks")
+        return self
 
 
 class RunTheme(Theme):

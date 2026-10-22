@@ -85,6 +85,7 @@ def make_dataset(tmp_path, monkeypatch):
         "model_sha256": "0" * 64, "threshold_source": "synthetic_e10",
         "quotes": [{"record_id": records[1].record_id, "block_id": "b1",
                     "quote": records[1].content_raw, "score": .3}],
+        "day_blocks": 2, "loose_blocks": 1,
     }
     stats = {
         "ingest_stats.json": {"raw_items": 8, "records": 6, "exact_duplicates": 2, "fallbacks": ["shared", "ingest"]},
@@ -127,6 +128,17 @@ def test_drift_round_trip_and_legacy_null(dataset):
     for theme in legacy["themes"]:
         del theme["drift"]
     assert all(theme.drift is None for theme in artifact.RunArtifact.model_validate(legacy).themes)
+
+
+def test_drift_day_counts_are_optional_paired_and_bounded():
+    base = {"delta": .2, "p": .8, "shifting": True, "bucket": 1, "model_sha256": "0" * 64,
+            "threshold_source": "synthetic_e10"}
+    older = artifact.ThemeDrift.model_validate(base)  # A run from before the quote floor.
+    assert older.day_blocks is older.loose_blocks is None
+    assert artifact.ThemeDrift.model_validate({**base, "day_blocks": 6, "loose_blocks": 6}).loose_blocks == 6
+    for bad in ({"day_blocks": 6}, {"loose_blocks": 1}, {"day_blocks": 2, "loose_blocks": 3}):
+        with pytest.raises(ValueError):
+            artifact.ThemeDrift.model_validate({**base, **bad})
 
 
 def test_fixture_regenerates_identically(dataset, tmp_path):
@@ -364,7 +376,9 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
     calls = []
     def imported(name):
         return SimpleNamespace(run_stage=lambda *a, **kw: calls.append((name, a, kw)))
-    monkeypatch.setattr(runner.importlib, "import_module", imported)
+    # Replace the runner's own reference only: patching importlib.import_module itself
+    # also breaks third-party imports (networkx via importlib.resources) during main().
+    monkeypatch.setattr(runner, "importlib", SimpleNamespace(import_module=imported))
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
     assert runner.main(["--dataset", "fixture", "--until", "group", "--offline", "--no-split", "--embed-model", "embed-x",
                         "--label-model", "label-x", "--round0", "labelprop", "--bucket", "week",

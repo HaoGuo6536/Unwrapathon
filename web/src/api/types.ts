@@ -40,6 +40,8 @@ export interface Theme {
     shifting_buckets?: number[]; bucket?: number; model_sha256?: string
     threshold_source?: 'synthetic_e10'
     quotes?: { record_id: string; block_id: string; quote: string; score: number }[]
+    // Readout-day blocks and those below the quote floor; absent on older runs.
+    day_blocks?: number | null; loose_blocks?: number | null
   } | null
 }
 export type RunTheme = Theme

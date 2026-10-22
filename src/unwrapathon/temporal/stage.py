@@ -129,6 +129,15 @@ def group_states(
     return _build_states(n, out, bucket_seconds, origin, list(range(len(n))), settings)
 
 
+def _theme_space(directory: Path, settings: Settings) -> str:
+    """The consolidation space the themes were built in, else this run's setting."""
+    try:
+        space = json.loads((directory / "themes_meta.json").read_text(encoding="utf-8")).get("consolidation_space")
+    except (OSError, ValueError, AttributeError):
+        space = None
+    return space if isinstance(space, str) else settings.consolidation_space
+
+
 def run_stage(
     dataset: str, settings: Settings | None = None, bucket: str | None = None,
     at: date | None = None, *, artifact: Path | None = None, write: bool = True,
@@ -206,7 +215,8 @@ def run_stage(
     meta["seconds"] = perf_counter() - started
     fallbacks = drain_fallbacks()
     # Additive diagnostics only: preserve scalar states, timings and deployment.
-    drifts, meta["drift"] = load_readout(directory, themes, records, buckets)
+    drifts, meta["drift"] = load_readout(directory, themes, records, buckets,
+                                         _theme_space(directory, settings))
     for theme_id, row in states.items():
         row["drift"] = drifts[theme_id]
     fallbacks.extend(drain_fallbacks())

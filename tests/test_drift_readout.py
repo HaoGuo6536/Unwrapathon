@@ -106,7 +106,13 @@ def test_latest_shifting_requires_two_defined_scores(inputs, end, expected):
     buckets = bucketise(themes, records, "app_store", Settings())
     rows, _ = drift.build_readout(themes, records, embeddings[keep], ids, buckets, params, digest)
     assert rows["shift"]["shifting"] is expected
-    assert bool(rows["shift"]["quotes"]) is expected
+    assert rows["shift"]["quotes"] == []
+    if expected:
+        # The 18 post-shift blocks are under a quarter of the theme's 102, so all are its
+        # loosest members: Shifting is reported, with nothing quotable that day.
+        assert rows["shift"]["loose_blocks"] == rows["shift"]["day_blocks"] == 5
+    else:
+        assert rows["shift"]["day_blocks"] is rows["shift"]["loose_blocks"] is None
 
 
 def test_latest_low_score_clears_shifting_but_keeps_history(inputs):
@@ -147,6 +153,54 @@ def test_quote_scores_use_preupdate_memory_not_postupdate(inputs):
         assert quote["score"] != pytest.approx(near - cosine(vector, out["m"][0, 17]))
 
 
+def test_quotes_skip_the_themes_loosest_members_without_changing_the_flag(inputs, monkeypatch):
+    _, themes, records, embeddings, ids, buckets, params, digest = inputs
+    before, _ = drift.build_readout(themes, records, embeddings, ids, buckets, params, digest)
+    # The 30 post-shift blocks are 26% of the theme and its loosest in centred space,
+    # so a 30th-percentile floor excludes every readout-day candidate.
+    monkeypatch.setattr(drift, "QUOTE_FLOOR_PERCENTILE", 30)
+    after, _ = drift.build_readout(themes, records, embeddings, ids, buckets, params, digest)
+    assert before["shift"]["quotes"] and after["shift"]["quotes"] == []
+    assert before["shift"]["loose_blocks"] == 0
+    assert after["shift"]["loose_blocks"] == after["shift"]["day_blocks"] == before["shift"]["day_blocks"]
+    for key in ("delta", "p", "shifting", "shifting_buckets", "bucket"):
+        assert after["shift"][key] == before["shift"][key]
+
+
+def test_a_quote_space_failure_keeps_the_flags_and_logs_one_fallback(inputs, caplog):
+    directory, themes, records, embeddings, ids, buckets, params, digest = inputs
+    good, _ = drift.build_readout(themes, records, embeddings, ids, buckets, params, digest)
+    # Through load_readout too, so the space argument is shown to be forwarded.
+    for rows, _ in (drift.build_readout(themes, records, embeddings, ids, buckets, params, digest, "bogus"),
+                    drift.load_readout(directory, themes, records, buckets, "bogus")):
+        assert rows["shift"]["shifting"] and rows["shift"]["quotes"] == []
+        assert rows["shift"]["day_blocks"] is rows["shift"]["loose_blocks"] is None
+        for key in ("delta", "p", "shifting_buckets", "bucket"):
+            assert rows["shift"][key] == good["shift"][key]
+    fallbacks = drain_fallbacks()
+    assert len(fallbacks) == 2 and all("temporal drift quotes" in item for item in fallbacks)
+
+
+def test_stage_reads_the_space_the_themes_were_built_in(tmp_path):
+    settings = Settings()
+    assert stage._theme_space(tmp_path, settings) == settings.consolidation_space
+    (tmp_path / "themes_meta.json").write_text("[]", encoding="utf-8")
+    assert stage._theme_space(tmp_path, settings) == settings.consolidation_space
+    (tmp_path / "themes_meta.json").write_text('{"consolidation_space": "raw"}', encoding="utf-8")
+    assert stage._theme_space(tmp_path, settings) == "raw"
+
+
+def test_typical_keeps_the_tighter_three_quarters_in_the_consolidation_space():
+    vectors = np.array([[1., 0., 0.], [.9, .1, 0.], [.95, 0., .05], [0., 0., 1.],
+                        [0., 1., 0.], [0., .9, .1]])
+    members = ["a:0", "b:0", "c:0", "d:0"]
+    theme = Theme(theme_id="t", member_record_ids=[m[0] for m in members], member_block_ids=members)
+    positions = {block: i for i, block in enumerate(members + ["e:0", "f:0"])}
+    for space in ("centered", "raw"):
+        typical = drift._typical(theme, drift.consolidation_embeddings(vectors, space), positions)
+        assert typical == {"a:0", "b:0", "c:0"}  # the off-axis "d:0" is the loose quarter
+
+
 @pytest.mark.parametrize("end", [10, 14])
 def test_burn_in_without_scores_is_null(inputs, end):
     _, themes, records, embeddings, ids, buckets, params, digest = inputs
@@ -185,6 +239,8 @@ def test_quotes_are_countable_member_spans_and_ranked_against_previous_memory(in
     rows, _ = drift.load_readout(directory, themes, records, buckets)
     quotes = rows["shift"]["quotes"]
     assert len(quotes) == 3
+    assert rows["shift"]["day_blocks"] == 5 and rows["shift"]["loose_blocks"] == 0  # one duplicate
+    assert rows["control"]["day_blocks"] is rows["control"]["loose_blocks"] is None
     by_id = {r.record_id: r for r in records}
     arrays = build_centroid_series(themes[:2], records, embeddings, ids,
                                   replace(buckets, n=buckets.n[:2], theme_ids=["shift", "control"]))

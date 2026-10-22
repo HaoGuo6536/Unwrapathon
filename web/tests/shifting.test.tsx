@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, within } from '@testing-library/react'
 import type { RunArtifact } from '../src/api/types'
-import { shiftingText } from '../src/api/drift'
+import { looseText, shiftingText } from '../src/api/drift'
 import { ThemeDetail } from '../src/pages/ThemeDetail'
 
 const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8')) as RunArtifact
@@ -50,12 +50,50 @@ describe('Why Shifting detail evidence', () => {
     expect(section.querySelector('blockquote')?.textContent).toBe(quote)
     expect(section.querySelector('script, a, strong')).toBeNull()
   })
+  it('says how many readout-day passages the quote floor set aside', async () => {
+    const value = detail()
+    serve(value)
+    render(<ThemeDetail id={value.theme_id} meta={run.meta} />)
+    const section = await screen.findByRole('region', { name: 'Why Shifting' })
+    // The fixture sets aside 1 of 2: half the day, so the caution sentence shows too.
+    expect(section.textContent).toContain(
+      "1 of 2 passages from that day are among this theme's least typical quarter and are not quoted. "
+      + 'Most of that day is loosely attached, so these quotes may not be what moved the flag.')
+    const drift = value.drift!
+    expect(looseText({ ...drift, day_blocks: 5, loose_blocks: 2 })).toBe(
+      "2 of 5 passages from that day are among this theme's least typical quarter and are not quoted.")
+    expect(looseText({ ...drift, loose_blocks: 0 })).toBeNull()
+    expect(looseText({ ...drift, day_blocks: undefined })).toBeNull()
+    expect(looseText({ ...drift, quotes: [] })).toBe('No passage from that day could be quoted.')
+  })
+  it('keeps an unquoted flag visible and does not call it spurious', async () => {
+    const value = detail()
+    value.drift = { ...value.drift!, quotes: [], day_blocks: 6, loose_blocks: 6 }
+    serve(value)
+    render(<ThemeDetail id={value.theme_id} meta={run.meta} />)
+    const section = await screen.findByRole('region', { name: 'Why Shifting' })
+    expect(section.textContent).toContain(
+      "All 6 passages from that day are among this theme's least typical quarter, so none is quoted. "
+      + 'This may be new content attaching to the theme, or loose membership.')
+    expect(section.querySelector('blockquote')).toBeNull()
+  })
+  it('shows quotes without a count line for runs from before the quote floor', async () => {
+    const value = detail()
+    const { day_blocks: _day, loose_blocks: _loose, ...older } = value.drift!
+    value.drift = older
+    serve(value)
+    render(<ThemeDetail id={value.theme_id} meta={run.meta} />)
+    const section = await screen.findByRole('region', { name: 'Why Shifting' })
+    expect(section.querySelector('blockquote')?.textContent).toBe(value.drift.quotes![0].quote)
+    expect(section.textContent).not.toContain('least typical')
+  })
   it.each(['absent', 'null', 'quiet', 'empty'] as const)('hides explanation when drift is %s', async (mode) => {
     const value = detail()
     if (mode === 'absent') delete value.drift
     if (mode === 'null') value.drift = null
     if (mode === 'quiet') value.drift!.shifting = false
-    if (mode === 'empty') value.drift!.quotes = []
+    // An older run: no quotes and no readout-day counts.
+    if (mode === 'empty') value.drift = { ...value.drift!, quotes: [], day_blocks: undefined, loose_blocks: undefined }
     serve(value)
     render(<ThemeDetail id={value.theme_id} meta={run.meta} />)
     await screen.findByText('No child themes.')

@@ -215,6 +215,24 @@ def shifting_text(drift: dict, meta: dict) -> str:
     return "Shifting · as of " + datetime.fromtimestamp(origin + bucket * seconds, UTC).date().isoformat()
 
 
+def loose_text(drift: dict) -> str | None:
+    """Quotes come only from a theme's tighter three quarters; say what that set aside."""
+    day, loose = drift.get("day_blocks"), drift.get("loose_blocks")
+    if not isinstance(day, int) or not isinstance(loose, int):
+        return None
+    if not drift.get("quotes"):
+        if day > 0 and loose == day:
+            return (f"All {day} passages from that day are among this theme's least typical quarter, so none "
+                    "is quoted. This may be new content attaching to the theme, or loose membership.")
+        return "No passage from that day could be quoted."
+    if not loose:
+        return None
+    set_aside = f"{loose} of {day} passages from that day are among this theme's least typical quarter and are not quoted."
+    if 2 * loose >= day:
+        return set_aside + " Most of that day is loosely attached, so these quotes may not be what moved the flag."
+    return set_aside
+
+
 def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=False):
     history_error = None
     if not card.get("label") and "label_attempts" not in card and card.get("theme_id"):
@@ -316,11 +334,13 @@ def render_detail(meta: dict, api: ApiClient):
         theme = api.theme(theme_id)
         render_card(theme, meta, api, "detail:" + theme_id, detail=True)
         drift = theme.get("drift") or {}
-        if drift.get("shifting") and drift.get("quotes"):
+        if drift.get("shifting") and (drift.get("quotes") or isinstance(drift.get("day_blocks"), int)):
             st.subheader("Why Shifting")
             plain(shifting_text(drift, meta) + ". Synthetic-calibrated threshold; exploratory signal, "
                   "not verified semantic change.")
-            for item in drift["quotes"]:
+            if loose_text(drift):
+                plain(loose_text(drift))
+            for item in drift.get("quotes") or []:
                 plain(item["quote"])
                 plain(f"Record: {item['record_id']} · Block: {item['block_id']}")
         if theme.get("parent_theme_id"):

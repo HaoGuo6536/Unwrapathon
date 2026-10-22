@@ -312,7 +312,7 @@ def test_topics_members_and_metadata(ui, run):
     assert member_calls == ["/themes/partial", "/themes/verified"]
 
 
-@pytest.mark.parametrize("mode", ["fixture", "literal", "quiet", "empty", "legacy"])
+@pytest.mark.parametrize("mode", ["fixture", "literal", "quiet", "empty", "unquoted", "legacy"])
 def test_why_shifting_detail_quotes_are_literal(ui, run, mode):
     page, _ = ui
     run.pop("topics")
@@ -323,8 +323,10 @@ def test_why_shifting_detail_quotes_are_literal(ui, run, mode):
         theme["drift"]["quotes"][0]["quote"] = quote
     elif mode == "quiet":
         theme["drift"]["shifting"] = False
-    elif mode == "empty":
-        theme["drift"]["quotes"] = []
+    elif mode == "empty":  # An older run: no quotes and no readout-day counts.
+        theme["drift"].update(quotes=[], day_blocks=None, loose_blocks=None)
+    elif mode == "unquoted":
+        theme["drift"].update(quotes=[], day_blocks=6, loose_blocks=6)
     elif mode == "legacy":
         theme.pop("drift")
     page.run()
@@ -332,14 +334,33 @@ def test_why_shifting_detail_quotes_are_literal(ui, run, mode):
     assert not any(item.value == "Why Shifting" for item in page.subheader)
     next(item for item in page.button if item.key == "topics:theme:0:open").click().run()
     assert not page.exception
-    visible = mode in {"fixture", "literal"}
+    visible = mode in {"fixture", "literal", "unquoted"}
     assert any(item.value == "Why Shifting" for item in page.subheader) is visible
-    if visible:
-        assert quote in [item.value for item in page.text]
+    texts = [item.value for item in page.text]
+    if mode == "unquoted":
+        # The quote text is also a verified citation; its drift provenance line is not.
+        assert not any("Block: b1" in value for value in texts)
+        assert any(value.startswith("All 6 passages from that day are among this theme's least typical quarter")
+                   and value.endswith("new content attaching to the theme, or loose membership.") for value in texts)
+    elif visible:
+        assert quote in texts
         assert any("Block: b1" in item.value for item in page.text)
         # Readout bucket 1 on the fixture's daily grid from origin 0.
-        assert "Shifting · as of 1970-01-02" in [item.value for item in page.text]
+        assert "Shifting · as of 1970-01-02" in texts
+        assert ("1 of 2 passages from that day are among this theme's least typical quarter and are not quoted. "
+                "Most of that day is loosely attached, so these quotes may not be what moved the flag.") in texts
         assert not any(quote in item.value for item in page.markdown)
+
+
+def test_loose_text_covers_quoted_unquoted_and_older_runs():
+    drift = {"quotes": [{"quote": "q"}], "day_blocks": 5, "loose_blocks": 0}
+    assert app.loose_text(drift) is None
+    assert app.loose_text({**drift, "loose_blocks": 2}) == (
+        "2 of 5 passages from that day are among this theme's least typical quarter and are not quoted.")
+    assert app.loose_text({**drift, "quotes": []}) == "No passage from that day could be quoted."
+    assert app.loose_text({"quotes": []}) is None
+    assert app.loose_text({**drift, "loose_blocks": 3}).endswith(
+        "Most of that day is loosely attached, so these quotes may not be what moved the flag.")
 
 
 def test_shifting_text_names_the_readout_date():
