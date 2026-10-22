@@ -36,9 +36,10 @@ from unwrapathon.io import (
     write_json_atomic,
     write_jsonl_atomic,
 )
+from unwrapathon.label.aspect_guidelines import GUIDELINES, get_guideline
 from unwrapathon.label.cache import cache_key
 from unwrapathon.label.models import LabelAttempt
-from unwrapathon.label.prompt import ASPECT_SYSTEM_PROMPT, build_aspect_prompt
+from unwrapathon.label.prompt import build_aspect_prompt
 from unwrapathon.label.schema import ASPECT_BATCH_SCHEMA
 from unwrapathon.themes.groups import group_themes
 from unwrapathon.verify.matching import match_normalise
@@ -118,9 +119,49 @@ class MemoEmbedder:
         return np.asarray([found[key] for key in keys], dtype=np.float32)
 
 
-def select_reviews(records, detections, *, seed=SEED, per_half=650, test_per_half=150):
+def selection_options(per_half, test_per_half, max_chars, exclusions):
+    options = {"selection": f"random_first_{per_half}_{per_half}_test{test_per_half}_min20chars_4words_v1"}
+    if max_chars is not None:
+        options["max_chars"] = max_chars
+    if exclusions:
+        options["exclusions"] = exclusions
+    return options
+
+
+def load_exclusions(exclude_paths=(), exclude_test_paths=()):
+    """Hash exact file bytes; TEST-only JSONL exclusions use TRAIN rows only."""
+    excluded, test_excluded, files = set(), set(), []
+    for kind, paths, target in (("pool", exclude_paths, excluded),
+                                ("test", exclude_test_paths, test_excluded)):
+        for path in paths:
+            path = Path(path)
+            blob = path.read_bytes()
+            if kind == "pool":
+                data = json.loads(blob)
+                ids = data.get("record_ids") if isinstance(data, dict) else data
+            else:
+                rows = [json.loads(line) for line in blob.decode("utf-8").split("\n") if line.strip()]
+                if any(not isinstance(row, dict) for row in rows):
+                    raise ValueError("TEST exclusion JSONL must contain objects")
+                ids = [row.get("record_id") for row in rows if row.get("split") == "train"]
+            if not isinstance(ids, list) or any(not isinstance(rid, str) or not rid for rid in ids):
+                raise ValueError("Exclusions must contain a list of nonempty record IDs")
+            target.update(ids)
+            files.append({"kind": kind, "path": str(path.resolve()),
+                          "sha256": hashlib.sha256(blob).hexdigest(),
+                          "count": len(ids), "unique_count": len(set(ids))})
+    return excluded, test_excluded, files
+
+
+def in_selection_pool(record, exclude_ids, max_chars):
+    return (eligible(record) and record.record_id not in exclude_ids
+            and (max_chars is None or len(record.content) <= max_chars))
+
+
+def select_reviews(records, detections, *, seed=SEED, per_half=650, test_per_half=150,
+                   exclude_ids=frozenset(), exclude_test_ids=frozenset(), max_chars=None):
     """Random first, disjoint detector second; stratify without using teacher outcomes."""
-    pool = sorted(r.record_id for r in records if eligible(r))
+    pool = sorted(r.record_id for r in records if in_selection_pool(r, exclude_ids, max_chars))
     if len(pool) != len(set(pool)) or len(pool) < 2 * per_half:
         raise ValueError("Need enough unique eligible reviews for both selection halves")
     if not 0 < test_per_half < per_half:
@@ -140,8 +181,12 @@ def select_reviews(records, detections, *, seed=SEED, per_half=650, test_per_hal
     rows = []
     for half, ids in (("random", random_ids), ("detector", chosen)):
         rng.shuffle(ids)
-        for index, rid in enumerate(ids):
-            rows.append({"record_id": rid, "split": "test" if index < test_per_half else "train",
+        test_ids = [rid for rid in ids if rid not in exclude_test_ids][:test_per_half]
+        if len(test_ids) < test_per_half:
+            raise ValueError(f"Not enough TEST-eligible reviews in {half} half; choose another --output-dir")
+        test_ids = set(test_ids)
+        for rid in ids:
+            rows.append({"record_id": rid, "split": "test" if rid in test_ids else "train",
                          "selection_half": half})
     rng.shuffle(rows)
     return rows, {"eligible": len(pool), "flagged_pool": sum(detections[rid]["flagged"] for rid in pool),
@@ -149,9 +194,14 @@ def select_reviews(records, detections, *, seed=SEED, per_half=650, test_per_hal
                   "strata": dict(Counter(f'{r["selection_half"]}/{r["split"]}' for r in rows))}
 
 
-def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
+def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4,
+            per_half=650, test_per_half=150, exclude_paths=(), exclude_test_paths=(), max_chars=None):
     """Fingerprint inputs, resume detector computation, and freeze the selection."""
     started = perf_counter()
+    if per_half < 1 or not 0 < test_per_half < per_half or (max_chars is not None and max_chars < 1):
+        raise ValueError("Selection sizes and max-chars must be positive, with test-per-half < per-half")
+    excluded, test_excluded, exclusions = load_exclusions(exclude_paths, exclude_test_paths)
+    options = selection_options(per_half, test_per_half, max_chars, exclusions)
     selection_path, meta_path = output_dir / "selection.jsonl", output_dir / "selection_meta.json"
     previous = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else None
     if previous and selection_path.exists():
@@ -160,6 +210,12 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
         records_hash = hashlib.sha256((input_dir / "records.jsonl").read_bytes()).hexdigest()
         if records_hash != previous["identity"]["inputs"]["records.jsonl"]:
             raise ValueError("records.jsonl changed since the selection was frozen; choose another --output-dir")
+        old = previous["identity"]
+        defaults = selection_options(650, 150, None, [])
+        if (old.get("seed", SEED) != seed
+                or any(old.get(key, defaults.get(key)) != options.get(key)
+                       for key in ("selection", "max_chars", "exclusions"))):
+            raise ValueError("Frozen selection options changed; preserve this cache and choose another --output-dir")
         records = read_jsonl(input_dir / "records.jsonl", EvidenceRecord)
         rows = [json.loads(line) for line in selection_path.read_text(encoding="utf-8").splitlines()]
         if digest(rows) != previous["selection_hash"]:
@@ -169,7 +225,7 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
                     for name in INPUT_FILES}
     identity = {"inputs": fingerprints, "detector": DETECTOR_VERSION, "seed": seed,
                 "margin": MARGIN, "encoding_scheme": ENCODING_SCHEME,
-                "selection": "random_first_650_650_test150_min20chars_4words_v1",
+                **options,
                 "detector_source": hashlib.sha256(
                     (ROOT / "src/unwrapathon/ingest/split.py").read_bytes()).hexdigest()}
     if previous and previous["identity"] != identity:
@@ -180,6 +236,9 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
         raise ValueError("Record IDs must be unique")
     output_dir.mkdir(parents=True, exist_ok=True)
     embed_stats = json.loads((input_dir / "embed_stats.json").read_text(encoding="utf-8"))
+    # Persist identity before the expensive scan, including on an interrupted first run.
+    if previous is None:
+        write_json_atomic(meta_path, {"identity": identity})
     themes = read_jsonl(input_dir / "themes.jsonl", Theme)
     finals = {a.theme_id: a for a in read_jsonl(input_dir / "labels.jsonl", LabelAttempt)}
     raw = {rid: r.content_raw for rid, r in by_id.items()}
@@ -203,7 +262,7 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
         db.execute("CREATE TABLE IF NOT EXISTS detections (signature TEXT, rid TEXT, value TEXT, "
                    "PRIMARY KEY (signature, rid))")
         for index, record in enumerate(sorted(records, key=lambda r: r.record_id)):
-            if not eligible(record):
+            if not in_selection_pool(record, excluded, max_chars):
                 result = {"best_gap": None, "gain": None, "flagged": False,
                           "candidate_count": 0, "group_pair": None, "status": "excluded"}
             else:
@@ -227,7 +286,20 @@ def prepare(input_dir, output_dir, *, seed=SEED, threads=1, workers=4):
     if any(hashlib.sha256((input_dir / name).read_bytes()).hexdigest() != value
            for name, value in fingerprints.items()):
         raise ValueError("Inputs changed during detector scan; no selection published")
-    rows, stats = select_reviews(records, detections, seed=seed)
+    if load_exclusions(exclude_paths, exclude_test_paths)[2] != exclusions:
+        raise ValueError("Exclusions changed during detector scan; no selection published")
+    rows, stats = select_reviews(records, detections, seed=seed, per_half=per_half,
+                                 test_per_half=test_per_half, exclude_ids=excluded,
+                                 exclude_test_ids=test_excluded, max_chars=max_chars)
+    if exclusions or max_chars is not None:
+        stats.update({"exclusion_files": exclusions, "excluded_ids": len(excluded),
+                      "test_excluded_ids": len(test_excluded),
+                      "excluded_by_ids": sum(eligible(r) and r.record_id in excluded for r in records),
+                      "excluded_by_max_chars": sum(eligible(r) and r.record_id not in excluded
+                                                   and max_chars is not None and len(r.content) > max_chars
+                                                   for r in records),
+                      "test_excluded_in_pool": sum(r.record_id in test_excluded for r in records
+                                                   if in_selection_pool(r, excluded, max_chars))})
     gains = [d["gain"] for d in detections.values() if d["gain"] is not None]
     stats.update({"records": len(records), "excluded": len(records) - stats["eligible"],
                   "groups": len(groups), "usable_groups": len(space.group_ids),
@@ -343,7 +415,7 @@ def make_aspect_client():
                                                        retry_options=types.HttpRetryOptions(attempts=1)))
 
 
-def request_aspects(client, model, user, *, max_tokens=16000):
+def request_aspects(client, model, user, *, max_tokens=16000, guideline="v1"):
     """Single synchronous SDK request; no SDK retry. Cache raw model text.
 
     Temperature stays at the Gemini 3 default, as in label/client.py: lower values can loop.
@@ -353,7 +425,7 @@ def request_aspects(client, model, user, *, max_tokens=16000):
         response = client.models.generate_content(
             model=model, contents=user,
             config=types.GenerateContentConfig(
-                system_instruction=ASPECT_SYSTEM_PROMPT, response_mime_type="application/json",
+                system_instruction=get_guideline(guideline), response_mime_type="application/json",
                 response_json_schema=ASPECT_BATCH_SCHEMA,
                 thinking_config=types.ThinkingConfig(thinking_level="low"),
                 max_output_tokens=max_tokens))
@@ -376,8 +448,8 @@ def request_aspects(client, model, user, *, max_tokens=16000):
         return {"text": None, "complete": False, "error": None, "unreadable": True, "model_served": None}
 
 
-def response_key(model, prompt):
-    base = cache_key(provider="gemini", model=model, system=ASPECT_SYSTEM_PROMPT,
+def response_key(model, prompt, *, guideline="v1"):
+    base = cache_key(provider="gemini", model=model, system=get_guideline(guideline),
                      schema=ASPECT_BATCH_SCHEMA, effort="medium", user=prompt,
                      max_tokens=16000, thinking_level="low")
     return digest({"label_cache_key": base, "aspect_response_version": 2})
@@ -387,8 +459,33 @@ def pending_rows(selection):
     return [row | {"points": [], "status": "pending", "attempts": 0, "errors": []} for row in selection]
 
 
+def bind_annotation(output_dir, guideline):
+    """Freeze annotation separately; legacy paid caches are implicitly v1."""
+    annotation = {"guideline": guideline,
+                  "system_sha256": hashlib.sha256(get_guideline(guideline).encode("utf-8")).hexdigest()}
+    path = output_dir / "selection_meta.json"
+    meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    previous = meta.get("annotation")
+    if previous is None:
+        paid = any(output_dir.glob("response_*.json")) or any(output_dir.glob("preflight_*.json"))
+        teacher_path = output_dir / "teacher.jsonl"
+        if teacher_path.exists():
+            paid = paid or any(row.get("attempts", 0) or row.get("status") != "pending"
+                               for row in (json.loads(line) for line in
+                                           teacher_path.read_text(encoding="utf-8").split("\n")
+                                           if line.strip()))
+        if paid:
+            previous = {"guideline": "v1", "system_sha256": hashlib.sha256(
+                get_guideline("v1").encode("utf-8")).hexdigest()}
+    if previous is not None and previous != annotation:
+        raise ValueError("Annotation guideline changed; preserve this cache and choose another --output-dir")
+    if meta.get("annotation") != annotation:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        write_json_atomic(path, meta | {"annotation": annotation})
+
+
 def annotate(records, selection, output_dir, *, model, batch_size=BATCH_SIZE, client=None,
-             min_interval=0.0, wait=sleep):
+             min_interval=0.0, wait=sleep, guideline="v1"):
     if batch_size < 1:
         raise ValueError("batch size must be positive")
     last_call = None
@@ -401,9 +498,10 @@ def annotate(records, selection, output_dir, *, model, batch_size=BATCH_SIZE, cl
             if gap > 0:
                 wait(gap)
         last_call = monotonic()
-        return request_aspects(client, model, text, **kwargs)
+        return request_aspects(client, model, text, guideline=guideline, **kwargs)
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    bind_annotation(output_dir, guideline)
     rows = {row["record_id"]: row for row in pending_rows(selection)}
     queue = deque((row["record_id"], 1) for row in selection)
     stats = {"api_calls": 0, "batch_calls": 0, "preflight_calls": 0, "cache_hits": 0,
@@ -415,7 +513,7 @@ def annotate(records, selection, output_dir, *, model, batch_size=BATCH_SIZE, cl
             batch_records = [records[rid] for rid, _ in batch]
             feedback = {rid: rows[rid]["errors"][-1] for rid, attempt in batch if attempt == 2}
             prompt = build_aspect_prompt(batch_records, feedback)
-            key = response_key(model, prompt)
+            key = response_key(model, prompt, guideline=guideline)
             path = output_dir / f"response_{key}.json"
             if path.exists():
                 envelope = json.loads(path.read_text(encoding="utf-8"))
@@ -431,7 +529,7 @@ def annotate(records, selection, output_dir, *, model, batch_size=BATCH_SIZE, cl
                     stats["preflight_calls"] += 1
                     preflight_prompt = 'Connectivity check only. Return {"reviews": []}.'
                     check = call(preflight_prompt, max_tokens=256)
-                    preflight_key = digest({"model": model, "system": ASPECT_SYSTEM_PROMPT,
+                    preflight_key = digest({"model": model, "system": get_guideline(guideline),
                                             "schema": ASPECT_BATCH_SCHEMA, "prompt": preflight_prompt,
                                             "max_tokens": 256, "thinking_level": "low"})
                     write_json_atomic(output_dir / f"preflight_{preflight_key}_{time_ns()}.json",
@@ -522,6 +620,12 @@ def main(argv=None):
     parser.add_argument("--input-dir", type=Path, default=DEFAULT_INPUT)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--seed", type=int, default=SEED)
+    parser.add_argument("--guideline", choices=GUIDELINES, default="v1")
+    parser.add_argument("--exclude-ids", type=Path, action="append", default=[])
+    parser.add_argument("--exclude-test-ids", type=Path, action="append", default=[])
+    parser.add_argument("--per-half", type=int, default=650)
+    parser.add_argument("--test-per-half", type=int, default=150)
+    parser.add_argument("--max-chars", type=int)
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--workers", type=int, default=4)
@@ -538,10 +642,14 @@ def main(argv=None):
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     try:
         records, selection, detector_stats = prepare(args.input_dir, args.output_dir,
-                                                    seed=args.seed, threads=args.threads, workers=args.workers)
+                                                    seed=args.seed, threads=args.threads, workers=args.workers,
+                                                    per_half=args.per_half, test_per_half=args.test_per_half,
+                                                    exclude_paths=args.exclude_ids,
+                                                    exclude_test_paths=args.exclude_test_ids,
+                                                    max_chars=args.max_chars)
         prompts = [build_aspect_prompt([records[r["record_id"]] for r in selection[i:i + args.batch_size]])
                    for i in range(0, len(selection), args.batch_size)]
-        sizes = [len(ASPECT_SYSTEM_PROMPT) + len(p) for p in prompts]
+        sizes = [len(get_guideline(args.guideline)) + len(p) for p in prompts]
         stats = {"mode": "dry-run" if args.dry_run else "live", "detector": detector_stats,
                  "selected": len(selection), "initial_batches": len(prompts), "model": args.model,
                  "prompt_chars": {"min": min(sizes), "median": float(np.median(sizes)), "max": max(sizes),
@@ -559,10 +667,12 @@ def main(argv=None):
                 text = spotcheck(rows, records, seed=args.seed).encode("utf-8")
                 write_bytes_atomic(args.output_dir / "spotcheck_30.md", lambda stream: stream.write(text))
         else:
+            bind_annotation(args.output_dir, args.guideline)
             if args.load_env:
                 config.load_env()
             rows, live_stats = annotate(records, selection, args.output_dir, model=args.model,
-                                        batch_size=args.batch_size, min_interval=args.min_interval)
+                                        batch_size=args.batch_size, min_interval=args.min_interval,
+                                        guideline=args.guideline)
             stats.update(live_stats)
             write_json_atomic(args.output_dir / "teacher_stats.json", stats)
             text = spotcheck(rows, records, seed=args.seed).encode("utf-8")
