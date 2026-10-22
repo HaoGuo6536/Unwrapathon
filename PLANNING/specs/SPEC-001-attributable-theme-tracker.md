@@ -19,7 +19,7 @@ archived: none
 > (UCSB / Cal Poly SLO / Westmont). Implementation plans: §6.
 
 Requirement labels used throughout and cited by the plans: **D1–D6** data model (§2.4),
-**S1–S10** pipeline stages (§2.5), **E1–E6** evaluation pass bars (§2.6).
+**S1–S10** pipeline stages (§2.5), **E1–E9** evaluation pass bars (§2.6).
 
 Acronyms used here: LLM (large language model), API (application programming interface),
 kNN (k-nearest-neighbour), UMAP (Uniform Manifold Approximation and Projection), HDBSCAN
@@ -162,10 +162,26 @@ nothing is imported.
 | `trust` | `TrustBreakdown` | S9 | `trust_breakdown` |
 | `blocks` | list[`Block`] | segment | — |
 
-**D2 `Block`** — `block_id`, `record_id`, `ordinal`, `char_start`, `char_end`, `text`,
-`embedding`, `theme_id` (nullable; `None` = noise). A short record (one review, one tweet) is
-a single block. Blocks are what get embedded, graphed and clustered; records are what get
-cited.
+**D2 `Block` and pipeline artifacts** (amended 2026-10-21, PLAN-012) — `block_id`,
+`record_id`, `ordinal`, `char_start`, `char_end`, `text`, `embedding`, `theme_id`
+(nullable; `None` = noise). `block_id = record_id:ordinal`; offsets are Python Unicode
+code points into `content`, with `content[char_start:char_end] == text`. A short record
+starts as one block (S2). Blocks are embedded, graphed and clustered; records are cited
+and counted once per theme/topic even when several blocks belong to it.
+
+PLAN-012 adds sidecars and optional report fields, not split/span fields on `Block` or
+`EvidenceRecord` (`src/unwrapathon/contracts.py`):
+
+| Artifact / argument | Fields and meaning |
+|---|---|
+| `embed_stats.json`, `themes_meta.json`, `run.json` | `embedding_sha256` pins the rounded block matrix and ordered block IDs; optional `run.json` `meta.embedding_sha256` is null for legacy runs (S3). |
+| `groups.jsonl` | `group_id`, `theme_ids`, optional `label`, `verification`, `state`, plus `bucket_counts` and `label_attempts` (`themes/groups.py::ThemeGroup`). `group_stats.json` pins inputs, algorithm/version/parameters, `state_source` and `temporal_pin`. |
+| `run.json` | Optional `topics` (defaults to `[]`): `{topic_id, label, verification, theme_ids, bucket_counts, state, trust}` (`report/run_artifact.py::RunTopic`). Labels, verification and state may be null; nonempty topics partition the top-level themes. Theme fields/endpoints remain compatible. |
+| `ratings.json` | Sidecar mapping retained record IDs to integer review stars 1–5 or null, joined by source and external ID, not text. Missing ratings use the student's TRAIN-derived fallback; the unpromoted v2 policy treats Steam as unrated, not `voted_up` converted to stars. |
+| `split_stats.json` | `enabled`, cut counts/share and `fallbacks`; enabled runs also record `params_sha256`, `group_space`, ratings/cache diagnostics and per-record cuts. |
+| `split_manifest.json`, `pass1/` | Optional learned-split generation: pending/complete `status`, `params_sha256`; complete manifests add `records_sha256`, `split_blocks` (block ID → record ID, content offsets, `text_sha256`) and `pass1` file hashes. `pass1/` holds the upstream snapshot and exact `split_params.json`. |
+| `pipeline_pass_timings.json` | Per-pass stage durations, including `split`; `pipeline_timings.json` retains aggregate stage timings. |
+| `verify(member_spans=…)` | Optional in-memory map of record ID → raw member-span strings, derived from block offsets by `ingest/spans.py`, not a new persisted record field (S8). |
 
 **D3 `Theme`**
 
@@ -186,7 +202,7 @@ displayed but never used as a gate).
 
 **D5 `VerificationResult`** — `verdict ∈ {VERIFIED, PARTIAL, REJECTED}`, `checked: int`,
 `passed: int`, `failures: list[{record_id, quote, reason}]` with `reason ∈ {ID_NOT_IN_THEME,
-ID_UNKNOWN, QUOTE_NOT_VERBATIM, QUOTE_TOO_SHORT}`, `explanation: str`.
+ID_UNKNOWN, QUOTE_NOT_VERBATIM, QUOTE_TOO_SHORT, OUTSIDE_MEMBER_SPAN}`, `explanation: str`.
 
 **D6 `TrustBreakdown`** — six floats in [0,1] plus a weighted total, same dimension names as
 EGKS (S9).
@@ -220,14 +236,51 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   sentences until each block is 40–300 chars. Keep `char_start/char_end` into `content` so
   a block can always be shown in context.
 - Target: 1–6 blocks per record; log the distribution.
+- **Learned review splitting** (PLAN-012, implemented but not promoted):
+  `ingest/split.py` scores word gaps without word lists, using separate half encodings,
+  group-fit gain and contextual token features. The legacy student is logistic regression;
+  changes 16/18 add multiscale features and JSON-exported histogram-boosted trees. Qualify
+  by the artifact's boundary-probability threshold and gain margin, then keep stronger cuts
+  first, suppressing others within two words. Several cuts per review are allowed.
+- `ingest/split_stage.py` validates hash-pinned params; replacements require both
+  `--split-params` and `--split-params-sha256`. The legacy pin refuses another training
+  group space with a single-pass FALLBACK. V2's explicit compatible-space transfer policy
+  requires promotion and passing source-held-out gates; the trained v2 artifact failed
+  those gates and cannot deploy. Split children retain exact D2 offsets and IDs.
+- `scripts/run_pipeline.py` supports ingest → embed → themes → label → group → `split`
+  → `embed2` (new texts only) → `themes2` → temporal → `label2` → `group2` → report.
+  Pass 2 includes `themes/polarity.py`: freeze theme majorities (≥ 60%) and centroids,
+  move only split spans of a differing polarity to the best matching-polarity theme at
+  τ_adopt in the consolidation space, otherwise to noise. Unsplit blocks never move.
+- **Deployment status, 2026-10-21:** no splitter is promoted. Shipped Spotify runs use
+  `--no-split`: ingest → embed → themes → temporal → label → group → report, with
+  `FALLBACK: split: --no-split requested; single-pass` in `meta.fallbacks`. E8's 0.7 F1
+  bar is unmet: registered TRAIN-CV F1 was 0.393 (change 9, 4.1% false splits), 0.534
+  (change 16, R5, 6.7%) and 0.493 (change 18, R7, 5.0%); change 18 also failed its Steam
+  leave-one-source-out false-split gate (7.1% > 5%). TEST is unscored; the decision remains owner
+  review item 12, not an accepted failure or a relaxed bar. Two-pass infrastructure is
+  tested, not deployed (`docs/records/2026-10-21-eval-e8-v2.md`, registered v2 training).
 
 **S3 Embedding**
 
 - Model: `BAAI/bge-small-en-v1.5` (384-d) by default; `all-MiniLM-L6-v2` as the fallback if
-  download or speed is a problem. Both run on CPU at > 500 blocks/s batched. Both are
-  English-only, so near-duplicate marking skips mostly non-Latin text (S1 step 3).
-- L2-normalise; store as float32 `.npy` keyed by block id in `data/cache/embeddings/`.
-- Cache by `(model_name, content_hash)` so a re-run never re-embeds.
+  loading the primary model fails. Both are English-only, so near-duplicate marking skips
+  mostly non-Latin text (S1 step 3).
+- **Canonical encoding:** `single_text_v1`, one text per forward pass (`batch_size=1`),
+  independent of companions or order. Cache unrounded L2-normalised float32 rows by model,
+  encoding scheme and exact-text SHA-256 in `data/cache/embeddings/`; old namespaces do
+  not mix. Measured 2,000 texts in 13.2 s, not the former > 500 blocks/s batched claim
+  (`docs/records/2026-10-21-eval-e9-reproducibility.md`, canonical encoding selection).
+- **Round once at source:** `embed/stage.py` rounds block and record rows to
+  `Settings.embedding_grid = 1e-4` `[assumed]`, without re-normalising or changing cache
+  rows. Write processed `block_embeddings.npy` / `block_ids.txt` and the corresponding
+  record files; cosine consumers normalise their inputs.
+- `embedding_sha256` hashes the rounded little-endian float32 block matrix, shape and
+  ordered IDs. `embed_stats.json` records it; the themes stage checks the actual inputs
+  and copies it into `themes_meta.json`; report rejects an embed/themes hash mismatch
+  and copies it to `run.json` `meta.embedding_sha256`. Legacy runs with both hashes
+  absent remain valid. Canonical encoding provides same-machine reproducibility;
+  rounding alone is not perturbation or cross-machine robustness (E9).
 
 **S4 Block graph**
 
@@ -273,8 +326,32 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   (τ_merge 0.85, τ_adopt 0.6) stays selectable with `Settings(consolidation_space="raw")`.
   "Strong" themes have ≥ `min_records` distinct records (default 10) after near-dupe
   exclusion.
-- **S5.3 Hierarchy.** Keep the pre-merge clusters as children of the merged theme so the UI
-  can drill from "housing" into "lease scams" / "rent increases". Record `parent_theme_id`.
+- **S5.3 Hierarchy and topic groups** (amended 2026-10-21, PLAN-012 change 17, R8).
+  Keep pre-merge clusters as children, with `parent_theme_id`. Above the top-level themes,
+  `themes/groups.py::group_themes` ships `corpus_dual_view_guarded_centroid` v2, not the
+  original label-mean average-linkage rule or attempt 1's raw second pass:
+  - Eligible roots have a reverified `VERIFIED` or `PARTIAL` label. Unlabelled, unchecked,
+    `REJECTED` and zero-direction roots stay singletons; children do not participate.
+  - Encode the title and `title + ". " + summary` separately with the run's model and
+    `single_text_v1`. Normalise each, subtract the mean of **all unit block embeddings**
+    (including noise; do not normalise the mean), and re-normalise. Concatenate the
+    centred views weighted by √0.75 (title) and √0.25 (full label).
+  - Start with singleton themes. Greedily merge by highest centroid cosine at
+    **τ_group = 0.53**, only if the proposed union centroid also has cosine ≥ 0.53 to
+    **every founding theme vector**. Give each founder one vote, recompute after a merge,
+    and try other admissible pairs after a veto. Theme-ID order fixes ties.
+  - `group_id` hashes sorted member theme IDs. `group/stage.py` writes `groups.jsonl`
+    and versioned/fingerprinted `group_stats.json`; singleton-only grouping logs a FALLBACK.
+    Multi-member labels use only members' passing citations, with their labels as context,
+    follow S7's cached structured call and one retry, and are verified against union member
+    records/spans. They never inherit members' badges; singletons reuse their theme result.
+  The cut and representation were selected in-sample; they are not a semantic guarantee.
+  The style corpus recovers 8/8 and both 90d labelings meet the numeric E7 bar without
+  forbidden merges, but true duplicates remain apart. Owner sign-off is pending. The
+  registered confirmatory check is the final two-pass relabel, which cannot run unless owner
+  review item 12 brings back a splitter, so the shipped single-pass groups have no
+  confirmatory result (`docs/records/2026-10-21-eval-e7-real-data.md`,
+  attempt 2; `docs/records/2026-10-21-owner-review.md`, item 2).
 
 *Acceptance.* On a synthetic corpus of 8 planted topics × 200 paraphrased sentences + 20%
 random noise, round R recovers ≥ 7 of 8 topics with purity ≥ 0.9. Theme ids are stable
@@ -288,6 +365,14 @@ This is where the novelty budget goes. It is deliberately tiny.
   (default: 1 day for every source; app reviews were 1 week until 2026-10-21, see §5). For theme *i* and bucket *t*, the
   observation is the **share** `x_{i,t} = n_{i,t} / N_t` (distinct records in the theme ÷
   all records in the bucket). Share rather than raw count removes overall traffic swings.
+  Topics use the **distinct countable-record union** of their member themes, never the sum
+  of theme counts. `temporal/stage.py::group_states` runs the deployed gate pinned by the
+  temporal snapshot's `gate_params`, traffic `N` and bucket grid; topics share their own
+  S6.3 peer softmax, not their best member's score. `group_stats.json` records `state_source`
+  and `temporal_pin` (hash of grid, `N` and params). Missing temporal traffic yields null
+  topic states with a FALLBACK; report drops stale states with a FALLBACK after a pin
+  mismatch. `/topics` uses each topic's rank, falling back to its best member only when
+  the topic has no state (`group/stage.py`, `themes/groups.py`, `report/api.py`).
 - **S6.2 State update.** One scalar state per theme (optionally a small vector if the
   centroid is tracked too):
 
@@ -376,7 +461,7 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
 
 **S8 Verifier (the one that matters)**
 
-Pure function, no model, ~40 lines, fully unit-tested. For each citation in a `ThemeLabel`:
+Pure function, no model, fully unit-tested (`verify/verifier.py`). For each citation in a `ThemeLabel`:
 
 1. `record_id` must parse and must exist → else `ID_UNKNOWN`.
 2. `record_id ∈ theme.member_record_ids` → else `ID_NOT_IN_THEME`.
@@ -385,6 +470,21 @@ Pure function, no model, ~40 lines, fully unit-tested. For each citation in a `T
    following normalisation on both sides: NFC, collapse runs of whitespace to one space,
    map curly quotes/apostrophes to straight ones. No case folding, no stemming, no fuzzy
    match → else `QUOTE_NOT_VERBATIM`.
+5. When `verify(..., member_spans=…)` is supplied, the quote (ignoring edge whitespace)
+   must lie inside **one** normalised raw member span for that record → else
+   `OUTSIDE_MEMBER_SPAN`. Missing/empty spans fail closed; `None` keeps record-only checks
+   (`verify_theme` uses it only for block-less legacy inputs), and production label, group
+   and report sites always pass a map. `ingest/spans.py` maps exact D2 offsets back to
+   `content_raw`, never searches for another occurrence, and merges adjacent member blocks;
+   a non-member or unmappable block breaks the run. Theme/topic labelling and report
+   re-verification pass these spans; partial-record prompts expose only member text.
+
+The learned-split attribution path is dormant in the shipped single-pass runs (S2):
+there are no learned review cuts. This does **not** disable member-span verification of
+the original long-record blocks. Wholly owned records retain whole-record prompts and
+may be quoted across adjacent member blocks; partially owned records remain restricted
+(`docs/records/2026-10-21-span-attribution.md`, review notes). E8's two-pass attribution
+bar is still unmeasured, not a pass inferred from single-pass operation.
 
 Verdict: `VERIFIED` if all pass and ≥ 3 passed; `PARTIAL` if ≥ 1 passed; `REJECTED`
 otherwise. On `PARTIAL`/`REJECTED`, the label call is retried once with the failure list
@@ -416,9 +516,13 @@ total "heuristic trust (hand-set weights)".
 
 **S10 Report, UI and Q&A**
 
-- **Backend**: FastAPI serving `/themes`, `/themes/{id}`, `/emerging`, `/records/{id}`,
-  `/ask`. All computation is pre-run into `data/processed/<dataset>/run.json`; the API only
-  reads it, so the demo cannot stall on a model call.
+- **Backend**: FastAPI adds `/topics` and `/topics/{id}`; `/themes`, `/themes/{id}`,
+  `/emerging`, `/records/{id}` and `/ask` remain unchanged. Precomputed topics are the
+  optional D2 `topics` field in `data/processed/<dataset>/run.json`; legacy runs validate
+  without it. Read endpoints serve the snapshot without model calls (`report/api.py`).
+  `/topics` returns ranked topics with metadata; an unknown topic is 404, and absent topics
+  with existing themes return 404 so clients can fall back to `/themes`. Report drops
+  stale group inputs or another grouping algorithm/version with a `meta.fallbacks` entry.
 - **Frontend**: React + TypeScript; Streamlit fallback (see §3.2).
 - **Insight card**: label, summary, record count, sparkline of `s_{i,t}`, emerging badge,
   3–5 quotes with ✓ badges and source links, trust breakdown on hover, drill-down to child
@@ -431,7 +535,7 @@ total "heuristic trust (hand-set weights)".
   questions can be answered; the window filter applies to those dates (amended 2026-10-21).
   No retrieval outside the verified set.
 
-### 2.6 Evaluation pass bars (E1–E6)
+### 2.6 Evaluation pass bars (E1–E9)
 
 Results are recorded in `docs/records/` with the date and the commit hash.
 
@@ -443,6 +547,24 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 | E4 | Verifier | adversarial citation set (S8) | 100% of bad citations caught, 100% of good pass |
 | E5 | Labelling | 20 themes on real data | ≥ 80% `VERIFIED` after one retry |
 | E6 | End-to-end | cold start from cache | **informational** (since 2026-10-21): report the time to cards for about 20k blocks and the machine used; no pass bar (was ≤ 60 s on a laptop CPU) |
+| E7 | Topic grouping | style variants and `spotify_90d` | On the style-variant corpus, ≥ 7/8 topics have one group with purity ≥ 0.9 holding ≥ 80% of that topic's themes, and no group spans two planted topics. On `spotify_90d`, ads/Premium variants fall into ≤ 2 groups, no crash × shuffle or crash × widget merges, and owner sign-off. |
+| E8 | Learned splitting | frozen TEST, synthetic joins and two-pass outputs | Bars `[assumed]`, fixed 2026-10-21; unchanged by R5/R7: TEST boundary F1 ≥ 0.7 (hit = cut within one word of a teacher boundary); false splits ≤ 5% on the random half's single-point reviews; synthetic-join recall ≥ 0.8; fewer themes with ≥ 30% of member blocks predicted opposite to the theme's polarity; zero final citations fail `OUTSIDE_MEMBER_SPAN`. Named no-cut/contrast cases and their outcomes are reported, not extra gates. |
+| E9 | Reproducibility | cold/warm on `spotify_6w` and `spotify_90d`; Gaussian noise σ = 3e-7 over 10 seeds | Same machine/thread settings, embedding cache cold and label cache warm: identical `themes.jsonl` SHA-256 across cold/warm runs on both datasets. Under noise, **every seed** must retain a final top-level theme count within ±25% of the unperturbed control and the largest final theme's block count ≤ 20% of distinct assigned blocks (excluding noise and children); empty theme sets fail. ARI and one-to-one theme matching at Jaccard ≥ 0.8 are reported, not gated (owner decision R3; S5.1's R6 guard leaves these measurements unchanged). |
+
+**PLAN-012 status, 2026-10-21.** E7's original synthetic run passed 8/8
+(`docs/records/2026-10-21-eval-e7-grouping.md`); change 17 attempt 2 meets the numeric
+development checks, not full owner sign-off (`docs/records/2026-10-21-eval-e7-real-data.md`).
+E8 remains blocked at owner review item 12: no promoted splitter, no TEST score or deployed
+two-pass run (`docs/records/2026-10-21-eval-e8-v2.md`, registered v2 training). The named
+`thank you to the devs for the help. app is working once again` should not cut, but the
+legacy dry run cut after "thank you to the"; `nice songs but too much adds` should cut but
+stayed whole (`docs/records/2026-10-21-two-pass-pipeline.md`). Change 16's unpromoted
+train-fit artifact kept both whole, passing only the first named case
+(`docs/records/2026-10-21-eval-e8-splitting.md`, named cases). These are reported outcomes,
+not held-out E8 results. Amended E9 passed **single-pass** on both datasets; perturbation
+ARI was about 0.62–0.80, not ≥ 0.95. R6 rescued no node on those inputs, so the verdict
+stands; it is a single-pass, same-machine result, not a two-pass or cross-machine one
+(`docs/records/2026-10-21-eval-e9-reproducibility.md`, third attempt and R6 cap guard).
 
 ---
 
@@ -624,3 +746,14 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | E3 guard-eligibility corrected from expected to observed counts (S6 acceptance, §2.6), matching the approved wording "events the n ≥ 5 guard can see". The expected-count reading capped a label-aware guarded detector at 0.86–0.89 pooled recall, below the 0.9 bar (Opus review of PLAN-013 Part A). Expected-count recall stays reported. Orchestrator correction, listed for the owner's batched sign-off. | Claude |
 | 2026-10-21 | S5.1 round 0 amended (owner decision R3): exact cosine kNN into UMAP and a 10% HDBSCAN size cap (skipped below the cluster floor), with E9 gated on cold/warm sameness plus a collapse guard and the perturbation ARI reported only. Its compact-topic risk is recorded (E9 record, third attempt). Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | S5.1 round 0 amended again (owner decision R6): a cluster rejected only by the 10% cap with no selected descendant (an over-cap condensed-tree leaf) is kept. E2 blobs back to 8/8; no node is rescued on either Spotify dataset or any E9 perturbation seed, so measured results are unchanged. Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | D2 amended (PLAN-012 changes 2, 6, 7, 11 and 12; text by change 15): exact content offsets/IDs, topic and embedding-hash report fields, group metadata, ratings, split provenance and per-pass timings; member spans are a verifier argument, not added record fields. Contracts and artifact writers are the authority. | Claude |
+| 2026-10-21 | D5 amended (PLAN-012 change 11): `OUTSIDE_MEMBER_SPAN` added to failure reasons, matching `contracts.py` and S8. | Claude |
+| 2026-10-21 | S2 amended (PLAN-012 changes 9–12, 16 and 18): learned, hash-pinned splitting and two-pass/polarity infrastructure exist but no splitter is promoted. R5/R7 retained E8's bars; CV F1 0.393 / 0.534 / 0.493 leaves shipped runs single-pass with `--no-split` FALLBACK. The next decision is owner review item 12, still open. | Claude |
+| 2026-10-21 | S3 amended (PLAN-012 changes 1–2): `single_text_v1`, encoding-aware exact-text cache, source rounding to 1e-4 and `embedding_sha256` through themes and report. Batched throughput/storage wording corrected to the measured encoding and shipped files (E9 record); non-Latin rule unchanged. | Claude |
+| 2026-10-21 | S5.3 amended (PLAN-012 change 17, owner decision R8): shipped corpus-centred dual-view guarded centroid grouping v2 at 0.53, singleton eligibility and separately verified group labels over passing citations. In-sample numeric success is not owner sign-off; the confirmatory two-pass run cannot happen while no splitter is promoted (E7 real-data record). Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | S6.1 amended (PLAN-012 change 6): topic states use distinct-record union counts and the deployed gate, rank as S6.3 peers, and carry `state_source` / `temporal_pin` in group metadata; missing/stale states fall back visibly. | Claude |
+| 2026-10-21 | S8 amended (PLAN-012 change 11): optional `member_spans`, fail-closed `OUTSIDE_MEMBER_SPAN`, raw-offset mapping and adjacent member-block scope. Learned cuts are dormant single-pass; existing block-span checks remain active (span-attribution record). | Claude |
+| 2026-10-21 | S10 amended (PLAN-012 change 7): optional `run.json` topics and `/topics` / `/topics/{id}`, with legacy theme fallback and stale-group checks; theme endpoints and the A5 `/ask` amendment unchanged. | Claude |
+| 2026-10-21 | §2.6 adds E7's style-variant and real-data grouping bars, including owner sign-off (PLAN-012 §5, R8); key and heading extended to E1–E9. Numeric development success is recorded without claiming full acceptance. | Claude |
+| 2026-10-21 | §2.6 adds E8's `[assumed]` bars fixed 2026-10-21, unchanged by owner decisions R5/R7, with named outcomes reported rather than extra gates. No TEST score, promotion or two-pass acceptance is claimed; owner review item 12 remains open. | Claude |
+| 2026-10-21 | §2.6 adds E9 as amended by owner decision R3: same-machine cold/warm identity plus every-seed final-theme collapse guard; ARI/Jaccard reported only. Records show single-pass PASS on both datasets, unchanged under R6, not two-pass or cross-machine reproducibility. Owner decision by Hao Guo. | Claude |
