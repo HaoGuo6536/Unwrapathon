@@ -24,6 +24,7 @@
   - "vs majority" is leave-one-out: a boundary counts when most of the other voters cut within one word of it.
   - **Voters:** independent annotators that answered at least 75% of the sample. These are the Gemini teacher, LongCat 2.5, Beam and Solar. The Gemini re-run is a replicate, not a voter.
 - **Reproduce from the cache:** `.venv/Scripts/python scripts/compare_teachers.py --sample 100 --gemini-rerun --cached-only` (makes no API call).
+  - **Note (change 18b):** the harness now builds the leave-one-out majority from the three fixed voters only (Beam, LongCat 2.5, Solar). The "F1 vs majority" column below reproduces only with the change-18a harness (commit `9970caa`, e.g. `git show 9970caa:scripts/compare_teachers.py`); with the current harness, Beam's 0.758 becomes 0.639. The other columns are unchanged.
 
 ## Results
 
