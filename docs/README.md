@@ -9,3 +9,4 @@ registered in [`../PLANNING/index.md`](../PLANNING/index.md) and managed by `/do
 | [`records/`](records/) | Execution records and decisions — what happened, not what will happen. |
 | [`research/`](research/) | Research notes and findings. |
 | [`research/HACKATHON_INTEL.md`](research/HACKATHON_INTEL.md) | Event facts and likely themes. |
+| [`research/2026-10-21-multiapp-corpus.md`](research/2026-10-21-multiapp-corpus.md) | Google Play and Steam raw caches pulled for teacher v2 (PLAN-012 change 18c). |
