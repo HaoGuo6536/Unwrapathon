@@ -9,8 +9,9 @@ from unwrapathon.log import get_logger
 from unwrapathon.paths import raw_path
 
 
-def write_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str) -> int:
-    target = raw_path(SourceType(source).value, date)
+def write_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str,
+                    app: str | None = None) -> int:
+    target = raw_path(SourceType(source).value, date, app=app)
     if target.exists():
         raise FileExistsError(target)
     target.parent.mkdir(parents=True, exist_ok=True)

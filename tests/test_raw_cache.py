@@ -290,3 +290,87 @@ def test_pull_steam_writes_mocked_source(monkeypatch):
     assert module.main(["--app-id", "1091500", "--days", "1", "--date", DAY], factory) == 0
     item, = read_jsonl(raw_path("steam", DAY), RawItem)
     assert item.source_type == SourceType.STEAM and item.external_id == "1"
+
+
+def test_per_app_cache_paths_and_write_once(tmp_path):
+    default = raw_path("app_store", DAY)
+    assert default == tmp_path / "raw" / "app_store" / f"{DAY}.jsonl"
+    for app in ("com.example.one", "Example_2-3"):
+        path = raw_path("app_store", DAY, app=app)
+        assert path == default.parent / app / default.name
+        assert write_raw_cache("app_store", [item()], DAY, app=app) == 1
+        assert read_jsonl(path, RawItem) == [item()]
+        with pytest.raises(FileExistsError):
+            write_raw_cache("app_store", [], DAY, app=app)
+    assert not default.exists()
+
+
+@pytest.mark.parametrize("app", ["", ".", "..", "../escape", "a/b", "a\\b", "a:b", "a b", "é", "a\n",
+                                 "...", "a.", ".hidden", "CON", "nul", "COM1", "aux.json", "x" * 129])
+def test_per_app_cache_rejects_bad_slug(app, tmp_path):
+    with pytest.raises(ValueError, match="app slug"):
+        raw_path("app_store", DAY, app=app)
+    with pytest.raises(ValueError, match="app slug"):
+        write_raw_cache("app_store", [], DAY, app=app)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_per_app_lock_is_scoped_and_failure_is_atomic():
+    path = raw_path("app_store", DAY, app="one")
+    def broken():
+        with pytest.raises(FileExistsError, match="pull lock"):
+            write_raw_cache("app_store", [], DAY, app="one")
+        assert write_raw_cache("app_store", [item()], DAY, app="two") == 1
+        yield item()
+        raise RuntimeError("source failed")
+    with pytest.raises(RuntimeError, match="source failed"):
+        write_raw_cache("app_store", broken(), DAY, app="one")
+    assert not path.exists() and list(path.parent.iterdir()) == []
+    assert write_raw_cache("app_store", [item()], DAY, app="one") == 1
+
+
+@pytest.mark.parametrize("name, source, app", [
+    ("reviews", "app_store", "com.example"), ("steam", "steam", "1091500"),
+])
+def test_per_app_pull_skips_only_own_cache(name, source, app, monkeypatch, caplog):
+    module = pull_script(name, monkeypatch)
+    assert write_raw_cache(source, [], DAY) == 0
+    assert write_raw_cache(source, [], DAY, app="other") == 0
+    default_bytes = raw_path(source, DAY).read_bytes()
+    argv = ["--app-id", app, "--per-app", "--date", DAY, "--max-items", "1"]
+    calls = []
+    if name == "reviews":
+        class StubAdapter:
+            def __init__(self, **kwargs):
+                pass
+
+            def fetch(self, app_id, **kwargs):
+                calls.append(app_id)
+                return [item()]
+        factory = StubAdapter
+    else:
+        def factory(**kwargs):
+            def handler(request):
+                calls.append(request.url.params["appid"])
+                return httpx.Response(200, json={"response": {"reviews": [{
+                    "recommendationid": "1", "review": "Useful customer feedback",
+                    "timestamp_created": int(datetime.now(UTC).timestamp()) - 60,
+                }]}})
+            return httpx.Client(transport=httpx.MockTransport(handler))
+    assert module.main(argv, factory) == 0
+    assert calls == [app]
+    assert len(read_jsonl(raw_path(source, DAY, app=app), RawItem)) == 1
+    assert raw_path(source, DAY).read_bytes() == default_bytes
+    monkeypatch.delenv("AUTHOR_HASH_SALT")
+    def forbidden(**kwargs):
+        pytest.fail("own cache must skip salt loading and client creation")
+    assert module.main(argv, forbidden) == 0
+    assert "cache exists, not fetching" in caplog.text
+
+
+def test_per_app_rejected_with_csv(monkeypatch):
+    module = pull_script("reviews", monkeypatch)
+    monkeypatch.setattr(module, "load_env", lambda: pytest.fail("must reject before loading env"))
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--csv", "reviews.csv", "--per-app"])
+    assert exc.value.code == 2

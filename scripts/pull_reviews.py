@@ -23,6 +23,7 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--allow-partial", action="store_true",
                         help="Cache incomplete Google Play pulls with a FALLBACK warning")
     parser.add_argument("--max-items", type=int)
+    parser.add_argument("--per-app", action="store_true", help="Cache separately by app id")
     parser.add_argument("--lang", default="en")
     parser.add_argument("--country", default="us")
     args = parser.parse_args(argv)
@@ -31,11 +32,15 @@ def main(argv=None, client_factory=None) -> int:
         parser.error("--days and --max-items must be non-negative")
     if args.csv and args.allow_partial:
         parser.error("--allow-partial only applies to live --app-id pulls")
+    if args.csv and args.per_app:
+        parser.error("--per-app requires --app-id, not --csv")
     load_env()
     now = datetime.now(UTC)
     day = args.date or now.date()
-    if raw_path("app_store", day).exists():
-        get_logger(__name__).info("cache exists, not fetching")
+    app = args.app_id if args.per_app else None
+    target = raw_path("app_store", day, app=app)
+    if target.exists():
+        get_logger(__name__).info("cache exists, not fetching: %s", target)
         return 0
     adapter = (client_factory or GooglePlayAdapter)(salt=load_salt(), allow_partial=args.allow_partial)
     since = (now - timedelta(days=args.days)).timestamp()
@@ -45,7 +50,7 @@ def main(argv=None, client_factory=None) -> int:
     else:
         items = adapter.fetch(args.app_id, since=since, lang=args.lang,
                               country=args.country, max_items=args.max_items)
-    write_raw_cache("app_store", items, day)  # Logs count and oldest/newest timestamps.
+    write_raw_cache("app_store", items, day, app=app)  # Logs count and oldest/newest timestamps.
     return 0
 
 

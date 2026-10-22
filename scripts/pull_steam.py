@@ -23,6 +23,7 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--allow-partial", action="store_true",
                         help="Cache incomplete Steam pulls with a FALLBACK warning")
     parser.add_argument("--max-items", type=int)
+    parser.add_argument("--per-app", action="store_true", help="Cache separately by app id")
     parser.add_argument("--language", default="english")
     parser.add_argument("--profile-links", action="store_true",
                         help="Link each review on its author's profile (stores the public steamid)")
@@ -35,8 +36,10 @@ def main(argv=None, client_factory=None) -> int:
     load_env()
     now = datetime.now(UTC)
     day = args.date or now.date()
-    if raw_path("steam", day).exists():
-        get_logger(__name__).info("cache exists, not fetching")
+    app = str(args.app_id) if args.per_app else None
+    target = raw_path("steam", day, app=app)
+    if target.exists():
+        get_logger(__name__).info("cache exists, not fetching: %s", target)
         return 0
     salt = load_salt()
     since = (now - timedelta(days=args.days)).timestamp()
@@ -45,7 +48,7 @@ def main(argv=None, client_factory=None) -> int:
                                profile_links=args.profile_links)
         items = adapter.fetch(args.app_id, since=since, until=now.timestamp(),
                               language=args.language, max_items=args.max_items)
-        write_raw_cache("steam", items, day)  # Logs count and oldest/newest timestamps.
+        write_raw_cache("steam", items, day, app=app)  # Logs count and oldest/newest timestamps.
     return 0
 
 
