@@ -356,8 +356,8 @@ def cut_parts(content: str, cuts: list[int]) -> list[dict]:
 
 
 STRONG_VERSION = "16a_multiscale_v1"
-POOLED_VERSION = "18e_pool6_float32_v1"
-POOL_LIMIT = 6
+POOLED_VERSION = "18e_fast8sp_float32_v1"
+POOL_LIMIT = 8
 PROJECTED_FIELD = "matrix"
 BASE_FIELDS = ("gaps", "gains", "similarities", "states")
 EXTRA_FIELDS = ("context", "encodings", "numeric")
@@ -461,7 +461,7 @@ def strong_matrix(features, projections):
 
 
 def pooled_gaps(content, tokens, limit=POOL_LIMIT):
-    """Bounded contextual-discontinuity pool; no lexical or punctuation prior."""
+    """9a fast score on represented gaps, spaced >2 words; excluded counts ALL unrepresented gaps."""
     words = word_spans(content)
     ranked, excluded = [], 0
     for k, (gap, end) in enumerate(words[1:], 1):
@@ -470,9 +470,8 @@ def pooled_gaps(content, tokens, limit=POOL_LIMIT):
         if not len(left) or not len(right_ids) or tokens.offsets[right_ids[0], 0] >= end:
             excluded += 1
             continue
-        right = tokens.vectors[right_ids]
-        score = max(1 - float(_unit(left[-w:].mean(axis=0)) @ _unit(right[:w].mean(axis=0)))
-                    for w in (1, 3, 8))
+        punctuation = category(content[words[k - 1][1] - 1])[0] == PUNCTUATION_CATEGORY
+        score = int(punctuation) + min(k, len(words) - k) / len(words)
         ranked.append((-score, gap, k))
     kept = []
     for _, gap, k in sorted(ranked):
@@ -501,6 +500,7 @@ class TextMemo:
 
 
 def pooled_gap_features(content, embedder, space, tokens, limit=POOL_LIMIT):
+    """Float32 multiscale features; excluded counts all unrepresented word gaps, not pool pruning."""
     gaps, excluded = pooled_gaps(content, tokens, limit)
     features = strong_gap_features(content, embedder, space, tokens, requested=gaps)
     arrays = {name: value.astype(np.float32) if isinstance(value, np.ndarray)

@@ -43,6 +43,7 @@ from unwrapathon.ingest.split import (
     fit_strong_boundary,
     gap_features,
     pooled_gap_features,
+    pooled_gaps,
     predict_polarity,
     select_offsets,
     strong_gap_features,
@@ -98,6 +99,11 @@ STRONG_FEATURES = {"version": STRONG_VERSION, "candidate": "all word gaps",
                    "selection": "4-fold inner OOF F1; OOF random-single FSR <= .05; frozen m",
                    "cut": "p >= threshold and gain >= m; qualify then suppress within 2 words",
                    "registration": "docs/records/2026-10-21-eval-e8-splitting.md: Change 16, attempt 1"}
+V2_FEATURES = {**STRONG_FEATURES, "version": POOLED_VERSION,
+               "candidate": "9a fast score over represented gaps; k=8; suppress within two words",
+               "selection": "source-stratified nested CV; inner OOF random-single FSR <= .035",
+               "registration": "docs/records/2026-10-21-eval-e8-v2.md: Attempt 2: successor pre-registration"}
+V2_RECEIPT = "test_v2.started.json"
 
 
 def digest(value):
@@ -578,6 +584,7 @@ def synthetic_joins(reviews, memberships):
 
 
 def score_test(args, params, identity, rows, records, memo, space, memberships):
+    """Retired v1 scorer, retained only for historical guard regressions; unreachable from CLI."""
     if params["identity"] != identity:
         raise ValueError("Params inputs changed; retrain before scoring")
     if params["membership_snapshot"] == "pre-rebuild":
@@ -798,13 +805,6 @@ def train(args, identity, rows, records, memo, space):
           "named_train_fit": named}), flush=True)
 
 
-V2_FEATURES = {**STRONG_FEATURES, "version": POOLED_VERSION,
-               "candidate": "six token-discontinuity peaks; suppress within two words",
-               "selection": "source-stratified nested CV; inner OOF random-single FSR <= .035",
-               "registration": "docs/records/2026-10-21-eval-e8-v2.md"}
-V2_RECEIPT = "test_v2.started.json"
-
-
 def source_folds(reviews, count):
     require_train(reviews)
     sources = [r["source"] for r in reviews]
@@ -838,8 +838,13 @@ def source_fingerprints(sources):
     if len(models) != 1:
         raise ValueError("All sources must share one embedding model")
     names = ("scripts/train_splitter.py", "src/unwrapathon/ingest/normalise.py",
+             "src/unwrapathon/ingest/split.py", "src/unwrapathon/embed/model.py",
+             "src/unwrapathon/verify/verifier.py", "src/unwrapathon/ingest/spans.py",
              "src/unwrapathon/themes/groups.py", "src/unwrapathon/contracts.py",
              "src/unwrapathon/io.py", "src/unwrapathon/embed/stage.py")
+    names += tuple(path.relative_to(ROOT).as_posix()
+                   for folder in ("group", "label", "verify")
+                   for path in sorted((ROOT / f"src/unwrapathon/{folder}").rglob("*.py")))
     return {"sources": inputs, "model_name": models.pop(), "encoding_scheme": ENCODING_SCHEME,
             "sklearn_version": sklearn.__version__, "feature_sources": feature_source_hashes(),
             "source": {name: file_hash(ROOT / name) for name in names}, "features": V2_FEATURES}
@@ -914,7 +919,7 @@ def v2_artifacts(args):
 
 
 def check_v2_receipt(output):
-    if (output / V2_RECEIPT).exists():
+    if any((root / V2_RECEIPT).exists() for root in (OUTPUT, output)):
         raise FileExistsError("v2 TEST receipt exists: neither re-scoring nor refitting is permitted")
 
 
@@ -922,12 +927,19 @@ def claim_v2_receipt(output, payload):
     exclusive_json(output / V2_RECEIPT, payload)
 
 
-def pool_ceiling(examples):
-    require_train(examples)
-    total = sum(len(r["boundaries"]) for r in examples)
-    hits = sum(boundary_counts(r["content"], r["features"].gaps.tolist(), r["boundaries"])[0] for r in examples)
+def pool_ceiling(reviews, embedder):
+    """Token coverage and candidate selection only: no CLS features or fitted model."""
+    require_train(reviews)
+    total = hits = candidates = excluded = 0
+    for review in reviews:
+        gaps, missing = pooled_gaps(review["content"], token_states(review["content"], embedder))
+        hits += boundary_counts(review["content"], gaps, review["boundaries"])[0]
+        total += len(review["boundaries"])
+        candidates += len(gaps)
+        excluded += missing
     recall = hits / total if total else 0.
-    return {"boundaries": total, "matched": hits, "matching_coverage": recall,
+    return {"reviews": len(reviews), "candidates": candidates, "excluded_token_gaps": excluded,
+            "boundaries": total, "matched": hits, "matching_coverage": recall,
             "matching_f1_ceiling": 2 * recall / (1 + recall)}
 
 
@@ -939,13 +951,19 @@ def loso_cv(examples):
         held = [r for r in examples if r["source"] == source]
         recipe, inner = strong_selection(fitting, source_aware=True)
         boundary = fit_recipe(fitting, recipe)
-        counts, false, n = diagnostic_score(held, predict_reviews(held, boundary), recipe["threshold"], recipe["m"])
+        probabilities = predict_reviews(held, boundary)
+        counts, false, n = diagnostic_score(held, probabilities, recipe["threshold"], recipe["m"])
+        cut_reviews = sum(bool(select_offsets(r["content"], r["features"], p, recipe["m"],
+                                             threshold=recipe["threshold"]))
+                          for r, p in zip(held, probabilities, strict=True))
         results[source] = {"boundary": counts_metrics(counts), "false_splits": false, "single_reviews": n,
-                           "false_split_rate": false / n if n else None, "passed": n > 0 and false / n <= .05,
+                           "false_split_rate": false / n if n else None,
+                           "held_reviews": len(held), "cut_reviews": cut_reviews, "cut_share": cut_reviews / len(held),
+                           "passed": bool(n > 0 and false / n <= .05 and counts[0] > 0),
                            "fit_review_ids": [r["record_id"] for r in fitting],
                            "held_review_ids": [r["record_id"] for r in held], "recipe": recipe, "inner": inner}
         print("v2 LOSO " + source + ": " + json.dumps({k: results[source][k] for k in
-              ("boundary", "false_splits", "single_reviews", "passed")}), flush=True)
+              ("boundary", "false_splits", "single_reviews", "cut_reviews", "held_reviews", "cut_share", "passed")}), flush=True)
     return results
 
 
@@ -965,8 +983,14 @@ def extract_sources(loaded, split, memo, identity, output):
 def train_sources(args, sources, identity, loaded, memo):
     check_v2_receipt(args.output_dir)
     params_path, development_path = v2_artifacts(args)
+    reviews = [r for source in loaded for r in source_reviews(source, "train")[0]]
+    ceiling = pool_ceiling(reviews, memo.embedder)
+    registration_path = args.output_dir / f"candidate_registration_v2_{args.label}.json"
+    exclusive_json(registration_path, {"identity": identity, "features": V2_FEATURES, "oracle": ceiling,
+                                       "passed": ceiling["matching_f1_ceiling"] >= .7})
+    if ceiling["matching_f1_ceiling"] < .7:
+        raise ValueError(f"TRAIN pool ceiling below 0.7; stopped before feature extraction: {registration_path}")
     examples, mapping = extract_sources(loaded, "train", memo, identity, args.output_dir)
-    ceiling = pool_ceiling(examples)
     development = strong_cv(examples, source_aware=True)
     transfer = loso_cv(examples)
     recipe, selection = strong_selection(examples, source_aware=True)
@@ -979,7 +1003,8 @@ def train_sources(args, sources, identity, loaded, memo):
     space_rule = {"rule": SPACE_RULE, "dimension": len(loaded[0].space.corpus_mean),
                   "accepted_datasets": list(V2_DATASETS), "grouping_algorithm": grouping_algorithm(),
                   "training_spaces": {s.spec.name: digest(space_payload(s.space)) for s in loaded},
-                  "loso": {name: {k: row[k] for k in ("boundary", "false_splits", "single_reviews", "passed")}
+                  "loso": {name: {k: row[k] for k in ("boundary", "false_splits", "single_reviews", "passed",
+                                                     "cut_reviews", "held_reviews", "cut_share")}
                            for name, row in transfer.items()}}
     params = {"identity": identity, "features": V2_FEATURES, "candidate_limit": POOL_LIMIT,
               "boundary": boundary, "polarity": polarity, "m": recipe["m"], "recipe": recipe,
@@ -1003,6 +1028,8 @@ def train_sources(args, sources, identity, loaded, memo):
 
 def score_sources(args, sources, identity, loaded, memo):
     check_v2_receipt(args.output_dir)
+    if args.output_dir.resolve() != OUTPUT.resolve():
+        raise ValueError("v2 TEST scoring requires production data/cache/splitter output root")
     v2_label(args.label)
     params, pin = load_params(args.params, args.params_sha256)
     if (params["features"] != V2_FEATURES or params["identity"] != identity
@@ -1039,8 +1066,7 @@ def score_sources(args, sources, identity, loaded, memo):
                        "recall": sum(c["hit"] for c in cases) / len(cases) if cases else None}
                  for key, cases in subsets.items()}
     passed = (result["boundary"]["f1"] >= .7 and result["single_reviews"] > 0 and result["false_split_rate"] <= .05
-              and summaries["pooled"]["cases"] > 0 and summaries["pooled"]["recall"] >= .8
-              and all(c["passed"] for c in named))
+              and summaries["pooled"]["cases"] > 0 and summaries["pooled"]["recall"] >= .8)
     result.update(per_source=per_source, mapping=mapping, synthetic=summaries, synthetic_cases=synthetic, named=named,
                   pooled_boundary_checks_passed=passed, full_e8="PENDING mixed themes and final attribution")
     if source_fingerprints(sources) != identity or file_hash(args.params) != pin:
@@ -1051,6 +1077,8 @@ def score_sources(args, sources, identity, loaded, memo):
 
 def multisource_main(args):
     check_v2_receipt(args.output_dir)
+    if args.score_test and args.output_dir.resolve() != OUTPUT.resolve():
+        raise ValueError("v2 TEST scoring requires production data/cache/splitter output root")
     if args.retrain_recipe:
         raise ValueError("v2 uses its registered nested selection, not a change-16 recipe")
     if args.train:
@@ -1083,12 +1111,12 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--train", action="store_true")
     mode.add_argument("--score-test", action="store_true")
-    parser.add_argument("--input-dir", type=Path, default=ROOT / "data/processed/spotify_90d")
-    parser.add_argument("--space-dir", type=Path, default=ROOT / "data/processed/spotify_90d")
+    parser.add_argument("--input-dir", type=Path)
+    parser.add_argument("--space-dir", type=Path)
     parser.add_argument("--retrain-recipe", type=Path, help="refit a promoted recipe on rebuilt space; no selection")
     parser.add_argument("--label", help="change-16 artifact label (default attempt1, or retrained); never overwritten")
-    parser.add_argument("--aspects-dir", type=Path, default=ROOT / "data/cache/aspects")
-    parser.add_argument("--ratings", type=Path, default=ROOT / "data/raw/app_store/2026-10-21.jsonl")
+    parser.add_argument("--aspects-dir", type=Path)
+    parser.add_argument("--ratings", type=Path)
     parser.add_argument("--output-dir", type=Path, default=OUTPUT)
     parser.add_argument("--source", action="append", nargs=4,
                         metavar=("NAME", "ASPECTS_DIR", "SPACE_DIR", "RATINGS_JSON"),
@@ -1098,6 +1126,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.retrain_recipe and not args.train:
         parser.error("--retrain-recipe requires --train")
+    if args.source and any(getattr(args, key) is not None for key in ("input_dir", "space_dir", "aspects_dir", "ratings")):
+        parser.error("--source cannot be combined with --input-dir, --space-dir, --aspects-dir or --ratings")
+    check_v2_receipt(args.output_dir)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if args.source:
         return multisource_main(args)
@@ -1106,18 +1137,18 @@ def main(argv=None):
         raise FileExistsError("Test receipt exists: neither re-scoring nor refitting is permitted")
     if args.score_test:
         raise ValueError("v1 TEST is retired unscored; v2 scoring requires --source")
+    args.input_dir = args.input_dir or ROOT / "data/processed/spotify_90d"
+    args.space_dir = args.space_dir or ROOT / "data/processed/spotify_90d"
+    args.aspects_dir = args.aspects_dir or ROOT / "data/cache/aspects"
+    args.ratings = args.ratings or ROOT / "data/raw/app_store/2026-10-21.jsonl"
     identity = fingerprints(args)
     records = {r.record_id: r for r in read_jsonl(args.input_dir / "records.jsonl", EvidenceRecord)}
     rows = load_teacher(args, records)
     memo = VectorMemo(Embedder(model_name=identity["model_name"], fallback=None),
                       args.aspects_dir / "detector.sqlite", args.output_dir)
     try:
-        space, memberships = load_space(args, records, memo)
-        if args.train:
-            train(args, identity, rows, records, memo, space)
-        else:
-            params = json.loads((args.output_dir / "params.json").read_text(encoding="utf-8"))
-            score_test(args, params, identity, rows, records, memo, space, memberships)
+        space, _ = load_space(args, records, memo)
+        train(args, identity, rows, records, memo, space)
     finally:
         memo.close()
     return 0

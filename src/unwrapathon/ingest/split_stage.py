@@ -108,8 +108,9 @@ def load_params(path=None, expected_sha256=None):
             raise ValueError("nonfinite or invalid student parameters")
     if not np.isfinite(probabilities).all():
         raise ValueError("nonfinite boundary parameters")
+    limits = {"9bc_v2": (8, 16, 32, None), STRONG_VERSION: (None,), POOLED_VERSION: (POOL_LIMIT,)}
     if (not np.isfinite(params["m"]) or not 1 <= params["polarity"]["mean"][-1] <= 5
-            or params["candidate_limit"] not in (8, 16, 32, None, POOL_LIMIT)):
+            or params["candidate_limit"] not in limits[version]):
         raise ValueError("invalid split params")
     return params, actual
 
@@ -148,13 +149,18 @@ def space_payload(space):
 def validate_v2_params(params, dim):
     policy = params["space_policy"]
     transfer = policy["loso"]
-    if (params["candidate_limit"] != POOL_LIMIT or not params["promoted"]
+    if (params["candidate_limit"] != POOL_LIMIT or params["promoted"] is not True
             or policy["rule"] != SPACE_RULE or policy["dimension"] != dim
             or policy["grouping_algorithm"] != grouping_algorithm()
             or set(policy["accepted_datasets"]) != set(V2_DATASETS)
             or set(policy["training_spaces"]) != set(V2_SOURCES)
             or set(transfer) != set(V2_SOURCES)
-            or any(row["single_reviews"] <= 0 or not 0 <= row["false_splits"] / row["single_reviews"] <= .05
+            or any(type(row["single_reviews"]) is not int or row["single_reviews"] <= 0
+                   or type(row["false_splits"]) is not int
+                   or not 0 <= row["false_splits"] / row["single_reviews"] <= .05
+                   or any(type(row["boundary"][key]) is not int or row["boundary"][key] < 0
+                          for key in ("tp", "fp", "fn"))
+                   or row["boundary"]["tp"] <= 0
                    for row in transfer.values())):
         raise ValueError("v2 params lack passing production-source transfer evidence")
     rating = params["rating_policy"]
@@ -165,8 +171,8 @@ def validate_v2_params(params, dim):
 
 def check_group_space(params, space, dataset):
     actual = digest(space_payload(space))
-    policy = params.get("space_policy")
-    if policy:
+    if params["features"]["version"] == POOLED_VERSION:
+        policy = params["space_policy"]
         seen = actual in policy["training_spaces"].values()
         accepted = (dataset in policy["accepted_datasets"] and policy["rule"] == SPACE_RULE
                     and len(space.corpus_mean) == policy["dimension"]
@@ -225,10 +231,12 @@ class SplitCache:
             raise ValueError("Invalid split cache vector")
         return rows
 
-    def features(self, text, space, limit, identity, version="9bc_v2", boundary=None):
+    def features(self, text, space, limit, identity, version="9bc_v2", boundary=None, *, projection_sha256=None):
         key = digest([identity, version, text])
         if version == POOLED_VERSION:
-            key = digest([key, limit, space_payload(space), boundary])
+            if projection_sha256 is None:
+                raise ValueError("Pooled cache requires the run's space/model digest")
+            key = digest([key, projection_sha256])
         row = self.db.execute("SELECT value FROM features WHERE key=?", (key,)).fetchone()
         if row is not None:
             self.stats["feature_hits"] += 1
@@ -358,8 +366,7 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
     if (embedder.model_name != stats["model_used"] or embedder.encoding_scheme != ENCODING_SCHEME
             or embedder.dim != matrix.shape[1]):
         raise ValueError("Split encoder differs from pass 1")
-    space_payload = {"corpus_mean": space.corpus_mean.tolist(), "vectors": space.vectors.tolist(),
-                     "group_ids": list(space.group_ids)}
+    payload = space_payload(space)
     space_check = check_group_space(params, space, dataset)
     logger.info("Split group space: %s", space_check)
     if not space_check["accepted"]:
@@ -369,7 +376,12 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
         write_json_atomic(directory / "split_stats.json", result)
         return result
     identity = [stats["model_used"], ENCODING_SCHEME, params["candidate_limit"],
-                space_payload, feature_source_hashes()]
+                payload, feature_source_hashes()]
+    options = {}
+    if params["features"]["version"] == POOLED_VERSION:
+        identity = digest(identity)
+        options = {"boundary": params["boundary"],
+                   "projection_sha256": digest([params["candidate_limit"], payload, params["boundary"]])}
     cache = SplitCache(embedder, cache_dir("split"))
     cuts_by_record, split_blocks, excluded = {}, {}, 0
     try:
@@ -380,7 +392,6 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
             for block in record.blocks:
                 if record.content[block.char_start:block.char_end] != block.text:
                     raise ValueError("Split block offsets do not round-trip")
-                options = {"boundary": params["boundary"]} if params["features"]["version"] == POOLED_VERSION else {}
                 features = cache.features(block.text, space, params["candidate_limit"], identity,
                                           params["features"]["version"], **options)
                 excluded += features.excluded
@@ -424,7 +435,7 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
     manifest = {"status": "complete", "params_sha256": pin, "records_sha256": file_hash(directory / "records.jsonl"),
                 "split_blocks": split_blocks, "pass1": provenance}
     stats = {"enabled": True, "params_sha256": pin,
-             "membership_snapshot": params.get("membership_snapshot"), "group_space_sha256": digest(space_payload),
+             "membership_snapshot": params.get("membership_snapshot"), "group_space_sha256": space_check["group_space_sha256"],
              "countable_records": len(cuts_by_record), "records_cut": sum(n > 0 for n in cuts_by_record.values()),
              "cuts": sum(cuts_by_record.values()),
              "cuts_per_record": {str(k): v for k, v in sorted(Counter(cuts_by_record.values()).items())},
