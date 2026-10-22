@@ -498,3 +498,307 @@ The single-pass reports for `spotify_90d` and `spotify_6w` were regenerated (`--
 | 0.78 | 3 | apart | apart |
 
 **Verdict: E7's real-data bar fails** on the production labels with attempt 1's rule. Label-text cosine moves with Gemini's wording, so a raw-label threshold has no stable margin; the review's fragility finding is confirmed. Change 17 goes to a second attempt with a signal that does not depend on the wording. The current single-pass `run.json` files stay for UI testing, but they are not the topic list for owner sign-off.
+
+## Attempt 2
+
+### Pre-registration — before the confirmatory two-pass run exists
+
+Registered after development inspection, 2026-10-22 UTC (2026-10-21 PDT). The exact
+timestamp and SHA-256 of this section's frozen copy are recorded with the execution
+evidence below. ALL available labels, including both Spotify wordings and 90d,
+are development data. There is no held-out result in this section. The orchestrator's
+future final two-pass Spotify run is the sole confirmatory run; it is not available here.
+
+Freeze ONE rule: `corpus_dual_view_guarded_centroid`, version `2`, similarity cut
+`tau = 0.53`, title weight `0.75`, full-label weight `0.25`. No Settings switch.
+
+1. Eligible themes are labelled VERIFIED/PARTIAL roots, sorted by theme ID.
+   Unlabelled, unchecked, REJECTED and zero-direction themes stay singletons;
+   children do not participate.
+2. Reference = arithmetic mean of the L2-normalized rows of ALL of this dataset's
+   `block_embeddings.npy`, including noise. Do not normalize the mean itself.
+3. Encode the title and `title + ". " + summary` separately, with the run's
+   `single_text_v1` embedder. Normalize, subtract the reference, and normalize each
+   view. Concatenate `sqrt(.75) * title_view` and `sqrt(.25) * full_view`.
+4. Start from singleton themes (NOT attempt 1's seeds). A group's direction is
+   the normalized mean of its founding theme vectors, with one vote per theme.
+   Greedily merge the highest-centroid-cosine admissible pair. Require BOTH that
+   pair's cosine >= tau AND that every founding vector's cosine to the proposed
+   union direction >= tau. Skip inadmissible pairs; do not stop on the first veto.
+   Break equal-score ties by lexicographically sorted memberships. Recompute
+   directions from founding vectors, not equally weighted previous centroids.
+5. Group IDs remain hashes of sorted member theme IDs. No words, datasets, IDs,
+   polarity judgements or manual category assignments enter production logic.
+
+The claimed development margin is the continuous closed cut interval [.51, .55]
+at the fixed representation above. Enumerate every decision breakpoint reached
+within that interval, evaluate boundaries and intervening intervals to closure,
+and inspect the union of all cross-domain memberships, not just three samples.
+The .73 and .77 title-weight endpoints are additional sensitivity probes, NOT a
+claim of a proved two-dimensional weight/cut rectangle. Selection is post-hoc;
+the many unsuccessful alternatives below are part of the development cost.
+
+Frozen confirmatory checks, without a retry or threshold change after unblinding:
+- Reverify all final labels against their actual member spans. Use the final run's
+  own corpus matrix, model and theme IDs. Refuse nonfinite/misaligned input.
+- At .53 and throughout [.51, .55], 90d ads/Premium themes must occupy <=2 groups;
+  neither Spotify dataset may have crash/error themes in a shuffle or widget group.
+  Classify the new theme IDs by reading their labels, summaries and evidence BEFORE
+  viewing candidate groups; retain the judgement table. Report 6w ads counts too
+  (there is no <=2 acceptance bar for 6w in this task).
+- Recheck the fixed development Google Play/Steam groups: zero distinct-problem
+  or praise/complaint mixtures by the judgement table; style: exactly eight pure
+  groups of three, all topics covered. Rejected/unlabelled roots remain singletons.
+- Report every group and every newly required group label; no inherited verified
+  badge for a newly merged group. Owner sign-off remains required for full E7.
+- Any violation is FAIL/NO-GO; do not tune on the confirmatory labels. Literal
+  invariance to arbitrary label wording is NOT claimed: this remains an embedding
+  rule using label text. Its evidence is robustness across the observed wordings
+  and the stated cut interval, not a semantic guarantee.
+
+### Diagnosis and development ledger
+
+Attempt 1's raw similarity retains the embedding model's shared app/review direction.
+Its label-mean first pass also changes reference when labels change. Neither the
+largest raw pair nor a member-block centroid reliably distinguishes the guard cases.
+The corpus mean removes a reference independent of label wording; it does NOT remove
+wording dependence from the vectors themselves. Full-label average linkage alone
+still fails the joint development checks. Separate title/detail views and a bound
+on every original member avoid some generic-summary bridges and centroid drift.
+
+Evidence root (abbreviated **A2** below):
+`C:/Users/Hao Guo/.claude/delegations/unwrap2-p012c17-astra-2/`.
+All seven labelings were development inputs throughout selection. Pass-1 recovery
+ran only on copies under `A2/scratch/`: 37/37 cache hits for 6w, 28/28 for 90d,
+zero API calls. A cache miss and client creation were hard errors; sockets/DNS
+were denied. The initial Windows asyncio self-pipe initialization failed under
+socket denial; initializing its local loop before installing the denial fixed
+the harness. There was no live fallback. These counts include child themes.
+
+The complete numerical ledger is `A2/alternatives_results.md` plus `sweep.json`
+and `sweep2.json` through `sweep11.json`: **10,970 scored settings**, including
+losing settings and each dataset's counts/Spotify guards. The inventory lists
+every configuration and every passing grid cut, not just the winning region.
+Grid screens are NOT continuous-margin proofs or independent validation. Their
+JSON rows retain group counts; planted-topic purity was also checked by the sweep
+scripts. `alternative_diagnostics.json` retains inspected cross-domain memberships;
+`probe/<dataset>/info.json` supplies their full labels, summaries and input hashes.
+These external files are part of this record's evidence, not committed datasets.
+
+Here alpha scales the corpus mean; w is the FULL-label weight, not the title weight.
+"Screen" means both Spotify wordings' guard/90d-ads checks and eight style groups;
+it does not imply semantic acceptance on Google Play or Steam.
+
+| Alternative and complete ledger | Result / disposition |
+|---|---|
+| Full-label average/complete linkage; alpha 0, .5, .75, 1, 1.25, 1.5, 2 (`sweep.json`, 994 settings) | No joint screen pass on the .20–.90 grid. Corpus centring alone does not solve the relabel case. |
+| Corpus/member/title/summary views; covariance whitening and principal-component removal; average/complete (`sweep2.json`, 2,430) | Only title average linkage screens at .42–.43; insufficient demonstrated margin. Member-only, full-label, summary and transformed variants do not screen. |
+| Weighted title/full average linkage, alpha 0–2 (`sweep3.json`, 2,752) | Several screen windows; inspected (alpha,w,tau)=(1,.5,.42), (.75,.25,.43), (0,.25,.72) all mix Duolingo praise with over-gamification complaints. The .75 case also joins driver fare/cancellation complaints to DashPass billing. Reject. |
+| Minimum/consensus similarities including member view (`sweep4.json`, 1,296) | Minimum title/full and title/summary have screen windows; member combinations do not. At (.75,full,.40), Duolingo polarity and Steam anti-cheat complaint/mod praise mix. At (1,summary,.39), support joins app reliability, and registration joins account suspension. Reject. |
+| Preserve old .45 seeds, then dual-view average linkage (`sweep5.json`, 976) | Several screen windows; inspected alpha=.75,w=.5,tau=.47 still mixes Duolingo praise/complaints. Keeping seed memberships cannot repair the representation. Reject. |
+| Separate title/full cross-group-average thresholds, optional label-centred gate (`sweep6.json`, 416) | No joint screen pass. |
+| Dual-view average rank plus label-centred floor (`sweep7.json`, 310) | Floors -.1, 0, .1 permit screen windows; .2/.3 do not. Weak floors cannot reject the Duolingo pair (label-centred .3153); this branch was not semantically accepted. |
+| Dual-view rank plus corpus-full-label floor (`sweep8.json`, 248; `margin.json`) | A plausible nominal candidate (.43,.45) removes the inspected polarity mixture. However the proposed cut/floor rectangle [.40,.44] × [.45,.49] fails a Spotify guard at floor .4849791177877025. Support-to-reliability .449376 is also precariously close to floor .45. Reject the claimed rectangle; do not report it as passing. |
+| Summary floor with title/full or title/summary rank (`sweep9.json`, 248) | Screen windows exist; inspected title/summary tau=floor=.45 puts poor customer service into registration/login. Reject. |
+| Title/dual covariance whitening, ridge, removal of 1/3/5 principal components (`sweep10.json`, 994) | No joint screen pass. |
+| Guarded founder centroid, alpha .75/1 and w .25/.5/.75 (`sweep11.json`, 306) | All six settings have some screen window. At alpha=1,w=.5,tau=.49, support/reliability and registration/suspension mix. Select alpha=1,w=.25,tau=.53 only after the judgement/margin checks below; reject the lower cuts' cross-domain mixtures. |
+
+The final rule uses no learned polarity score, keyword rule, theme-ID lookup,
+dataset branch, or judgement-table classifier. All manual judgements below are
+report-only. The broad search is substantial selection bias, not seven held-out tests.
+
+### Frozen registration and executed result
+
+The pre-registration above was frozen at **2026-10-22T01:03:36.201435+00:00**,
+before the unavailable confirmatory run, in `A2/preregistration.md` and `.json`.
+Its SHA-256 is `d493660a450737f3b653ba0ff321a3ed99e8661e683ad374def6a5a679b3d1dc`.
+The earlier record was backed up as `A2/record_before.md`, SHA-256
+`9dbbd7659a2ead3fb28b53f7c6ecf90b9950445e723836e0b3c97be84ae2573a`;
+its bytes remain an unchanged prefix. Later evidence is appended after the frozen text.
+
+`A2/run_final.py` exercised production `measure_real`/`group_themes` with the local
+`BAAI/bge-small-en-v1.5`, `single_text_v1`, no fallback and sockets/DNS denied.
+Execution: 2026-10-22T01:10:26.796160+00:00 to 01:11:00.710381+00:00.
+Fresh encoded title/full vectors were bitwise equal to the development vectors.
+All root labels reverified; hashes of the source directories remained unchanged.
+`execution.json` pins code/output hashes; `final_results.json` contains every
+decision-cell evaluation and the union of all memberships across the margin.
+
+| Development labeling | Roots | Before → after groups at .53 | Ads/Premium groups at .53 (throughout margin) | Groups throughout [.51,.55] | Decision-cell evaluations | Required checks |
+|---|---:|---:|---|---|---:|---|
+| spotify_6w single-pass | 19 | 6 → 11 | 4 (4) | 11, 12, 13 | 84 | No crash × shuffle/widget |
+| spotify_6w recovered pass 1 | 19 | 8 → 14 | 5 (3 or 5) | 11, 12, 14 | 82 | No crash × shuffle/widget |
+| spotify_90d single-pass | 19 | 7 → 10 | 2 (2) | 10, 11 | 65 | Ads <=2; no crash × shuffle/widget |
+| spotify_90d recovered pass 1 | 19 | 6 → 11 | 2 (2) | 10, 11 | 87 | Ads <=2; no crash × shuffle/widget |
+| gplay_apps pass 1 | 28 | 21 → 21 | n/a | 20, 21 | 132 | Zero prohibited mixtures by table below |
+| steam_games pass 1 | 35 | 21 → 29 | n/a | 28, 29 | 118 | Zero prohibited mixtures by table below |
+| style_variants cached labels | 24 | 8 → 8 | n/a | 8 | 142 | 8/8 pure groups, three styles each |
+
+The earlier independent-check section's 47 Google Play and 44 Steam theme counts
+include children: there are 28 and 35 roots respectively. Only roots are grouped.
+The pass-1 before lists use the saved attempt-1 outputs; the other before lists
+are the current saved group artifacts. None were regenerated in production.
+
+The **closed interval [.51,.55] = .53 ± .02 passes on every development labeling**.
+This is not just a three-point test: the harness enumerated reachable pair/guard
+decision values to closure, checked boundaries, interval interiors and adjacent
+representable floats, and compared an independent exhaustive merge implementation
+with production at all **710** evaluations. Inside each resulting cell the merge
+sequence is unchanged. Additional .73/.77 title-weight slices (`centroid_margin.json`)
+passed the numerical Spotify/style screens; no continuous 2-D rectangle is claimed.
+
+### Judgement tables (manual; never production logic)
+
+Each row below covers a multi-member group that occurs ANYWHERE in [.51,.55],
+including groups absent at the nominal cut. Singleton themes cannot introduce a
+cross-theme mixture. Judgement concerns the dominant root topic in its title and
+summary; it does not claim every original review is single-topic or single-polarity.
+
+| Google Play members (full labels in `full_group_lists.md`) | Judgement |
+|---|---|
+| App Reliability and Feature Issues + App Updates Causing Bugs + Extremely Poor App Quality | Same broad app reliability complaint; summaries share bugs/broken functionality. Accept, not a claim of one exact bug. |
+| Account Registration and Verification Failures + Login, Registration, and Account Access Issues | Same inability-to-enter/account-setup problem; kept separate from punitive suspension and AI age verification. Accept. |
+| Unexpected account suspensions + Instagram Account Suspensions and Disabling | Duplicate suspension/reinstatement complaint. Accept. |
+| Friendly Drivers and Excellent Service + DoorDash Convenience and Drivers | Positive driver/service experience across Uber and DoorDash. Accept cross-product topic; no driver cancellation complaint enters. |
+| General App Praise + Positive Instagram Feedback + Positive User Feedback | Generic positive experience across apps. Accept. |
+| The preceding praise group + Productivity and Daily Organization (lower-cut membership) | All positive utility/satisfaction, no complaint. Broader praise granularity, acceptable for this bar but owner should inspect it. |
+
+Google Play checks specifically kept apart: Duolingo learning praise vs
+over-gamification complaint; Netflix content praise vs missing content/household
+restrictions; driver praise vs fare/cancellation; support failure vs software bugs;
+registration vs suspension; subscription charges vs refunds vs high fees.
+
+| Steam members (full labels in `full_group_lists.md`) | Judgement |
+|---|---|
+| High Praise and Exceptional Enjoyment + Best Game Ever Played Praise | Duplicate generic positive reaction. Accept. |
+| Comparisons to Minecraft + Comparisons to Pokémon, ARK, and Other Games | Comparative positioning/praise across games, not a complaint group. Accept at cross-product topic granularity; not identical product-specific comparisons. |
+| Acclaimed Entry Point to Souls Games + Masterpiece Open-World Soulslike | Positive Elden Ring/Souls experience. Accept. |
+| High Playtime and Replayability + High Replayability and Abundant Content | Duplicate replay/content longevity praise. Accept. |
+| Cozy Farming Sim + Relaxing and Cozy Gameplay + Stardew Valley Relaxing/Cozy | Duplicate calming farming/gameplay praise. Accept. |
+| Great Game Undermined by Developer Decisions + Developers Disregarding Players and Leaving Bugs Unfixed (lower-cut membership) | Both summaries complain about ignored bugs/balancing and developer decisions despite the game's potential. Accept; the first is not a pure-praise theme. |
+
+Steam's life-ruining jokes stay singleton and separate from developer complaints
+and toxicity. Anti-cheat breaking mods stays separate from praise for mods;
+monetized Warbonds, technical hardware performance and late-game progression stay
+separate. The old broad six-way praise and five-way developer groups are not retained.
+These tables permit cross-product praise at the same broad topic level; an owner
+requiring product-specific duplicates would need a different bar, not a hidden rule.
+
+### Complete memberships, pending labels, integration and limitations
+
+Full before/after lists, including every singleton, group ID, member ID and member
+label for all seven labelings: **`A2/full_group_lists.md`**. Machine-readable lists
+and new label requirements are in `A2/out/<dataset>/e7_real_result.json`; proposed
+memberships are in `A2/out/<dataset>/groups.jsonl`. These are membership-only
+evaluation outputs, NOT deployable labelled/stateful group-stage artifacts.
+
+New membership IDs requiring new group labels (unchanged IDs may reuse valid cache):
+- 6w single-pass: `grp_1f42e7a05410e48b`, `grp_30899ca7800c824e`, `grp_3da04539a42a0783`, `grp_e533e2ef2224e56c`.
+- 6w pass 1: `grp_40029fd6b3aa6d3d`, `grp_af292c2d57a1ad5b`, `grp_fffc91d60b2b3640`.
+- 90d single-pass: `grp_2e1bf2b0a8e821db`, `grp_49f1f6c128137337`, `grp_999a12509da6803c`.
+- 90d pass 1: `grp_2e1bf2b0a8e821db`, `grp_71f71a038a1114b8`, `grp_f655fd8316834928`.
+- Google Play: none; five multi-member memberships are unchanged.
+- Steam: `grp_24ee782d9f0493ef`, `grp_478f2558d350a74f`, `grp_e6923bc219c9da5e`.
+- Style corpus: none; all eight multi-member memberships are unchanged.
+No group calls were made. All proposed multi-member groups remain unlabelled in
+these outputs; they do not inherit the members' VERIFIED badges.
+
+Integration: all three callers pass the all-block corpus matrix. `group_stats.json`
+records name/version/parameters and inputs now pin the matrix bytes. Split refuses
+missing/foreign name, version or parameters and changed corpus hashes, falling
+back to single pass without cutting records. `build_group_space` was inspected,
+not changed: its separate detector space already centers union-member block
+directions on all normalized corpus blocks; it must not consume the new concatenated
+label vectors. No Settings fields or teacher/label/verifier/report changes were needed.
+
+GitNexus impact: `group_themes` LOW/1; `group_inputs` HIGH/5 (report/group/split
+dependants); `annotate_aspects.prepare` LOW/2. Zero-call results were treated as
+UNKNOWN: `TAU_GROUP`, `group.run_stage`, fixture `split_data`; the index could not
+resolve `_merge_raw_groups`, `load_group_inputs`, `measure_real`, or the exploratory
+`build_inputs` query (no such symbol in measure_e7). Test impacts and every query
+are saved in `test_impacts.json`/`final_impacts.json`. ast-grep confirmed the real
+callers and fixture usages. The stale graph misses both script grouping callers.
+Old group input fingerprints intentionally become stale: an explicit future
+regeneration may drop report topics until grouping is rerun. Existing `run.json`
+UI artifacts were neither regenerated nor edited. No plan status was changed.
+
+Verification: full `pytest -q`: **1,144 passed, 1 skipped**, 20 existing UMAP/sklearn
+warnings. `ruff check src scripts tests`: **All checks passed**. `git diff --check`
+passed (Git emitted LF/CRLF conversion warnings). Structural searches found no
+`sys.path` edits or model-client imports in the verifier; no UT-DOM import was added.
+Tests pin changed-wording/same-geometry guards over [.51,.55], separate view weights,
+founder veto with continued merging, stable IDs/singletons, corpus validation,
+metadata recording and split's nonmutating algorithm/corpus refusals.
+
+Limitations: this is a development-gate pass, **not full E7 sign-off**. Wording
+still changes some memberships, and an unrelated corpus/model change can move
+the reference. 6w ads/Premium fragments into four/five groups at .53; generic
+praise and several genuine duplicates remain split. The corpus is small and
+post-hoc selection over many alternatives is substantial overfitting risk. This
+centroid implementation recomputes candidates; no quadratic-time claim is made.
+Group labels, temporal/report regeneration, the frozen future two-pass test and
+owner review remain pending with the orchestrator. Any confirmatory violation
+is NO-GO under the frozen checks, not permission to retune this attempt.
+
+## Review notes, attempt 2 (Opus, high effort)
+
+Verdict: **PASS WITH FIXES.**
+- **Reproduced.** The code is correct and deterministic: shuffled input gives identical groups on all six labelings, and group ids are still hashes of the member ids. Every count in this section reproduces.
+- **Pass-1 recovery is genuine.** 28/28 and 37/37 label-cache hits, 0 API calls, and `data/` unchanged.
+- **The window is narrow and was fitted in-sample.** The rule was chosen from 10,970 settings in 11 families, with all 7 labelings in-sample, so only the future two-pass relabel is confirmatory.
+- **Free parameters:**
+  - the 0.53 cut;
+  - the 0.75 title weight, picked from a 0.25 / 0.5 / 0.75 grid;
+  - the reference scale, fixed at 1;
+  - about five structural choices.
+- **Measured edges.** The joint pass window is (0.5075, 0.5571), so [0.51, 0.55] leaves only 0.003 and 0.007 of slack.
+  - The lower edge comes from a judgement call on `gplay_apps`: below 0.5075, account registration merges with account suspension, which is arguably also an account-access topic.
+  - The upper edge is `spotify_90d` pass 1 reaching 3 ads groups.
+  - No guard merge appears anywhere from 0.49 to 0.57; the first one is at 0.40 or below.
+
+### Sweep (groups, ads/Premium groups)
+
+| Cut | 90d single-pass | 90d pass 1 | 6w single-pass | 6w pass 1 | gplay groups | steam groups |
+|---|---|---|---|---|---|---|
+| 0.49 | 10, 2 | 9, 2 | 10, 3 | 11, 3 | 18 (registration + suspension) | 27 |
+| 0.51–0.52 | 10, 2 | 10–11, 2 | 11, 4 | 11–12, 3 | 20 | 28–29 |
+| **0.53** | **10, 2** | **11, 2** | **11, 4** | **14, 5** | **21** | **29** |
+| 0.55 | 11, 2 | 11, 2 | 13, 4 | 14, 5 | 21 | 29 |
+| 0.57 | 13, 4 | 13, 4 | 14, 4 | 14, 5 | 22 | 32 |
+| Baseline (centred 0.45 only) | 14, 6 | 14, 6 | 13, 5 | 14, 5 | 24 | 31 |
+| Attempt 1 (raw 0.74) | 7, 1, crash × widget | 6, 1 | 6, 3, crash × shuffle | 8, 2 | 21 | 21 |
+
+### Against the baseline and attempt 1
+
+| Dataset | Attempt 2 |
+|---|---|
+| `spotify_90d` | Better than both: bar met on both labelings, guard clean |
+| `spotify_6w` single-pass | Better than the baseline, and fixes attempt 1's crash × shuffle |
+| `spotify_6w` pass 1 | About the baseline: 14 groups, 5 ads groups, 4 praise groups. Worse than attempt 1 on ads (5 vs 2) |
+| `gplay_apps` | Same as attempt 1 |
+| `steam_games` | Cleaner (no wrong member), but **loses true duplicate merges**: the Baldur's Gate 3 pair and the four developer-complaint themes (anti-cheat backlash, Arrowhead hostility, bugs left unfixed, great game undermined) are all split |
+
+### Duplicates that remain at 0.53 (for the owner)
+- **`spotify_90d`**:
+  - Praise is spread over 4 groups on both labelings.
+  - Pass 1 also splits "Praise for Spotify as Best Music App" from "Best Music Streaming App", which the baseline merged.
+- **`spotify_6w`**:
+  - Ads: 4 groups single-pass (a trio plus three singletons), 5 on pass 1.
+  - Praise: 2–4 groups.
+- **`gplay_apps`**:
+  - The two Netflix content-praise themes stay apart.
+  - "Convenient ordering… friendly delivery" stays apart from the drivers pair.
+- **`steam_games`**: as in the table above, plus the addictive-gameplay, mods, Terraria and Cyberpunk praise themes as singletons.
+
+In short, attempt 2 trades recall for safety. It never makes the forbidden merges and meets E7's numeric bar on `spotify_90d`, but it leaves many true duplicates apart. The owner should weigh this at item 2.
+
+### Fixed by the orchestrator
+- **Report-stage version check.** `report/run_artifact.py` `_build_topics` now checks `group_stats.json`'s `algorithm` against `grouping_algorithm()` before the input fingerprint. Groups from another algorithm or version are dropped with their own FALLBACK message ("groups were made by another grouping algorithm or version"), not "themes or labels changed"; a test was added.
+  - The current Spotify `run.json` files still hold attempt-1 topics until the group and report stages are re-run, which the orchestrator does next.
+- **Errors.** A missing `block_embeddings.npy` now gives a clear error in the group stage.
+- **Docs.** The corpus-vector error names the file, the merge loop's cost is documented, and the "wording" test is renamed to what it tests (scale invariance).
+
+### Not fixed
+- `group_stats.json` keeps `tau_group` and `linkage` both at the top level and inside `algorithm`.
+- `scripts/train_splitter.py` refuses any dataset grouped before this change until its group stage is re-run. That is expected.
+- No real wording test (a text-keyed fake embedder with a crash/shuffle veto); the veto-and-continue test does pin the guard.
