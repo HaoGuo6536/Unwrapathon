@@ -52,6 +52,12 @@ Hao Guo answered through the in-session question on 2026-10-21:
 
   Both are asked again after change 19, on whichever themes are final.
 
+## Orchestrator decisions on change 19 (2026-10-22, for information)
+
+The review of change 19 passed with minors. Two choices were made without asking, because neither changes an owner decision and both were settled before any v2 annotation was read. They are recorded in `docs/records/2026-10-21-eval-e8-v3.md` (Amendment 1).
+- **The threshold grid was refined before the single registered attempt.** The fine-tuned model's probabilities cluster just below 1, where the grid had only 0.98, 0.99 and "no cut". The 3.5% false-split cap fell between those steps, and the 8-epoch variant's F1 of 0 most likely came from that, not from the model. Both development variants are re-run on v1 TRAIN with a finer grid. This makes the attempt test the model class, not the grid.
+- **The Spotify group space is the current generation.** The registration had copied change 18e's pass-1 digests, but Spotify's labels and groups were rebuilt since (the records, themes and embeddings are identical). The token model reads raw text only, and the space only marks the dataset as seen and picks the TEST synthetic-join pairs. The current digests are registered instead of rebuilding pass 1. That keeps the served generation intact, and it is the space the two-pass deploy would run on.
+
 ## Item 2 detail: final `spotify_90d` topic groups (single-pass, change 17 attempt 2)
 
 There are 10 topics, and every topic label is VERIFIED. Member themes are listed with their record counts.
