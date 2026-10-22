@@ -1123,6 +1123,8 @@ def main(argv=None):
                         help="repeat for v2 multi-source inputs; source space contains its records")
     parser.add_argument("--params", type=Path, help="explicit reviewed v2 artifact for one-shot scoring")
     parser.add_argument("--params-sha256", help="exact reviewed v2 artifact digest")
+    parser.add_argument("--boundary-model", choices=("trees", "token-v3"), default="trees",
+                        help="token-v3 uses the separately registered change-19 transformer")
     args = parser.parse_args(argv)
     if args.retrain_recipe and not args.train:
         parser.error("--retrain-recipe requires --train")
@@ -1130,6 +1132,9 @@ def main(argv=None):
         parser.error("--source cannot be combined with --input-dir, --space-dir, --aspects-dir or --ratings")
     check_v2_receipt(args.output_dir)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.boundary_model == "token-v3":
+        from unwrapathon.ingest.split_token_train import run
+        return run(SimpleNamespace(**globals()), args)
     if args.source:
         return multisource_main(args)
     check_v2_receipt(args.output_dir)

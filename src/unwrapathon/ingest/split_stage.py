@@ -39,6 +39,7 @@ from unwrapathon.ingest.split import (
     token_states,
     validate_strong_boundary,
 )
+from unwrapathon.ingest.split_token import TOKEN_VERSION
 from unwrapathon.io import (
     read_jsonl,
     write_bytes_atomic,
@@ -81,6 +82,12 @@ def load_params(path=None, expected_sha256=None):
         raise ValueError("split params SHA-256 mismatch")
     params = json.loads(payload)
     version = params["features"]["version"]
+    if version == TOKEN_VERSION:
+        from unwrapathon.ingest.split_token import validate_params
+        if params["identity"]["encoding_scheme"] != ENCODING_SCHEME:
+            raise ValueError("split params feature/encoding mismatch")
+        validate_params(params, path)
+        return params, actual
     if (version not in ("9bc_v2", STRONG_VERSION, POOLED_VERSION)
             or params["identity"]["encoding_scheme"] != ENCODING_SCHEME):
         raise ValueError("split params feature/encoding mismatch")
@@ -171,7 +178,7 @@ def validate_v2_params(params, dim):
 
 def check_group_space(params, space, dataset):
     actual = digest(space_payload(space))
-    if params["features"]["version"] == POOLED_VERSION:
+    if params["features"]["version"] in (POOLED_VERSION, TOKEN_VERSION):
         policy = params["space_policy"]
         seen = actual in policy["training_spaces"].values()
         accepted = (dataset in policy["accepted_datasets"] and policy["rule"] == SPACE_RULE
@@ -325,12 +332,15 @@ def feature_source_hashes():
     module = Path(__file__)
     stage = module.read_text(encoding="utf-8").replace(PARAMS_SHA256, "DEPLOYMENT_PIN")
     return {"split.py": file_hash(module.with_name("split.py")),
+            "split_token.py": file_hash(module.with_name("split_token.py")),
+            "split_token_train.py": file_hash(module.with_name("split_token_train.py")),
             "embed/model.py": file_hash(module.parents[1] / "embed/model.py"),
             "split_stage.py": digest(stage)}
 
 
 def run_stage(dataset, settings, *, params_path=None, params_sha256=None, directory=None, embedder=None):
     directory = Path(directory) if directory is not None else processed_dir(dataset)
+    source = Path(params_path) if params_path is not None else cache_dir("splitter") / "params.json"
     try:
         params, pin = load_params(params_path, params_sha256)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
@@ -382,7 +392,18 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
         identity = digest(identity)
         options = {"boundary": params["boundary"],
                    "projection_sha256": digest([params["candidate_limit"], payload, params["boundary"]])}
-    cache = SplitCache(embedder, cache_dir("split"))
+    cutter = cut_offsets
+    if params["features"]["version"] == TOKEN_VERSION:
+        from unwrapathon.ingest.split_token import (
+            TokenCache,
+            inference_identity,
+            load_predictor,
+            token_cuts,
+        )
+        cache = TokenCache(load_predictor(source, params["boundary"]), cache_dir("split"), inference_identity(pin))
+        cutter = token_cuts
+    else:
+        cache = SplitCache(embedder, cache_dir("split"))
     cuts_by_record, split_blocks, excluded = {}, {}, 0
     try:
         for i, record in enumerate(records):
@@ -395,7 +416,7 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
                 features = cache.features(block.text, space, params["candidate_limit"], identity,
                                           params["features"]["version"], **options)
                 excluded += features.excluded
-                cuts = cut_offsets(block.text, features, params["boundary"], params["m"])
+                cuts = cutter(block.text, features, params["boundary"], params["m"])
                 count += len(cuts)
                 for part in cut_parts(block.text, cuts):
                     start, end = block.char_start + part["char_start"], block.char_start + part["char_end"]
@@ -424,10 +445,16 @@ def run_stage(dataset, settings, *, params_path=None, params_sha256=None, direct
     if input_pins != {name: file_hash(directory / name) for name in PROVENANCE if (directory / name).exists()}:
         raise ValueError("Pass-1 inputs changed during split scan")
     provenance = snapshot_pass1(directory)
-    source = Path(params_path) if params_path is not None else cache_dir("splitter") / "params.json"
     payload = source.read_bytes()
     if hashlib.sha256(payload).hexdigest() != pin:
         raise ValueError("Split params changed during scan")
+    if params["features"]["version"] == TOKEN_VERSION:
+        from unwrapathon.ingest.split_token import weight_path
+        weights = weight_path(source, params["boundary"]).read_bytes()
+        if hashlib.sha256(weights).hexdigest() != params["boundary"]["weights_sha256"]:
+            raise ValueError("Token weights changed during scan")
+        target = weight_path(directory / "pass1" / "split_params.json", params["boundary"])
+        write_bytes_atomic(target, lambda stream: stream.write(weights))
     write_bytes_atomic(directory / "pass1" / "split_params.json", lambda stream: stream.write(payload))
     # Fence an interrupted multi-file publication before records are overwritten.
     write_json_atomic(manifest_path, {"status": "pending", "params_sha256": pin})
