@@ -96,3 +96,14 @@ Answers given in-session:
 
   Nothing in the topic list is typed in by hand. The cut and its views were pre-registered on development data.
 
+
+## Owner review answers, fourth batch (2026-10-22)
+
+Answered in-session on 2026-10-22 (review items 2, 13 and 14; item 4 is asked again with a clearer explanation).
+
+| # | Decision | Effect |
+|---|---|---|
+| R13 | E8: a **fourth splitter attempt** (item 13, option b) | New PLAN-012 change 22. It needs a new idea first, chosen with the owner (asked in-session). E8's bars and the LOSO gates are unchanged, and the v2 TEST stays sealed. Correction to the question as asked: the amount of teacher data was **not** ruled out. Every attempt trained on about 1,000 reviews (v1 1,000, v2 1,050) |
+| R14 | Run a **theme membership purity pass** (item 14, option b) | New PLAN-012 change 20: members below a closeness floor go back to noise. Every theme changes, so E2, the relabel, E7, E9, PLAN-013 step 7 and `prerun_ask.py` re-run, and items 2 and 4 are asked again on the new themes |
+| R15 | Topic groups (item 2): **keep paid-podcast ads as their own topic** (option b), and **merge topics 8 and 9** ("Appreciation for Spotify Music Streaming" with "Appreciation for Music Streaming App Experience") unless their member reviews genuinely differ | New PLAN-012 change 21, applied to the themes after the purity pass. The merge is checked on the member reviews, not the labels. Item 2 is asked again on the result |
+| R16 | Item 4: the owner asked for a clearer explanation of the Shifting issue | Explained in-session with a per-flag reading. The decision is asked again |
