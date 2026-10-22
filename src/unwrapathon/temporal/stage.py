@@ -24,6 +24,7 @@ from unwrapathon.temporal.detector import (
     load_detector_params,
 )
 from unwrapathon.temporal.drift_readout import load_readout
+from unwrapathon.temporal.drift_rule import DriftRule
 from unwrapathon.temporal.gate import GateParams, run_gate
 from unwrapathon.temporal.readout import emerging_list, rank_scores
 
@@ -141,6 +142,7 @@ def _theme_space(directory: Path, settings: Settings) -> str:
 def run_stage(
     dataset: str, settings: Settings | None = None, bucket: str | None = None,
     at: date | None = None, *, artifact: Path | None = None, write: bool = True,
+    drift_rule: DriftRule | None = None,
 ) -> dict[str, Any]:
     """Write legacy deployment; alternate artifacts require explicit non-writing mode."""
     if artifact is not None and write:
@@ -216,7 +218,7 @@ def run_stage(
     fallbacks = drain_fallbacks()
     # Additive diagnostics only: preserve scalar states, timings and deployment.
     drifts, meta["drift"] = load_readout(directory, themes, records, buckets,
-                                         _theme_space(directory, settings))
+                                         _theme_space(directory, settings), drift_rule)
     for theme_id, row in states.items():
         row["drift"] = drifts[theme_id]
     fallbacks.extend(drain_fallbacks())

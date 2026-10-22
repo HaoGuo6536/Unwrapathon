@@ -53,7 +53,8 @@ def label_rule(kinds, starts, lengths, T):
     return labels, midpoints, ends
 
 
-def make_panel(bank, seed, K=50, T=64):
+def make_panel(bank, seed, K=50, T=64, *, blocks=None):
+    """Original E10 panel; optional block capture consumes no extra RNG draws."""
     if K < 5 or K % 5 or T < 56 or np.ndim(bank) != 4 or bank.shape[:2] != (8, 5):
         raise ValueError("need K multiple of five, T>=56 and eight five-template topics")
     rng = np.random.default_rng(seed)
@@ -84,6 +85,8 @@ def make_panel(bank, seed, K=50, T=64):
             chosen = rng.random(size) < mixture[i, t]
             samples = source_bank[rng.integers(len(source_bank), size=size)].copy()
             samples[chosen] = target_bank[rng.integers(len(target_bank), size=int(chosen.sum()))]
+            if blocks is not None:
+                blocks[i, t] = samples
             if size >= 5:
                 mean = samples.astype(float).mean(axis=0)
                 norm = np.linalg.norm(mean)
@@ -94,6 +97,60 @@ def make_panel(bank, seed, K=50, T=64):
             "defined": defined, "centre": centre, "labels": labels, "kinds": kinds,
             "starts": starts, "lengths": lengths, "midpoints": midpoints, "ends": ends,
             "mixture": mixture, "seed": np.asarray(seed),
+            "timestamps": np.arange(T, dtype=np.int64) * 86400 + 1784592000}
+
+
+def make_small_n_panel(bank, seed, pairs=50, T=64, *, blocks=None):
+    """Matched small-day contamination and coherent shifts, separate from E10.
+
+    Uses real template rows, not invented vectors. One block represents one
+    record. Its own RNG and pooled centre cannot perturb the original panels.
+    """
+    if pairs < 1 or T < 56 or np.ndim(bank) != 4 or bank.shape[:2] != (8, 5):
+        raise ValueError("need pairs>=1, T>=56 and eight five-template topics")
+    rng = np.random.default_rng(np.random.SeedSequence([seed, 14]))
+    dim = bank.shape[-1]
+    topics = bank.reshape(8, -1, dim)
+    n = np.repeat(rng.integers(5, 10, (pairs, T)), 2, axis=0)
+    starts = np.repeat(rng.integers(24, 40, pairs), 2)
+    lengths = np.repeat(rng.integers(2, 5, pairs), 2)
+    ends = starts + lengths - 1
+    kinds = np.tile(["contamination", "small_n_shift"], pairs)
+    raw = np.full((2 * pairs, T, dim), np.nan)
+    labels = np.zeros(n.shape, bool)
+    mixture = np.zeros(n.shape)
+    for pair in range(pairs):
+        i = 2 * pair
+        source = int(rng.integers(8))
+        others = np.delete(np.arange(8), source)
+        target = int(rng.choice(others))
+        labels[i + 1, starts[i]:ends[i] + 3] = True
+        for t in range(T):
+            size = int(n[i, t])
+            base = topics[source, rng.integers(topics.shape[1], size=size)]
+            for row in (i, i + 1):
+                samples = base.copy()
+                if row == i and starts[i] <= t <= ends[i]:
+                    count = size // 2
+                    off_topics = rng.choice(others, size=count, replace=False)
+                    samples[:count] = topics[off_topics, rng.integers(topics.shape[1], size=count)]
+                    mixture[row, t] = count / size
+                elif row == i + 1 and t >= starts[i]:
+                    count = int(np.ceil(.8 * size))
+                    samples[:count] = topics[target, rng.integers(topics.shape[1], size=count)]
+                    mixture[row, t] = count / size
+                if blocks is not None:
+                    blocks[row, t] = samples
+                mean = samples.astype(float).mean(axis=0)
+                norm = np.linalg.norm(mean)
+                if norm > 1e-12:
+                    raw[row, t] = mean / norm
+    c, defined, centre = centre_series(raw, n)
+    return {"c": c.astype(np.float32), "raw": raw.astype(np.float32), "n": n,
+            "N": np.full(T, 1000), "defined": defined, "centre": centre,
+            "labels": labels, "kinds": kinds, "starts": starts, "lengths": lengths,
+            "midpoints": starts.copy(), "ends": ends, "mixture": mixture,
+            "seed": np.asarray(seed),
             "timestamps": np.arange(T, dtype=np.int64) * 86400 + 1784592000}
 
 

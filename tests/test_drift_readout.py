@@ -315,3 +315,61 @@ def test_stage_is_additive_and_scalar_states_byte_identical(inputs, monkeypatch)
     assert all(row["drift"] is None for row in missing["themes"].values())
     assert [r["state"] for r in missing["themes"].values()] == [r["state"] for r in after["themes"].values()]
     assert any("FALLBACK: temporal drift:" in line for line in missing["fallbacks"])
+
+
+def test_explicit_legacy_option_is_identical_to_frozen_gate(inputs):
+    from unwrapathon.temporal.drift_rule import LEGACY_RULE, DriftRule
+
+    directory, themes, records, embeddings, ids, buckets, params, _ = inputs
+    legacy, meta = drift.load_readout(directory, themes, records, buckets, rule=LEGACY_RULE)
+    strict, _ = drift.load_readout(directory, themes, records, buckets, rule=DriftRule(min_n=8))
+    arrays = build_centroid_series(themes[:2], records, embeddings, ids,
+                                  replace(buckets, n=buckets.n[:2], theme_ids=["shift", "control"]))
+    out = run_vector_gate(arrays["c"], arrays["n"], arrays["N"], params)
+    for i, name in enumerate(("shift", "control")):
+        t = np.flatnonzero(out["defined"][i])[-1]
+        assert legacy[name]["shifting_buckets"] == np.flatnonzero(out["shifting"][i]).tolist()
+        assert legacy[name]["shifting"] == out["shifting"][i, t]
+        for key in ("delta", "p", "bucket", "model_sha256"):
+            assert strict[name][key] == legacy[name][key]
+    assert legacy["shift"]["shifting"] and not strict["shift"]["shifting"]
+    assert meta["rule"] == LEGACY_RULE.to_dict()
+
+
+def test_stage_records_and_applies_explicit_rule(inputs):
+    from unwrapathon.temporal.drift_rule import LEGACY_RULE, DriftRule
+
+    directory = inputs[0]
+    for rule, expected in ((LEGACY_RULE, True), (DriftRule(loo_delta=True), True),
+                           (DriftRule(min_n=8), False)):
+        stage.run_stage("toy", drift_rule=rule)
+        payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+        assert payload["meta"]["drift"]["rule"] == rule.to_dict()
+        row = payload["themes"]["shift"]["drift"]
+        assert row["rule"] == rule.to_dict() and row["shifting"] is expected
+        assert payload["themes"]["child"]["drift"] is None
+
+
+def test_stage_default_is_the_selected_loo_support_rule(inputs):
+    from unwrapathon.temporal.drift_rule import DriftRule
+
+    directory = inputs[0]
+    stage.run_stage("toy")
+    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    assert drift.DEFAULT_RULE == DriftRule(support_share=.5)
+    assert drift.DEFAULT_RULE.name == "loo_support_n5_p2_s0.5"
+    assert payload["meta"]["drift"]["rule"] == drift.DEFAULT_RULE.to_dict()
+    assert payload["themes"]["shift"]["drift"]["rule"] == drift.DEFAULT_RULE.to_dict()
+
+
+def test_readout_post_rule_uses_countable_raw_blocks_not_quote_space(inputs):
+    from unwrapathon.temporal.drift_rule import DriftRule
+
+    directory, themes, records, _, _, buckets, _, _ = inputs
+    rule = DriftRule(loo_delta=True, support_share=.5)
+    centered, _ = drift.load_readout(directory, themes, records, buckets, "centered", rule)
+    raw, _ = drift.load_readout(directory, themes, records, buckets, "raw", rule)
+    assert centered["shift"]["shifting"]
+    for name in ("shift", "control"):
+        for key in ("shifting", "shifting_buckets", "delta", "p", "rule"):
+            assert raw[name][key] == centered[name][key]

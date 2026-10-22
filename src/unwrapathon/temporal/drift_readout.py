@@ -15,6 +15,7 @@ from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.normalise import normalise
 from unwrapathon.log import get_logger, log_fallback
 from unwrapathon.temporal.centroids import build_centroid_series
+from unwrapathon.temporal.drift_rule import DriftRule, apply_rule, evidence_arrays
 from unwrapathon.temporal.vector_gate import VectorParams, run_vector_gate
 from unwrapathon.themes.rounds import centroid, consolidation_embeddings
 from unwrapathon.verify.verifier import verify
@@ -29,11 +30,16 @@ DAILY_SECONDS = 86400  # The frozen model was trained on daily buckets (burn-in 
 # review 2026-10-21: a lyrics insult quoted for an ads theme). Chosen after
 # reading the 11 final flags; evaluation-informed, not pre-registered.
 QUOTE_FLOOR_PERCENTILE = 25
+# PLAN-013 change 14: validation-selected, seed-2 E10 PASS; gate stays frozen.
+# Explicit rule=LEGACY_RULE reproduces the original flags and quote payloads.
+DEFAULT_RULE = DriftRule(support_share=.5)
 logger = get_logger(__name__)
 
 
-def _meta(model_sha256=None):
+def _meta(model_sha256=None, rule=None):
+    rule = DEFAULT_RULE if rule is None else rule
     return {"model_sha256": model_sha256, "threshold_source": THRESHOLD_SOURCE,
+            "rule": rule.to_dict(),
             "shifting_themes": 0, "flagged_theme_buckets": 0,
             "defined_theme_buckets": 0, "flagged_share": None}
 
@@ -117,14 +123,27 @@ def _quotes(theme, candidates, day_centroid, previous, centre, owners, vectors):
     return quotes
 
 
+def _rule_blocks(themes, owners, vectors, buckets):
+    """Same countable member blocks, ordering and raw space as centroids.py."""
+    grouped = {}
+    for i, theme in enumerate(themes):
+        for block_id in sorted(set(theme.member_block_ids)):
+            record, _ = owners[block_id]
+            if is_countable(record) and record.record_id in theme.member_record_ids:
+                t = int((record.timestamp_source - buckets.origin) // buckets.bucket_seconds)
+                grouped.setdefault((i, t), []).append(vectors[block_id])
+    return grouped
+
+
 def build_readout(themes, records, embeddings, block_ids, buckets, params, model_sha256,
-                  space="centered"):
+                  space="centered", rule: DriftRule | None = None):
     """Pure readout on the stage grid; E10's top-level pooled centroid logic.
 
     ``space`` is the themes' consolidation space (S5.2), used only to choose quotes.
     """
+    rule = DEFAULT_RULE if rule is None else rule
     drifts = {theme.theme_id: None for theme in themes}
-    meta = _meta(model_sha256)
+    meta = _meta(model_sha256, rule)
     top = [i for i, theme in enumerate(themes) if theme.parent_theme_id is None]
     if not top:
         return drifts, meta
@@ -133,12 +152,16 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
     arrays = build_centroid_series(roots, records, embeddings, block_ids, grid)
     out = run_vector_gate(arrays["c"], arrays["n"], arrays["N"], params,
                           defined=arrays["defined"], burn_in=int(arrays["burn_in"]))
-    meta["defined_theme_buckets"] = int(out["defined"].sum())
-    meta["flagged_theme_buckets"] = int(out["shifting"].sum())
-    if meta["defined_theme_buckets"]:
-        meta["flagged_share"] = meta["flagged_theme_buckets"] / meta["defined_theme_buckets"]
     owners = {block.block_id: (record, block) for record in records for block in record.blocks}
     vectors = dict(zip(block_ids, np.asarray(embeddings, float), strict=True))
+    evidence = (evidence_arrays(_rule_blocks(roots, owners, vectors, grid), arrays["centre"], out)
+                if rule.loo_delta or rule.support_share else None)
+    flags = apply_rule(out, arrays["n"], rule, theta=params.theta, evidence=evidence,
+                       burn_in=int(arrays["burn_in"]))
+    meta["defined_theme_buckets"] = int(out["defined"].sum())
+    meta["flagged_theme_buckets"] = int(flags.sum())
+    if meta["defined_theme_buckets"]:
+        meta["flagged_share"] = meta["flagged_theme_buckets"] / meta["defined_theme_buckets"]
     positions = {block_id: i for i, block_id in enumerate(block_ids)}
     space_vectors, space_failed = None, False  # Built once, only when some theme is Shifting.
     for i, theme in enumerate(roots):
@@ -146,7 +169,7 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
         if not len(defined):
             continue
         t = int(defined[-1])
-        shifting = bool(out["shifting"][i, t])
+        shifting = bool(flags[i, t])
         if shifting and space_vectors is None and not space_failed:
             try:
                 space_vectors = consolidation_embeddings(embeddings, space)
@@ -164,8 +187,9 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
                              arrays["centre"], owners, vectors)
         drifts[theme.theme_id] = {
             "delta": float(out["delta"][i, t]), "p": float(out["p"][i, t]),
-            "shifting": shifting, "shifting_buckets": np.flatnonzero(out["shifting"][i]).tolist(),
+            "shifting": shifting, "shifting_buckets": np.flatnonzero(flags[i]).tolist(),
             "bucket": t, "model_sha256": model_sha256, "threshold_source": THRESHOLD_SOURCE,
+            "rule": rule.to_dict(),
             "quotes": quotes,
             # How much of the readout day the quote floor set aside (null unless quotes were chosen).
             "day_blocks": len(day) if pooled else None,
@@ -175,7 +199,7 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
     return drifts, meta
 
 
-def load_readout(directory: Path, themes, records, buckets, space="centered"):
+def load_readout(directory: Path, themes, records, buckets, space="centered", rule: DriftRule | None = None):
     """Fail closed for optional drift inputs; scalar temporal processing is independent."""
     digest = None
     try:
@@ -190,7 +214,7 @@ def load_readout(directory: Path, themes, records, buckets, space="centered"):
         params = VectorParams.from_dict(json.loads(blob)["models"]["vector"]["params"])
         embeddings = np.load(directory / "block_embeddings.npy", allow_pickle=False, mmap_mode="r")
         block_ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
-        return build_readout(themes, records, embeddings, block_ids, buckets, params, digest, space)
+        return build_readout(themes, records, embeddings, block_ids, buckets, params, digest, space, rule)
     except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError) as error:
         log_fallback(logger, "temporal drift", f"unavailable; drift is null: {error}")
-        return {theme.theme_id: None for theme in themes}, _meta(digest)
+        return {theme.theme_id: None for theme in themes}, _meta(digest, rule)
