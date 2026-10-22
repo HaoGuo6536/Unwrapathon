@@ -1008,3 +1008,19 @@ Verdict: **PASS WITH FIXES.** The code needed no change for a v1 live run.
 - missing tests for dropping `--exclude-ids` on resume, for an interrupted first run, and for top-up under a cap;
 - the record's "17 new tests" should read 19.
 
+### Live annotation under v1 (orchestrator)
+
+The commands are the three `--live` commands under "Orchestrator live handoff". Gemini (`gemini-3.8-flash`) was checked for quota first. The three sources ran one after another at the script's 6-second pacing, and every response is cached in its folder.
+
+| Source | Accepted | API calls (20 batches + 1 preflight) | Retries | Quota waits | Points per review | Multi-point share |
+|---|---:|---:|---:|---:|---:|---:|
+| spotify_90d | 500/500 | 21 | 0 | 0 | 1.95 | 0.586 |
+| gplay_apps | 500/500 | 21 | 0 | 0 | 1.79 | 0.498 |
+| steam_games | 500/500 | 21 | 0 | 0 | 2.14 | 0.568 |
+
+**In total:** 1,500 accepted reviews (1,050 TRAIN, 450 TEST) in 63 calls.
+
+**Test-retest.** Thirty Spotify records are in both the v1 and v2 teacher sets: the 20 v1 TRAIN rows that fell into v2 TRAIN, plus 10 retired v1 TEST rows. Gemini under the same v1 guideline agrees with its earlier annotation at boundary F1 **0.80** (P 0.81, R 0.79; 34 matched, 8 + 9 unmatched), with multi-point κ 0.92. That is in line with change 18a's 0.843 on 100 TRAIN reviews.
+
+**Owner spot-check.** `data/cache/aspects_v2/spotcheck_owner_30.md` holds 10 reviews per source, stratified by half and split (owner review item 11). Each source's full seeded `spotcheck_30.md` is beside its teacher file.
+
