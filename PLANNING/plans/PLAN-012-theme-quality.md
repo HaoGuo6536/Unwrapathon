@@ -162,6 +162,13 @@ All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless not
 - A multilingual mean-pooled embedder (e.g. multilingual-e5-small), with its own E1/E2 re-run.
 - Cross-machine reproducibility: rounding reduces flips but cannot guarantee identical themes on
   another BLAS.
+- A membership purity pass, for example sending members below a closeness floor back to noise.
+  - Why: the R3/R6 rebuild left the spotify_90d ads theme loose. Half of its 369 members were noise
+    before, and one of them is the lyrics review the owner flagged; see
+    `docs/records/2026-10-21-shifting-quote-regression.md`.
+  - The owner decided on 2026-10-21 to wait for change 19's result and decide once the final themes
+    are known.
+  - If adopted: E2, relabel, E7, E9 and PLAN-013 step 7 re-run.
 
 ## 8. Definition of done
 
