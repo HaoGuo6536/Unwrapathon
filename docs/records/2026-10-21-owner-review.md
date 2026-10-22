@@ -1,7 +1,7 @@
 # Owner review: batched sign-offs (opened 2026-10-21)
 
 Items from the second orchestration loop that need Hao Guo's judgement. The loop keeps working
-while they wait; each plan waits only on its own items. Status: **first batch answered 2026-10-21** (items 1, 3, 6, 7 and 8). Items 2, 4 (final list) and 5 are asked after the rebuild.
+while they wait; each plan waits only on its own items. Status: **first batch answered 2026-10-21** (items 1, 3, 6, 7 and 8); items 9 and 10 decided (R6, R7). **Third batch asked 2026-10-21:** items 2, 4, 5, 11 and 12, on the final single-pass runs.
 
 | # | Plan | Item | What to check | Evidence | Status |
 |---|---|---|---|---|---|
