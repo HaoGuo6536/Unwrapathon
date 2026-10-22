@@ -248,8 +248,11 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   skipped when it falls below min_cluster_size, which happens only under 80 blocks, where it
   would forbid every cluster. Noise label −1 stays noise. The cap stops round 0 collapsing
   most blocks into one mega-cluster (the uncapped search did so on 2/10 and 6/10 tiny-noise
-  seeds); its cost is that a compact topic larger than 10% of the blocks can be rejected
-  whole as noise (E9 record, third attempt). Reproducibility is gated on same-machine
+  seeds). **Cap guard** (amended 2026-10-21, owner decision R6): a cluster that HDBSCAN
+  rejects only because it exceeds the cap, and that has no selected descendant, is kept as a
+  cluster. Walking the condensed tree bottom-up, these are exactly the over-cap leaves, so a
+  compact topic larger than 10% of the blocks is no longer lost as noise, while a collapse
+  node with selectable sub-clusters stays split. Reproducibility is gated on same-machine
   cold/warm sameness; under input noise, a collapse guard holds (every seed: the largest
   final top-level theme ≤ 20% of assigned blocks, and the theme count within ±25% of the
   control), and the perturbation ARI (about 0.7) is reported, not gated.
@@ -620,3 +623,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | §5 frontend and FGDN questions closed; §1.1, §3.5 and S6.4 reworded for the approved separate-clone FGDN run (A6). Owner decision by Hao Guo. | Claude |
 | 2026-10-21 | E3 guard-eligibility corrected from expected to observed counts (S6 acceptance, §2.6), matching the approved wording "events the n ≥ 5 guard can see". The expected-count reading capped a label-aware guarded detector at 0.86–0.89 pooled recall, below the 0.9 bar (Opus review of PLAN-013 Part A). Expected-count recall stays reported. Orchestrator correction, listed for the owner's batched sign-off. | Claude |
 | 2026-10-21 | S5.1 round 0 amended (owner decision R3): exact cosine kNN into UMAP and a 10% HDBSCAN size cap (skipped below the cluster floor), with E9 gated on cold/warm sameness plus a collapse guard and the perturbation ARI reported only. Its compact-topic risk is recorded (E9 record, third attempt). Owner decision by Hao Guo. | Claude |
+| 2026-10-21 | S5.1 round 0 amended again (owner decision R6): a cluster rejected only by the 10% cap with no selected descendant (an over-cap condensed-tree leaf) is kept. E2 blobs back to 8/8; no node is rescued on either Spotify dataset or any E9 perturbation seed, so measured results are unchanged. Owner decision by Hao Guo. | Claude |

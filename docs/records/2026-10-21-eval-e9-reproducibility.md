@@ -603,3 +603,10 @@ Verdict: **PASS WITH FIXES**, with no blockers. The reviewer verified:
 
 **Two-pass re-run.** E9 here measures the single-pass pipeline. After the rebuild has warm pass-1 and pass-2 label caches, the orchestrator re-runs `measure_e9.py --two-pass` on both datasets and appends the result.
 
+## R6 cap guard (owner decision R6, 2026-10-21)
+
+Round 0 now keeps a cluster that HDBSCAN rejects only because it exceeds the 10% cap and that has no selected descendant. In hdbscan 0.8.44 with EOM selection, these are exactly the over-cap leaves of the condensed tree. It changes nothing measured here:
+- **Production inputs.** On the production inputs of `spotify_6w` and `spotify_90d`, the guard rescues no node, and the labels are byte-identical with and without it.
+- **E9 perturbation inputs.** The Opus reviewer re-ran guarded round 0 on all 11 E9 perturbation inputs per dataset (unperturbed plus seeds 0–9, read-only from `data/cache/e9/second-attempt/`). There were zero rescues, and the cluster counts were identical to the R3 capped rows (90d 23–31 clusters, largest share ≤ 9.97%; 6w 24–30, ≤ 9.2%).
+
+The third attempt's verdict therefore stands: cold/warm identical and every seed within the collapse guard. A rescued leaf has no upper size bound, so the collapse guard remains the backstop. E2's Gaussian blobs return to 8/8.
