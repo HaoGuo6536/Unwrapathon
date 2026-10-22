@@ -451,3 +451,27 @@ These belong on the owner review page as part of item 2: one broad ads topic, or
   - PLAN-012 change 4's text and the two-theme antipodal risk row need amending, and change 15's S5.3 text must describe both passes.
 - **Next evidence:** confirm the frozen 0.74 on new data. The multi-app Google Play and Steam datasets (`docs/research/2026-10-21-multiapp-corpus.md`) are independent of Spotify, and should be checked before E7 is signed off.
 
+## Independent check: Google Play and Steam (orchestrator, 2026-10-21)
+
+The frozen rule (centred 0.45, then raw 0.74) was run unchanged on two datasets that share nothing with Spotify. Both were built today from the multi-app pulls (`docs/research/2026-10-21-multiapp-corpus.md`), with pass 1 only and live labels:
+- `gplay_apps`: 8 Google Play apps. 47 top-level themes, all VERIFIED (47 label calls).
+- `steam_games`: 10 Steam games. 44 themes, all VERIFIED (44 calls).
+
+The production group stage gave 21 groups on each dataset. An offline sweep (same embedder, same label re-verification as the stage, no writes under `data/`) compared the result with the centred pass alone, which gives 24 and 31 groups.
+
+**Merges the raw pass adds at 0.74** (my judgement of each, for the owner):
+
+| Dataset | New group | Judgement |
+|---|---|---|
+| gplay_apps | App reliability issues + updates causing bugs + extremely poor app quality | duplicate ✓ |
+| gplay_apps | Friendly drivers and excellent service + appreciation for DoorDash convenience and drivers | duplicate ✓ (Uber and DoorDash share it, a dataset-mixing effect) |
+| steam_games | Elden Ring: acclaimed entry point to Souls games + masterpiece open-world soulslike | duplicate ✓ |
+| steam_games | Three cozy farming / relaxing gameplay themes (Stardew Valley) | duplicate ✓ |
+| steam_games | Six generic praise themes (high praise, playtime and replayability, addictive gameplay, enhanced by mods, abundant content, best game ever) | duplicate ✓ (the mods theme is borderline) |
+| steam_games | Baldur's Gate 3: praise as an RPG + appealing D&D adaptation | duplicate ✓ |
+| steam_games | Praise for Terraria + acclaim for Cyberpunk 2077 | judgement call: generic praise for two different games |
+| steam_games | Developer disconnect: anti-cheat backlash breaking mods, great game undermined by developer decisions, Arrowhead hostility, developers leaving bugs unfixed, **plus "Addictive frustration and life-ruining sentiments"** | 4 of 5 belong; **1 wrong member** (joke "ruined my life" reviews) |
+
+**Result.** Of 8 merges, 6 join clear duplicates, 1 joins generic praise across two products, and 1 group gains a wrong member. No group joins a complaint with praise.
+
+**Sensitivity.** At 0.76, `gplay_apps` is unchanged. `steam_games` keeps only the cozy-farming and generic-praise merges, losing both the wrong member and four true duplicates. The frozen 0.74 stays; this check is descriptive, not a pre-registered bar.
