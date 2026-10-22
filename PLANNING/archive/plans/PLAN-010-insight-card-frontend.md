@@ -2,7 +2,7 @@
 id: PLAN-010
 type: plan
 title: Judges browse verified insight cards and ask questions
-status: LIVE
+status: COMPLETED
 created: 2026-10-20
 updated: 2026-10-21
 owner: Hao Guo
@@ -11,8 +11,8 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits a91ffb2 (UI overhaul), c4f9356, 5bd51d5 (one-command build); docs/records/2026-10-21-frontend-walkthrough.md (signed off, R10)
+archived: 2026-10-21
 ---
 
 # PLAN-010 — Judges browse verified insight cards and ask questions
@@ -119,7 +119,7 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 - [x] All four card states render from `tests/fixtures/run_fixture.json` (§9 note).
 - [x] The topic list opens its member themes on the real `run.json` (after PLAN-012 change 7). Checked 2026-10-21 on the single-pass `spotify_90d` run (§9).
 - [x] The five SPEC-001 §2.1 steps work on the real `run.json` with the network off, `/ask` answering from `ask_cache.json`, in React and in the Streamlit fallback. Checked 2026-10-21 on the final single-pass `spotify_90d` run (§9). Step 1 is narrated, and step 4's list is empty on real data.
-- [ ] The walkthrough record exists and the owner has signed it off (batched review page).
+- [x] The walkthrough record exists and the owner has signed it off (batched review page). Signed off 2026-10-21 (owner decision R10; `docs/records/2026-10-21-frontend-walkthrough.md`).
 
 ## 9. Execution log
 
@@ -143,3 +143,4 @@ hide callers from the graph, so treat zero callers as unknown and confirm with a
 | 2026-10-21 | Visual overhaul (Fable 5.1, owner request) + Opus review | Design tokens for light and dark, Inter bundled offline (`@fontsource-variable/inter` 5.3.0), `VerdictBadge` (icon + text; `data-verdict` keeps the raw verdict), a pass/fail `Meter`, trust meters, the latest value beside each sparkline, quote states with plain-language failure glosses, underline tabs, chips. No test edited; the tested copy is unchanged. Agent-measured contrast: 0 failures across 151 text elements per scheme (lowest 4.56:1). Review PASS WITH FIXES, fixed by the orchestrator: PARTIAL passes drawn neutral, not green (the README and this plan's S8 reading); the ask-box line no longer claims answers come "only from verified quotes" (S10: records behind passing citations); failed quotes keep their red rule on VERIFIED cards; the meter is a `<span>`, valid inside `<summary>`; the trust line gets a chevron; fallback notices are a plain list; the quote-length gloss no longer hard-codes 25; the Emerging intro says "current-bucket share"; the on-screen latest strength matches the title's 4 decimals. `npm run build`, lint, 70 vitest tests and the 12 browser checks pass. JS +5.3 kB; CSS 6.3 → 21.1 kB | Fable 5.1 subagent (Agent tool); commit `a91ffb2`; `web/dist/verification/` (local) |
 | 2026-10-21 | §8 item 4, walkthrough (orchestrator, built-in browser) | Final single-pass `spotify_90d` (PLAN-012's splitter not promoted), regenerated offline with every label from the cache. `serve.py --offline --no-ask-model`, with the React dev server and the Streamlit fallback; every React request went to localhost. Steps 2, 3 and 5 pass: 10 VERIFIED topics; the 7-member ads topic mounts its cards; the four rehearsed questions answer from `ask_cache.json`, and the windowed widget one honestly reports insufficient evidence. Failure states were checked on the fixture. Step 1 is the `--dataset` chip. Step 4: the Emerging tab is empty on both Spotify runs, because the gate's memory is frozen in 58.7% of theme-buckets and the widget surge (17/27/16 records on Oct 14–16) leaves `s` flat; this is PLAN-013/PLAN-006's E3 issue, not the UI's. Fixed: the "Source: cache" chip spacing. **Item 4 ticked**; item 5 waits on the owner (review page, item 5) | `docs/records/2026-10-21-frontend-walkthrough.md`; `data/cache/walkthrough/` (local) |
 | 2026-10-21 | One-command build (Sol, owner request) + Opus review | `scripts/build_dataset.py --steam <id>` or `--gplay <id>` runs pull → pipeline (`--no-split`) → report → serve (API plus React or Streamlit). It refuses the four shared datasets, empty raw files, incomplete or mismatched `--rebuild`s, wrong-source language flags and busy ports, and force-kills its process trees on Ctrl+C (130 while building, 0 while serving). Live on Hades (Steam 1145360): 1,869 reviews → 1,303 records, 28 themes, 16 topics, 34/34 VERIFIED with 38 Gemini calls in about 2 minutes; `--offline --rebuild` reused every label and served it in React. Review 1 PASS WITH FIXES (Windows cleanup waited on a non-forced `taskkill`; empty pulls left stuck folders; `--rebuild` merged other apps; one shared language flag; late port errors; tests mirrored the code), all fixed in try 2 with real-CLI tests: 180 targeted tests pass, ruff clean. CLI only; the UI picker was not chosen | `unwrap2-build-sol-1`, `unwrap2-build-sol-2`; commit `5bd51d5`; `README.md` |
+| 2026-10-21 | Owner sign-off; closed | The owner signed off the walkthrough (R10). **§8 item 5 ticked; every item is checked, so the plan is archived as COMPLETED.** If PLAN-012 change 19 ships two-pass runs, the UI needs no change; `prerun_ask.py` re-runs under PLAN-012 | `docs/records/2026-10-21-owner-decisions.md` (third batch) |

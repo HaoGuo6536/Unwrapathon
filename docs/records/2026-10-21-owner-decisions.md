@@ -76,3 +76,23 @@ Answered in-session on 2026-10-21 (review items 9 and 10, plus two questions fro
 Answers given in-session:
 - **More than two segments.** The splitter is not limited to two segments. It scores every word gap and may cut at any number of them, suppressing cuts within two words of a stronger one. Each piece becomes its own block (`record_id:ordinal`, exact offsets).
 - **Reviews with several points.** Each piece is embedded and clustered on its own, so one review can count toward several themes. Change 11 then requires each quote to come from the theme's own piece.
+
+## Owner review answers, third batch (2026-10-21)
+
+Answered in-session on 2026-10-21 (review items 2, 4, 5, 11 and 12).
+
+| # | Decision | Effect |
+|---|---|---|
+| R9 | E8: a **third splitter attempt** (item 12), with a different model class, for example a fine-tuned token classifier, and its own pre-registered CV round | New PLAN-012 change 19. E8's bars and the LOSO gates are unchanged. The registered v2 teacher (TRAIN only) and its frozen TEST are reused. If it is promoted, Spotify is rebuilt two-pass, and E7, E9, PLAN-013 step 7 and the rehearsed answers re-run on the two-pass themes |
+| R10 | The walkthrough is **signed off** (item 5) | PLAN-010 §8 item 5 is ticked, and PLAN-010 is archived as COMPLETED |
+| R11 | The teacher v2 spot-check is **approved** (item 11) | The 1,500 teacher v2 annotations stand as change 19's training and TEST data |
+| R12 | Items 2 and 4 are **not yet answered**. The owner asked how topics are made and for Shifting examples | Answered in-session (below). `docs/records/2026-10-21-shifting-examples.md` gives before/after quotes for each flagged theme. Both items are asked again once change 19 settles which themes are final |
+
+Answers given in-session:
+- **Topics are generated, not hard-coded.**
+  1. HDBSCAN clusters review blocks into themes (S5).
+  2. Gemini names each theme. Its label stands only if its cited quotes pass the mechanical verifier (S7, S8).
+  3. Change 17's grouping merges themes into topics by the similarity of their verified labels (corpus-centred, cut 0.53, S5.3), and Gemini names each multi-theme group under the same verification.
+
+  Nothing in the topic list is typed in by hand. The cut and its views were pre-registered on development data.
+
