@@ -1,9 +1,13 @@
-"""E7 (synthetic): group 24 planted topic/style themes with live labels, then score recovery.
+"""E7: synthetic recovery and offline real-data before/after grouping reports.
 
 Themes are planted at the theme boundary from tests/fixtures/style_variants.py, so this
 measures grouping, not E2 clustering. Writes only under --scratch-root (gitignored by
 default). The live path needs GEMINI_API_KEY; --load-env loads it from .env into this
 process through config.load_env() without printing anything.
+
+--real-data reads an existing processed directory and only recomputes memberships;
+--output-dir must be outside repository data/ and disjoint from that input. It
+never labels groups or loads .env. Real-topic judgements belong in the owner record.
 """
 
 import argparse
@@ -184,13 +188,89 @@ def score(scratch: Path) -> int:
     return 0 if result["status"] == "PASS" else 1
 
 
+def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
+    """Read/reverify cached labels; no stage calls, label clients or input writes."""
+    from unwrapathon.contracts import EvidenceRecord, Theme
+    from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+    from unwrapathon.ingest.spans import build_member_spans
+    from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+    from unwrapathon.label.models import LabelAttempt
+    from unwrapathon.themes.groups import (
+        TAU_GROUP,
+        TAU_GROUP_RAW,
+        ThemeGroup,
+        group_inputs,
+        group_themes,
+    )
+    from unwrapathon.verify.verifier import verify
+
+    directory, output = directory.resolve(), output.resolve()
+    if (output.is_relative_to(ROOT / "data") or output.is_relative_to(directory)
+            or directory.is_relative_to(output)):
+        raise ValueError("output must be outside data/ and disjoint from the input directory")
+    if any((output / name).exists() for name in ("groups.jsonl", "e7_real_result.json")):
+        raise ValueError("refusing to overwrite an existing grouping evaluation")
+    inputs = group_inputs(directory)
+    themes = read_jsonl(directory / "themes.jsonl", Theme)
+    records = {r.record_id: r for r in read_jsonl(directory / "records.jsonl", EvidenceRecord)}
+    raw = {rid: record.content_raw for rid, record in records.items()}
+    label_path = directory / "labels.jsonl"
+    finals = {a.theme_id: a for a in read_jsonl(label_path, LabelAttempt)} if label_path.exists() else {}
+    for theme in themes:
+        final = finals.get(theme.theme_id)
+        theme.label = final.label if final else None
+        theme.verification = (verify(final.label, theme.member_record_ids, raw,
+                                     member_spans=build_member_spans(theme, records))
+                              if final and final.label is not None else final.verification if final else None)
+    stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
+    embedder = embedder if embedder is not None else Embedder(model_name=stats["model_used"], fallback=None)
+    if embedder.model_name != stats["model_used"] or embedder.encoding_scheme != ENCODING_SCHEME:
+        raise ValueError("Grouping requires the run's embedding model and single_text_v1 encoding")
+    before = read_jsonl(directory / "groups.jsonl", ThemeGroup)
+    after = group_themes(themes, embedder)
+    by_id = {theme.theme_id: theme for theme in themes}
+
+    def describe(groups):
+        return [{"group_id": group.group_id, "label": group.label.label if group.label else None,
+                 "verdict": group.verification.verdict.value if group.verification else None,
+                 "members": [{"theme_id": tid, "label": by_id[tid].label.label if by_id[tid].label else None,
+                              "verdict": by_id[tid].verification.verdict.value if by_id[tid].verification else None}
+                             for tid in group.theme_ids]} for group in groups]
+
+    prior_ids = {group.group_id for group in before}
+    multi = [group.group_id for group in after if len(group.theme_ids) > 1]
+    result = {"status": "OWNER_REVIEW_REQUIRED", "input_directory": str(directory), "inputs": inputs,
+              "embedding_model": embedder.model_name, "encoding_scheme": embedder.encoding_scheme,
+              "tau_group_centered": TAU_GROUP, "tau_group_raw_second_pass": TAU_GROUP_RAW,
+              "api_calls": 0, "before": describe(before), "after": describe(after),
+              "group_labels_required": multi, "new_group_labels_required": [gid for gid in multi if gid not in prior_ids],
+              "note": "Membership-only output: no group labelling, bucket counts or temporal states computed. "
+                      "Unchanged multi-member IDs may reuse a valid label cache in a later group-stage run."}
+    if group_inputs(directory) != inputs:
+        raise ValueError("grouping inputs changed during evaluation")
+    write_jsonl_atomic(output / "groups.jsonl", after)
+    write_json_atomic(output / "e7_real_result.json", result)
+    print(json.dumps(result, indent=2), flush=True)
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scratch-root", type=Path, default=DEFAULT_SCRATCH)
     parser.add_argument("--live", action="store_true", help="label, group, report and score (Gemini calls)")
     parser.add_argument("--score", action="store_true", help="re-score an existing run.json only")
     parser.add_argument("--load-env", action="store_true", help="load GEMINI_API_KEY from .env")
+    parser.add_argument("--real-data", type=Path, help="offline before/after report from this processed directory")
+    parser.add_argument("--output-dir", type=Path, help="new external directory for the offline report and groups.jsonl")
     args = parser.parse_args(argv)
+    if args.real_data is not None or args.output_dir is not None:
+        if args.real_data is None or args.output_dir is None or args.live or args.score or args.load_env:
+            parser.error("--real-data and --output-dir are required together; incompatible with --live/--score/--load-env")
+        # Offline model loading for the CLI only; in-process callers keep their environment.
+        for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY"):
+            os.environ[name] = "1"
+        measure_real(args.real_data, args.output_dir)
+        return 0
     scratch = args.scratch_root.resolve()
     os.environ["UNWRAPATHON_DATA_DIR"] = str(scratch)  # paths.data_dir() reads this per call.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")

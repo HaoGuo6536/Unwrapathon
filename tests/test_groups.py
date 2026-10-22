@@ -31,7 +31,14 @@ from unwrapathon.temporal.detector import DetectorParams
 from unwrapathon.temporal.gate import HeadParams
 from unwrapathon.temporal.stage import group_states
 from unwrapathon.temporal.stage import run_stage as temporal_stage
-from unwrapathon.themes.groups import TAU_GROUP, ThemeGroup, group_id_for, group_themes
+from unwrapathon.themes.groups import (
+    TAU_GROUP,
+    TAU_GROUP_RAW,
+    ThemeGroup,
+    _merge_raw_groups,
+    group_id_for,
+    group_themes,
+)
 from unwrapathon.verify.verifier import verify
 
 
@@ -99,9 +106,57 @@ def test_cut_boundary_at_tau(similarity, expected):
     assert {tuple(group.theme_ids) for group in groups} == expected
 
 
-@pytest.mark.parametrize("vectors", [[[1, 1], [1, 1]], [[0, 0], [0, 0]]])
-def test_zero_centred_vectors_stay_singleton(vectors):
-    assert len(group_themes([labelled("a"), labelled("b")], Vectors(vectors))) == 2
+@pytest.mark.parametrize("vectors,expected", [([[1, 1], [1, 1]], 1), ([[0, 0], [0, 0]], 2)])
+def test_zero_centred_vectors_use_raw_direction_if_available(vectors, expected):
+    assert len(group_themes([labelled("a"), labelled("b")], Vectors(vectors))) == expected
+
+
+@pytest.mark.parametrize("similarity,expected", [(.7399, 2), (.7401, 1)])
+def test_raw_second_pass_cut_boundary(similarity, expected):
+    assert TAU_GROUP_RAW == .74
+    vectors = [[1, 0], [similarity, np.sqrt(1 - similarity ** 2)]]
+    groups = group_themes([labelled("a"), labelled("b")], Vectors(vectors))
+    assert len(groups) == expected  # The centred two-theme pass is antipodal.
+
+
+def test_frequent_topic_component_is_retained_in_second_pass():
+    vectors = np.column_stack([np.ones(6), .2 * np.eye(6)])
+    centered = vectors - vectors.mean(axis=0)
+    unit = centered / np.linalg.norm(centered, axis=1, keepdims=True)
+    assert np.max((unit @ unit.T)[np.triu_indices(6, 1)]) < TAU_GROUP
+    themes = [labelled(str(i)) for i in range(6)]
+    groups = group_themes(themes, Vectors(vectors))
+    assert [group.theme_ids for group in groups] == [[str(i) for i in range(6)]]
+    assert groups[0].label is None and groups[0].verification is None
+    assert groups[0].group_id == group_id_for([str(i) for i in range(6)])
+
+
+def test_second_pass_averages_all_members_not_seed_groups():
+    similarities = np.eye(5)
+    similarities[:3, 3] = similarities[3, :3] = .95
+    similarities[:3, 4] = similarities[4, :3] = .65
+    similarities[3, 4] = similarities[4, 3] = .90
+    assert _merge_raw_groups([[0, 1, 2], [3], [4]], similarities) == [[0, 1, 2, 3], [4]]
+
+
+def test_second_pass_preserves_seeds_and_does_not_follow_one_high_pair():
+    similarities = np.array([[1, .7, .62], [.7, 1, .80], [.62, .80, 1]])
+    assert _merge_raw_groups([[0, 1], [2]], similarities) == [[0, 1], [2]]
+
+
+def test_second_pass_inclusive_cut_and_canonical_ties():
+    similarities = np.array([[1, .74, .74], [.74, 1, 0], [.74, 0, 1]])
+    assert _merge_raw_groups([[2], [1], [0]], similarities) == [[0, 1], [2]]
+
+
+def test_zero_raw_vectors_cannot_merge_via_centering():
+    groups = group_themes([labelled(tid) for tid in "abcd"], Vectors([[0, 0], [0, 0], [1, 0], [1, 0]]))
+    assert {tuple(g.theme_ids) for g in groups} == {("a",), ("b",), ("c", "d")}
+
+
+def test_duplicate_ids_fail_before_encoding():
+    with pytest.raises(ValueError, match="unique"):
+        group_themes([labelled("a"), labelled("a")], Vectors([]))
 
 
 def test_empty_and_singleton_do_not_load_model():

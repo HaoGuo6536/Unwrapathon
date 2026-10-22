@@ -1,4 +1,4 @@
-"""Label-text topic groups at the fixed PLAN-012 cosine-similarity cut."""
+"""Centred topic groups followed by the PLAN-012 change-17 duplicate merge."""
 
 import hashlib
 import json
@@ -23,6 +23,9 @@ from unwrapathon.label.models import LabelAttempt
 
 # The overlap probe's cuts are SIMILARITIES; scipy takes distance = 1 - similarity.
 TAU_GROUP = 0.45
+# Change 17's raw-label second pass, fixed on the style corpus and spotify_6w before 90d
+# scoring; 90d passes only for 0.733 < cut <= 0.771 (docs/records/2026-10-21-eval-e7-real-data.md).
+TAU_GROUP_RAW = 0.74
 
 
 class ThemeGroup(BaseModel):
@@ -58,10 +61,28 @@ def group_id_for(theme_ids: Sequence[str]) -> str:
     return "grp_" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:16]
 
 
+def _merge_raw_groups(memberships: list[list[int]], similarities: np.ndarray,
+                      tau: float = TAU_GROUP_RAW) -> list[list[int]]:
+    """Average all cross-theme pairs, not equally weighted seed-group centroids."""
+    groups = sorted(sorted(members) for members in memberships)
+    while len(groups) > 1:
+        candidates = [(float(similarities[np.ix_(left, right)].mean()), i, j)
+                      for i, left in enumerate(groups) for j, right in enumerate(groups) if i < j]
+        similarity, i, j = max(candidates, key=lambda pair: (pair[0], -pair[1], -pair[2]))
+        if similarity < tau:
+            break
+        groups[i] = sorted(groups[i] + groups[j])
+        del groups[j]
+        groups.sort()
+    return groups
+
+
 def group_themes(themes: Sequence[Theme], embedder) -> list[ThemeGroup]:
     """Group only labelled roots; canonical input order also fixes linkage ties.
 
-    Zero centred vectors have no cosine direction and conservatively stay singleton.
+    Centred average linkage seeds a raw-label average-linkage second pass: frequent
+    topics lose their shared component when it contributes to the centring mean.
+    Zero raw vectors stay singleton; zero centred vectors can join in the raw pass.
     The injected embedder must use the run's model and canonical single_text_v1 encoding.
     """
     if len({theme.theme_id for theme in themes}) != len(themes):
@@ -84,10 +105,14 @@ def group_themes(themes: Sequence[Theme], embedder) -> list[ThemeGroup]:
         if (vectors.ndim != 2 or len(vectors) != len(eligible) or vectors.shape[1] == 0
                 or not np.isfinite(vectors).all()):
             raise ValueError("label vectors must be finite and row-aligned")
+        raw_norms = np.linalg.norm(vectors, axis=1)
+        raw_unit = np.divide(vectors, raw_norms[:, None], out=np.zeros_like(vectors),
+                             where=raw_norms[:, None] > 1e-12)
         vectors = vectors - vectors.mean(axis=0)
         norms = np.linalg.norm(vectors, axis=1)
-        usable = np.flatnonzero(norms > 1e-12)
-        memberships.extend([eligible[i].theme_id] for i in np.flatnonzero(norms <= 1e-12))
+        has_direction = (norms > 1e-12) & (raw_norms > 1e-12)
+        usable = np.flatnonzero(has_direction)
+        memberships.extend([eligible[i].theme_id] for i in np.flatnonzero(~has_direction))
         if len(usable) < 2:
             memberships.extend([eligible[i].theme_id] for i in usable)
         else:
@@ -97,6 +122,13 @@ def group_themes(themes: Sequence[Theme], embedder) -> list[ThemeGroup]:
             for label in sorted(set(labels)):
                 memberships.append([eligible[i].theme_id
                                     for i, cluster in zip(usable, labels, strict=True) if cluster == label])
+        indices = {theme.theme_id: i for i, theme in enumerate(eligible) if raw_norms[i] > 1e-12}
+        seeds = [[indices[tid] for tid in members] for members in memberships
+                 if all(tid in indices for tid in members)]
+        memberships = [members for members in memberships if any(tid not in indices for tid in members)]
+        similarities = np.clip(raw_unit @ raw_unit.T, -1, 1)
+        memberships.extend([eligible[i].theme_id for i in members]
+                           for members in _merge_raw_groups(seeds, similarities))
     by_id = {theme.theme_id: theme for theme in roots}
     result = []
     for members in memberships:
