@@ -734,3 +734,277 @@ Verdict: **PASS WITH FIXES** as unpromoted infrastructure, with no blocker, leak
 
 **E8's boundary bar (F1 ≥ 0.7 with ≤ 5% false splits) is out of reach** with this teacher definition, this TRAIN size and this encoder. Attempt 1 is on its own frontier, and the review's post-hoc tests of the remaining in-rules levers found no gain. A second attempt with the same target would spend an hour of compute on a known result, so it was not run. The blocker goes back to the owner as review item 10, with the reviewer's four options. Change 16's code is committed as unpromoted infrastructure; the deployed splitter is still attempt 2. That splitter needs a retrain on the rebuilt pass-1 groups before it can cut anything. TEST stays PENDING.
 
+## Teacher v2 selection (change 18d)
+
+> **Superseded dry run (orchestrator, 2026-10-21).** The cap-100 selections described in the first part of this section were frozen before the guideline decision and replaced before any paid call. They are preserved, unannotated, in `data/cache/aspects_v2_cap100/`. The live selections are the v1, cap-1,000 re-freeze in "Re-freeze under v1 at 1,000 characters" at the end of this section. Paths below that say `data/cache/aspects_v2/` mean `aspects_v2_cap100/` for the cap-100 run.
+
+Owner decision R7. Offline selection infrastructure and three source-specific
+teacher folders; no Gemini call, credential-file read, student training or E8
+scoring. The existing selection/teacher row schemas are unchanged. Guidelines
+are selected by CLI, never by selection identity. Only live annotation binds
+`annotation.guideline` and `annotation.system_sha256` in selection_meta.json;
+another guideline or changed system string refuses before environment loading
+or client construction. Pending dry-run teacher rows do not bind a guideline.
+
+Full-pool exclusions use the supplied guideline_dev_ids.json union: 224 IDs,
+SHA-256 `213c42844d2758fd7901208848d08de795a5b101c73872577fb5061c1955ae81`.
+Spotify additionally uses the 1,000 TRAIN rows from v1 selection.jsonl as
+TEST-only exclusions; the complete file's SHA-256 is
+`d153a19192e38bd13bd6583f130f3eb414f53bd4cc0b5413601134b2eca8978a`.
+Repeatable list/object JSON exclusions and repeatable TRAIN-filtered JSONL
+TEST exclusions are implemented and fingerprinted, with counts in identity/stats.
+
+Exclusion files (resolved by the orchestrator): "both exclusion files" meant exactly these two, and no third
+file exists: `guideline_dev_ids.json` as the full-pool exclusion for every source, and v1 `selection.jsonl`
+(TRAIN rows) as Spotify's TEST-only exclusion.
+
+### Length measurement and prompt budget
+
+Measured before choosing the cap, using countable records with >=20 content
+characters and >=4 words. Removing the 224 development IDs leaves these
+quantiles unchanged. Length means len(content), not bytes or raw text length.
+
+| Dataset | Base eligible | p50 | p90 | p99 | max |
+|---|---:|---:|---:|---:|---:|
+| spotify_90d | 36,444 | 72 | 300 | 498 | 560 |
+| gplay_apps | 8,146 | 77 | 343.5 | 498 | 500 |
+| steam_games | 11,868 | 84 | 569 | 2,802.93 | 8,000 |
+
+Chose --max-chars 100 for all three sources, retaining 25-review batches.
+System lengths are v1 1,087, v2-aspect 6,804 and v2-claim 6,912 characters.
+The largest cached v1 batch, including mechanical retries, is 7,551 characters:
+the requested 1.5x budget is 11,326.5. The original v1 dry run's largest initial
+batch is 7,538, giving a stricter 11,307-character comparison. Actual v2 sizes
+include the entire system plus losslessly JSON-encoded content_raw, so raw
+whitespace and JSON escaping are counted despite filtering on content length.
+Dry runs use v2-claim ONLY because its system string is the longest, not as a
+guideline-selection decision. The audit also sizes both other guidelines.
+
+This is intentionally a SHORT-review teacher selection: the cap excludes many
+otherwise eligible records, especially long Steam reviews. Do not describe its
+future test score as representative of uncapped reviews or essays. A wider-length
+teacher would need a separately frozen selection and smaller batches. No E8
+acceptance bar or annotation guideline was changed to fit these samples.
+
+### Exact execution commands
+
+From the repo root; the three detector scans ran sequentially. All logs, SQLite
+memo/detection caches and frozen outputs remain under data/cache/aspects_v2/.
+
+```bash
+env PYTHONPATH= .venv/Scripts/python data/cache/aspects_v2/audit_selection.py --lengths-only > data/cache/aspects_v2/length_distribution.json
+mkdir -p data/cache/aspects_v2/spotify_90d && env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --dry-run --input-dir data/processed/spotify_90d --output-dir data/cache/aspects_v2/spotify_90d --guideline v2-claim --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --exclude-test-ids data/cache/aspects/selection.jsonl --max-chars 100 > data/cache/aspects_v2/spotify_90d/dry_run.log 2>&1
+env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --dry-run --input-dir data/processed/spotify_90d --output-dir data/cache/aspects_v2/spotify_90d --guideline v2-claim --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --exclude-test-ids data/cache/aspects/selection.jsonl --max-chars 100 > data/cache/aspects_v2/spotify_90d/dry_run_resumed.log 2>&1
+mkdir -p data/cache/aspects_v2/gplay_apps && env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --dry-run --input-dir data/processed/gplay_apps --output-dir data/cache/aspects_v2/gplay_apps --guideline v2-claim --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --max-chars 100 > data/cache/aspects_v2/gplay_apps/dry_run.log 2>&1
+mkdir -p data/cache/aspects_v2/steam_games && env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --dry-run --input-dir data/processed/steam_games --output-dir data/cache/aspects_v2/steam_games --guideline v2-claim --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --max-chars 100 > data/cache/aspects_v2/steam_games/dry_run.log 2>&1
+```
+
+Spotify's first process was stopped before publishing a selection, preserving
+its partial cache and log. Only exact-text vectors (not selections, teacher
+labels or detector decisions) were then seeded from the read-only v1 SQLite
+cache. The successful seeding command was:
+
+```bash
+env PYTHONPATH= .venv/Scripts/python -c 'from pathlib import Path; import sqlite3,hashlib; out=Path("data/cache/aspects_v2/spotify_90d"); source=Path("data/cache/aspects/detector.sqlite"); before=hashlib.file_digest(source.open("rb"),"sha256").hexdigest(); db=sqlite3.connect(str(out/"detector.sqlite"),uri=True); db.execute("ATTACH DATABASE ? AS v1", (source.resolve().as_uri()+"?mode=ro",)); db.execute("INSERT OR IGNORE INTO vectors SELECT key,value FROM v1.vectors"); db.commit(); print("memo vectors after seed",db.execute("select count(*) from vectors").fetchone()[0]); db.close(); after=hashlib.file_digest(source.open("rb"),"sha256").hexdigest(); assert before==after; print("v1 SQLite unchanged",before)'
+```
+
+Result: 507,840 memo vectors; source SQLite SHA-256 before/after equal to
+`3544aa186f3bc7fe4edbfbcd56e4c67c0a3875cf7e59e6155733a26f3ab26486`.
+An earlier attach attempt failed because URI handling was not enabled on the
+destination connection; it copied nothing. The resumed detector used its own
+current group space and recomputed gains. No v1 file was written.
+
+### Orchestrator live handoff (v1, cap 1,000; run by the orchestrator)
+
+Updated by the orchestrator after the guideline decision (v1) and the re-freeze (cap 1,000).
+Every option must repeat exactly on each resume. These exact commands retain every frozen
+selection option. --load-env is solely for the credential-owning orchestrator.
+Do not change a bound guideline in-place; choose another --output-dir instead.
+
+```bash
+env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --live --load-env --input-dir data/processed/spotify_90d --output-dir data/cache/aspects_v2/spotify_90d --guideline v1 --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --exclude-test-ids data/cache/aspects/selection.jsonl --max-chars 1000
+env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --live --load-env --input-dir data/processed/gplay_apps --output-dir data/cache/aspects_v2/gplay_apps --guideline v1 --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --max-chars 1000
+env PYTHONPATH= .venv/Scripts/python -u scripts/annotate_aspects.py --live --load-env --input-dir data/processed/steam_games --output-dir data/cache/aspects_v2/steam_games --guideline v1 --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --max-chars 1000
+```
+
+### Impact checks and compatibility tests
+
+Before editing, `gitnexus impact <symbol> -r Unwrapathon -f scripts/annotate_aspects.py`
+returned: select_reviews LOW (3 impacted), prepare LOW (2), request_aspects LOW
+(3), response_key LOW (3), annotate LOW (2), main LOW (1). No zero-caller result
+needed an UNKNOWN fallback. `ast-grep run -l python -p '<symbol>' src scripts tests`
+was run for each; it also found compare_teachers.py's request_aspects calls,
+which the graph did not list. Existing call defaults remain compatible.
+No index, planning, verifier, ingestion, label or other worker's source was edited.
+
+The 17 new stub-only tests cover routing/preflight/response keys, byte-pinned
+v1 selections at default and small-pool sizes, pool/TEST-only exclusions,
+content cap, exclusion hashes, frozen-option refusal, annotation-name/hash
+refusal, guideline-independent selection and output containment. Network and
+real client construction/environment loading are forbidden in these tests.
+Pins were measured by executing the pre-change HEAD script, not invented:
+the fixed v1 key is `a657787cf68d8af7fda45d89fc793d1db3676dd118c78eca8eaa8347ceeea874`;
+default 1,600-record fixture selection bytes hash to
+`a08d9c13d3342412807b09061bf2458456938a71a79cf752b788518205f1a99e`.
+The existing v1 selection identity string and response-envelope/teacher schemas
+are unchanged; the live annotation metadata block is the requested addition.
+
+### Frozen per-source results and overlap audit
+
+All sources: seed 4242; 500 unique selected reviews; random/TRAIN 175,
+random/TEST 75, detector/TRAIN 175, detector/TEST 75; 20 initial batches;
+500 pending teacher rows; zero API, batch or preflight calls. --live has not run.
+The length cap is applied before detector scoring and before either draw.
+
+| Selection statistic | spotify_90d | gplay_apps | steam_games |
+|---|---:|---:|---:|
+| Input records | 38,628 | 8,397 | 12,240 |
+| Base eligible, before ID exclusions/cap | 36,444 | 8,146 | 11,868 |
+| Eligible records removed by full-pool IDs | 224 | 0 | 0 |
+| Further eligible records removed by cap | 13,898 | 3,348 | 5,293 |
+| Final eligible pool | 22,322 | 4,798 | 6,575 |
+| Total excluded (including original eligibility) | 16,306 | 3,599 | 5,665 |
+| Flagged pool | 1,960 | 81 | 429 |
+| Flagged after random draw | 1,942 | 75 | 412 |
+| Detector-half top-up | 0 | 175 | 0 |
+| Groups / usable groups | 10 / 10 | 21 / 21 | 29 / 29 |
+| TEST-excluded IDs still eligible for TRAIN | 422 | 0 | 0 |
+| New text encodings, successful invocation | 357 | 59,776 | 83,142 |
+| Detector seconds, successful invocation | 14.8602095 | 310.5205996 | 431.0388459 |
+
+Spotify's successful-invocation counters exclude its preserved first partial
+scan and read-only vector seeding; they are not cold-run timings. Google Play's
+detector half contains its 75 remaining flagged records plus 175 gain-ranked
+unflagged top-ups, rather than pretending all 250 were flagged.
+
+| Prompt characters, 25 reviews (system + user) | spotify_90d | gplay_apps | steam_games |
+|---|---:|---:|---:|
+| v2-claim min | 9,872 | 9,781 | 9,977 |
+| v2-claim median | 10,177 | 10,068 | 10,094.5 |
+| v2-claim max | 10,360 | 10,236 | 10,658 |
+| v2-claim total across 20 batches | 203,497 | 201,123 | 202,741 |
+| v2-aspect max | 10,252 | 10,128 | 10,550 |
+| v1 max | 4,535 | 4,411 | 4,833 |
+
+Every maximum is below both 11,326.5 (largest cached v1 batch x 1.5) and the
+stricter 11,307 (largest initial v1 batch x 1.5). No smaller batch is needed
+for THIS capped selection. These are initial-batch sizes; future validation
+feedback adds characters and is not falsely represented as measured live output.
+
+Canonical selection hashes (digest of row list, not JSONL file hash):
+- spotify_90d: `4ab193984e1b73b405779113fd98c5719a2aba5aa7bc5a687829071fa74127d9`
+- gplay_apps: `1b4e121ec3580a88740a769bef15ff816a2263ce787eb5cbb80b2ab7b2ab95b6`
+- steam_games: `1c1f09997e0f60f923750dde8db9d63584bec6c4fc106171c481ab19294c7df7`
+
+The independent read-only artifact audit passed: zero development-ID overlap
+for EACH source; zero Spotify TEST IDs in v1 TRAIN; all three pairwise
+cross-source overlaps zero. It also checks each frozen input/exclusion hash,
+selection digest and exact row keys, count/split totals, content cap, all three
+guidelines' prompt sizes, pending teacher state and absence of paid responses.
+selection_meta.json contains no annotation block yet, so selection remains
+available for whichever guideline the orchestrator approves.
+
+```bash
+env PYTHONPATH= .venv/Scripts/python data/cache/aspects_v2/audit_selection.py > data/cache/aspects_v2/selection_audit.json
+env PYTHONPATH= .venv/Scripts/python -m pytest -q tests/test_annotate_aspects_v2.py
+env PYTHONPATH= .venv/Scripts/python -m pytest -q > data/cache/aspects_v2/pytest_final.txt 2>&1
+env PYTHONPATH= .venv/Scripts/python -m ruff check src scripts tests > data/cache/aspects_v2/ruff_final.txt 2>&1
+env PYTHONPATH= .venv/Scripts/python -m ruff check scripts/annotate_aspects.py tests/test_annotate_aspects.py tests/test_annotate_aspects_v2.py
+```
+
+Final audit additionally checked the ENTIRE input corpora: each of the three
+pairwise record-ID overlaps is zero, not only the selected cohorts' overlaps.
+The pre-existing record is byte-for-byte preserved as the prefix of this file.
+
+During that additional corpus check, a diagnostic using str.splitlines() hit a
+legal Unicode line separator inside a JSON string. The actual record loader
+already reads physical JSONL lines correctly. Two regression cases (U+2028 and
+U+0085) were added for the new exclusion/legacy-teacher readers, and those new
+readers now split only at physical LF boundaries. Final new-test count: 19;
+focused annotation suite: 55 passed, 1 slow test deselected in 16.78 s.
+
+Final full suite after the Unicode fix: **1,178 passed, 1 skipped, 20 warnings
+in 163.70 s**. The skipped test is live opt-in; warnings are existing UMAP and
+sklearn HDBSCAN notices. Exact final command and retained output:
+
+```bash
+env PYTHONPATH= .venv/Scripts/python -m pytest -q > data/cache/aspects_v2/pytest_final_unicode.txt 2>&1
+```
+
+Full src/scripts/tests Ruff: **All checks passed!** Earlier full Ruff attempts
+caught concurrent worker import-order changes in split_stage.py/train_splitter.py
+and later RUF007 in test_train_splitter_v2.py. Those were outside this task and
+were not edited here; the sibling resolved them before the final green check.
+Owned-file Ruff was green independently. No sys.path mutation in src/scripts
+and no anthropic import in verify (ast-grep exits 1, no matches). No UT-DOM
+import, commit, push, branch/stash/reset/checkout/clean/worktree operation or
+delegation. The final diff report includes shared-checkout changes owned by
+other workers, not edits attributed to this task.
+
+Handoff: three frozen 500-review selections are present and mechanically
+audited, with zero annotation calls. Live annotation awaits review, an approved
+guideline, and clarification/acceptance of the unspecified second exclusion
+file. E8 remains unscored and no quality pass is claimed.
+
+### Re-freeze under v1 at 1,000 characters (orchestrator)
+
+**Why.** The child sized `--max-chars` with the longest revised guideline's system string (6,912 characters) under a 1.5× prompt-budget rule from the brief. Since no revision qualified, teacher v2 is annotated under v1 (1,087 characters). A 100-character cap kept only short, mostly single-point reviews, which defeats a splitter teacher. The new cap of 1,000:
+- excludes nothing from Spotify or Google Play (their longest eligible reviews are 560 and 500 characters);
+- excludes 604 of 11,868 eligible Steam reviews (5.1%), the long essays.
+
+Teacher v2 does not cover Steam reviews over 1,000 characters.
+
+**What was reused.** The cap-100 folders were moved to `data/cache/aspects_v2_cap100/`. New folders were seeded with copies of their `detector.sqlite` files, whose exact-text vector memo is keyed by model and text only. Everything else is unchanged:
+- seed 4242;
+- 250 per half and 75 TEST per half;
+- the same two exclusion files;
+- the detector at HEAD's `split.py` (`detector_source` `c2db0221…`, the file committed in `6dd7a7b`).
+
+```bash
+env PYTHONPATH= HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 .venv/Scripts/python -u scripts/annotate_aspects.py --dry-run --input-dir data/processed/<dataset> --output-dir data/cache/aspects_v2/<dataset> --guideline v1 --per-half 250 --test-per-half 75 --seed 4242 --exclude-ids data/cache/teacher_compare/guideline_dev_ids.json --max-chars 1000
+# Spotify adds: --exclude-test-ids data/cache/aspects/selection.jsonl
+```
+
+| Selection statistic | spotify_90d | gplay_apps | steam_games |
+|---|---:|---:|---:|
+| Final eligible pool | 36,220 | 8,146 | 11,264 |
+| Removed by the cap | 0 | 0 | 604 |
+| Flagged pool | 3,473 | 129 | 699 |
+| Detector-half top-up | 0 | 122 | 0 |
+| Selected (random/detector × TRAIN/TEST) | 175/75/175/75 | 175/75/175/75 | 175/75/175/75 |
+| Longest selected review (characters) | 499 | 500 | 965 |
+| Share over 100 characters | 0.398 | 0.350 | 0.398 |
+| v1 prompt characters, 25-review batch (min / median / max) | 5,050 / 6,179 / 7,248 | 4,837 / 5,720 / 6,801 | 5,216 / 6,396 / 7,511 |
+| Selection hash (prefix) | `7fd3168b9259bc1f` | `11ac7a426d51680f` | `44e0197bb6d73979` |
+
+**Audit:**
+- every source has zero `guideline_dev_ids.json` records;
+- zero Spotify TEST rows are in v1 TRAIN;
+- there are zero shared ids and zero identical texts across the three sources (`train_splitter.py` refuses identical texts).
+
+Twenty Spotify v1 TRAIN reviews fall in v2 TRAIN. This is allowed and is not leakage, and their second Gemini annotation under the same guideline is a small test-retest.
+
+**Before resuming.** Live annotation is tied to the exact bytes and path of `guideline_dev_ids.json`. Do not run a live `compare_teachers.py` comparison until all three teacher folders are complete; it would rewrite that file and make a resume refuse. Cached-only replays no longer write it.
+
+### Review notes (Opus, high effort)
+
+Verdict: **PASS WITH FIXES.** The code needed no change for a v1 live run.
+- **Selection.** The reviewer ran HEAD's script beside the new one on the same synthetic input: selections, keys, preflight keys, annotation bytes, dry-run outputs and resume all match. The cap-100 selections reproduce exactly from their frozen detector files.
+- **Exclusions and binding.** Exclusions and the cap apply before both draws, and frozen options are refused on resume. The guideline binding refuses a different guideline on a paid folder and treats legacy caches as v1. The selection identity carries no guideline.
+- **The cap.** 1,000 is sensible: a pessimistic Steam batch is about 13k characters, against the 16,000 output-token limit.
+
+**Fixed by the orchestrator:**
+- the superseded-run note;
+- the resolution of the exclusion ambiguity;
+- the live commands (v1, cap 1,000);
+- the re-freeze statistics;
+- the cross-source text-overlap audit;
+- the warning not to run a live `compare_teachers.py` before resume.
+
+**Not fixed (NITs):**
+- a crash between the selection write and the final meta write gives a `KeyError` on resume;
+- binding happens before the first paid call;
+- one error message suggests the wrong remedy;
+- missing tests for dropping `--exclude-ids` on resume, for an interrupted first run, and for top-up under a cap;
+- the record's "17 new tests" should read 19.
+
