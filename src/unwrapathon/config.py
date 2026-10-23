@@ -1,6 +1,8 @@
 """Pipeline defaults and explicit repository environment loading."""
 
-from dataclasses import dataclass, field
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import dotenv
@@ -93,6 +95,14 @@ class Settings:
     trust_weights: tuple[float, ...] = (0.15, 0.15, 0.2, 0.3, 0.1, 0.1)
     e6_budget_s: int = 60
     e6_blocks: int = 20000
+
+
+def settings_sha256(settings: Settings, policy: dict | None) -> str:
+    # All Settings values plus the temporal policy; excludes data, timings and git state.
+    # PLAN-016 §5: confirmatory runs must record the same hash as the frozen selection.
+    payload = {"settings": asdict(settings), "temporal_policy": policy}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                     allow_nan=False).encode("utf-8")).hexdigest()
 
 
 def load_env() -> None:

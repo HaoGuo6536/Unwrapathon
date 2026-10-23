@@ -28,7 +28,7 @@ from unwrapathon.label import run as label_run
 from unwrapathon.label.prompt import build_group_prompt
 from unwrapathon.report.run_artifact import build_run
 from unwrapathon.temporal.detector import DetectorParams
-from unwrapathon.temporal.gate import HeadParams
+from unwrapathon.temporal.gate import GateParams, HeadParams
 from unwrapathon.temporal.stage import group_states
 from unwrapathon.temporal.stage import run_stage as temporal_stage
 from unwrapathon.themes.groups import (
@@ -324,8 +324,8 @@ def test_group_stage_report_counts_and_fallback(group_inputs):
     expected = group_states([group.state.n for group in groups], grid["N"],
                             grid["bucket_seconds"], grid["origin"], deployment=grid)
     assert [group.state for group in groups] == expected
-    assert stats["state_source"] == grid["gate_source"] == "trained"
-    assert json.loads((directory / "group_stats.json").read_text())["state_source"] == "trained"
+    assert stats["state_source"] == grid["gate_source"] == "ema_baseline"
+    assert json.loads((directory / "group_stats.json").read_text())["state_source"] == "ema_baseline"
     run = build_run("fixture")
     topic = next(t for t in run.topics if t.topic_id == multi.group_id)
     assert topic.state == multi.state and topic.bucket_counts == multi.bucket_counts
@@ -366,7 +366,8 @@ def test_singleton_states_pin_temporal_deployment_and_traffic(group_inputs, trai
     assert len(groups) == 3
     for group in groups:
         assert group.state.model_dump(mode="json") == temporal["themes"][group.theme_ids[0]]["state"]
-    assert stats["state_source"] == ("trained" if trained else "untrained_default")
+    assert stats["state_source"] == "ema_baseline"
+    assert all(a == .88 for group in groups for a in group.state.a)
     assert (directory / "temporal.json").read_bytes() == snapshot
 
 
@@ -578,3 +579,27 @@ def test_owner_override_rejects_ambiguous_or_malformed_policy(monkeypatch, polic
     monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", policy)
     with pytest.raises(ValueError, match="[Oo]wner group override"):
         apply_group_overrides(groups, themes, "fixture")
+
+
+def test_old_snapshot_without_gate_params_uses_exact_ema(group_inputs):
+    directory, _, _ = group_inputs
+    temporal = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    for key in ("gate_params", "policy", "gate_source", "settings_sha256"):
+        temporal["meta"].pop(key, None)
+    write_json_atomic(directory / "temporal.json", temporal)
+    stats = run_stage("fixture", offline=True, embedder=Vectors([[1, 0], [0, 1]]))
+    assert stats["state_source"] == "ema_baseline"
+    assert all(a == .88 for g in read_jsonl(directory / "groups.jsonl", ThemeGroup) for a in g.state.a)
+
+
+def test_ema_deployment_drops_legacy_group_pins(group_inputs):
+    directory, _, _ = group_inputs
+    temporal = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    temporal["meta"].update(gate_source="trained", gate_params=GateParams(b=2).to_dict())
+    write_json_atomic(directory / "temporal.json", temporal)
+    run_stage("fixture", offline=True, embedder=Vectors([[1, 0], [0, 1]]))
+    assert all(topic.state is not None for topic in build_run("fixture").topics)
+    temporal_stage("fixture")
+    run = build_run("fixture")
+    assert all(topic.state is None for topic in run.topics)
+    assert "FALLBACK: topic state: temporal changed since the group stage; rerun group" in run.meta.fallbacks

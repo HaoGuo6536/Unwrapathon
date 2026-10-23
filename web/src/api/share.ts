@@ -1,9 +1,7 @@
-import type { RunMeta, TemporalState } from './types'
+import type { TemporalState } from './types'
 
-// Card headline is the observed share, not the gated memory s: at low volume the gate
-// freezes (a ≈ 1), so s stays near its first bucket (owner decision 2026-10-22).
+// Card headline is the observed share; the line is the smoothed share (EMA).
 export const RECENT_BUCKETS = 7
-const FROZEN = /^FALLBACK: temporal gate: memory frozen in ([\d.]+%) of theme-buckets/
 
 export function percent(value: number): string {
   if (!Number.isFinite(value)) return 'n/a'
@@ -22,15 +20,6 @@ export function recentShare(state: TemporalState): RecentShare | null {
   if (!recent.length) return null
   const reviews = state.n ? state.n.slice(start).reduce((sum, count) => sum + (Number.isFinite(count) ? count : 0), 0) : null
   return { share: recent.reduce((sum, value) => sum + value, 0) / recent.length, reviews, buckets: x.length - start }
-}
-
-// The percentage from the run's frozen-memory FALLBACK, or null when the gate was not frozen.
-export function frozenGate(meta: RunMeta | null): string | null {
-  for (const message of meta?.fallbacks ?? []) {
-    const match = FROZEN.exec(message)
-    if (match) return match[1]
-  }
-  return null
 }
 
 export function bucketUnit(seconds: number | null | undefined): string {

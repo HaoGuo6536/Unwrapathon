@@ -637,7 +637,7 @@ def test_stage_loads_both_feature_versions(temporal_inputs, version):
     actual = detect(buckets.n, buckets.N, loaded)
     assert_array_equal(actual.p, expected.p)
     assert_array_equal(actual.emerging, expected.emerging)
-    stats = run_stage("fixture", bucket="day")
+    stats = run_stage("fixture", bucket="day", artifact=target, write=False)
     assert stats["feature_range"]["names"][0] == ("x" if version == 1 else "log_ratio")
     prefix = detect(buckets.n[:, :3], buckets.N[:3], loaded)
     assert_array_equal(actual.p[:, :3], prefix.p)
@@ -822,20 +822,25 @@ def test_bucket_counts_distinct_records() -> None:
 def test_untrained_fallback_logged(temporal_inputs) -> None:
     from unwrapathon.temporal.stage import run_stage
 
-    stats = run_stage("fixture", Settings(gate_bias_init=1.5), bucket="day")
+    stats = run_stage("fixture", Settings(gate_bias_init=1.5), bucket="day",
+                      artifact=paths.cache_dir("gate") / "missing.json", write=False)
     assert stats["gate_source"] == "untrained_default"
     assert stats["gate_params"]["b"] == 1.5
     assert "FALLBACK: temporal gate: untrained, EMA-equivalent" in stats["fallbacks"]
     assert stats["detector"] == "literal" and stats["feature_range"] is None
-    payload = json.loads((temporal_inputs[2] / "temporal.json").read_text(encoding="utf-8"))
-    assert all(row["p_latest"] is None for row in payload["themes"].values())
+    assert not (temporal_inputs[2] / "temporal.json").exists()
 
 
 def test_stage_writes_temporal_json(temporal_inputs) -> None:
     from unwrapathon.contracts import TemporalState
     from unwrapathon.temporal.buckets import bucketise
     from unwrapathon.temporal.readout import emerging_list
-    from unwrapathon.temporal.stage import run_stage
+    from unwrapathon.temporal.stage import (
+        _load_params,
+        detect_default,
+        run_stage,
+        settings_sha256,
+    )
 
     records, themes, directory = temporal_inputs
     params = GateParams(w=(0.2, -0.1, 0.3, 0, 0), head=HeadParams(c=1))
@@ -843,14 +848,19 @@ def test_stage_writes_temporal_json(temporal_inputs) -> None:
     stats = run_stage("fixture", bucket="day")
     payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
     assert stats == {**payload["meta"], "fallbacks": payload["fallbacks"]}
-    assert stats["gate_source"] == "trained" and stats["detector"] == "gate+head"
-    assert stats["gate_params"] == params.to_dict()
+    assert stats["gate_source"] == "ema_baseline" and stats["detector"] == "literal"
+    assert stats["gate_params"] == _load_params(Settings())[0].to_dict()
+    assert stats["policy"]["selection_rule"] == "PLAN-016 rule 5"
+    assert stats["policy"]["alpha"] == .12
+    assert stats["settings_sha256"] == settings_sha256(Settings(), stats["policy"])
+    assert stats["out_of_range_fraction"] is None and "not applicable" in stats["out_of_range_note"]
+    assert not any("FALLBACK: temporal gate:" in entry for entry in stats["fallbacks"])
     assert stats["volume"] == {"median_N": 14, "share_theme_buckets_n_ge_min": 0.25,
                                "n_top_level": 4, "n_children": 1}
     assert stats["n_buckets"] == 5 and stats["latest_bucket"] == 4
     assert stats["origin_iso"] == "2026-10-12T00:00:00+00:00"
     buckets = bucketise(themes, records, "app_store", Settings(), "day")
-    out = detect(buckets.n, buckets.N, params)
+    out = detect_default(buckets.n, buckets.N)
     assert stats["emerging"] == emerging_list(buckets.theme_ids[:4], out.emerging[:4, -1],
                                                out.e[:4, -1])
     ranks = []
@@ -863,7 +873,8 @@ def test_stage_writes_temporal_json(temporal_inputs) -> None:
         assert state.emerging == bool(out.emerging[i, -1])
         assert state.fading == bool(out.fading[i, -1])
         assert state.emerging_score == out.e[i, -1]
-        assert row["p_latest"] == out.p[i, -1]
+        assert row["p_latest"] is None
+        assert_array_equal(state.a, .88)
         assert row["bucket_counts"] == {str(t): n for t, n in buckets.bucket_counts(theme.theme_id).items()}
         assert "p" not in row["state"]
         if theme.parent_theme_id is None:
@@ -894,13 +905,33 @@ def test_group_states_equal_singleton_theme_states(temporal_inputs, version, buc
     states = group_states([state["n"] for state in roots], meta["N"],
                           meta["bucket_seconds"], meta["origin"], settings)
     assert [state.model_dump(mode="json") for state in states] == roots
+    pinned = group_states([state["n"] for state in roots], meta["N"], meta["bucket_seconds"],
+                          meta["origin"], replace(settings, ema_alpha=.5), deployment=meta)
+    assert pinned == states
+    assert all(a == .88 for state in states for a in state.a)
     assert group_states(np.empty((0, len(meta["N"])), dtype=int), meta["N"],
                         meta["bucket_seconds"], meta["origin"], settings) == []
 
 
+@pytest.mark.parametrize("bucket,rule", [("day", "daily"), ("week", "604800s")])
+def test_policy_records_the_bucket_actually_run(temporal_inputs, bucket, rule):
+    from unwrapathon.temporal.stage import group_states, run_stage
+
+    _, themes, directory = temporal_inputs
+    stats = run_stage("fixture", bucket=bucket)
+    assert (stats["policy"]["bucket_rule"], stats["policy"]["bucket_seconds"]) == (rule, stats["bucket_seconds"])
+    assert any(f.startswith("FALLBACK: temporal policy:") for f in stats["fallbacks"]) is (bucket == "week")
+    # A snapshot with no policy uses the settings' alpha instead of failing.
+    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
+    n = [payload["themes"][theme.theme_id]["state"]["n"] for theme in themes if theme.parent_theme_id is None]
+    unpinned = group_states(n, stats["N"], stats["bucket_seconds"], stats["origin"])
+    assert group_states(n, stats["N"], stats["bucket_seconds"], stats["origin"],
+                        deployment={**stats, "policy": None}) == unpinned
+
+
 def test_group_states_latest_emerging_fading_and_peer_rank(tmp_path, monkeypatch):
     from unwrapathon.temporal.readout import rank_scores
-    from unwrapathon.temporal.stage import group_states
+    from unwrapathon.temporal.stage import detect_default, group_states
 
     monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
     n = np.array([[5] * 22 + [50, 50], [40] + [0] * 23])
@@ -908,7 +939,7 @@ def test_group_states_latest_emerging_fading_and_peer_rank(tmp_path, monkeypatch
     states = group_states(n, N, 86400, 0)
     assert states[0].emerging and not states[0].fading
     assert states[1].fading and not states[1].emerging
-    out = detect(n, N)
+    out = detect_default(n, N)
     assert [state.emerging_score for state in states] == out.e[:, -1].tolist()
     assert [state.rank_score for state in states] == rank_scores(out.s[:, -1], out.e[:, -1], Settings()).tolist()
     assert sum(state.rank_score for state in states) == pytest.approx(1)
@@ -920,8 +951,9 @@ def test_feature_range_fallback(temporal_inputs) -> None:
 
     records, themes, directory = temporal_inputs
     params = GateParams(b=10, head=HeadParams(mu=(100,) * 5, sigma=(0.01,) * 5, c=1))
-    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", params.to_dict())
-    stats = run_stage("fixture", bucket="day")
+    target = paths.cache_dir("gate") / "gate_params.json"
+    io.write_json_atomic(target, params.to_dict())
+    stats = run_stage("fixture", bucket="day", artifact=target, write=False)
     assert any("FALLBACK: temporal gate:" in entry and "synthetic training range" in entry
                for entry in stats["fallbacks"])
     assert any("memory frozen in 100.0%" in entry for entry in stats["fallbacks"])
@@ -933,12 +965,9 @@ def test_feature_range_fallback(temporal_inputs) -> None:
     assert stats["feature_range"]["names"] == ["x", "previous_s", "e", "log1p_N", "gap"]
     assert_allclose(stats["feature_range"]["frac_abs_z_gt_4"], (z > 4).mean(axis=(0, 1)))
     assert_allclose(stats["feature_range"]["max_abs_z"], z.max(axis=(0, 1)))
-    payload = json.loads((directory / "temporal.json").read_text(encoding="utf-8"))
-    for i, theme in enumerate(themes):
-        state = payload["themes"][theme.theme_id]["state"]
-        assert state["emerging"] == bool(expected.emerging[i, -1])
-        assert state["fading"] == bool(expected.fading[i, -1])
-        assert_allclose(state["e"], expected.e[i])
+    assert not (directory / "temporal.json").exists()
+    for i, theme in enumerate(themes[:4]):
+        assert stats["top_level_flag_days"][theme.theme_id]["count"] == int(expected.emerging[i].sum())
 
 
 def test_at_is_causal(temporal_inputs) -> None:
@@ -995,7 +1024,7 @@ def test_unparseable_gate_fallback(temporal_inputs, contents) -> None:
     target = paths.cache_dir("gate") / "gate_params.json"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(contents, encoding="utf-8")
-    stats = run_stage("fixture", bucket="day")
+    stats = run_stage("fixture", bucket="day", artifact=target, write=False)
     assert stats["gate_source"] == "untrained_default"
     assert any("FALLBACK: temporal gate:" in entry and "untrained, EMA-equivalent" in entry
                and "gate_params.json" in entry for entry in stats["fallbacks"])
@@ -1010,10 +1039,10 @@ def test_temporal_cli(temporal_inputs) -> None:
          "--at", "2026-10-15"], capture_output=True, text=True, check=True,
     )
     assert "n_buckets=5" in result.stdout and "bucket_seconds=86400" in result.stdout
-    assert "median_N=14" in result.stdout and "gate_source=untrained_default" in result.stdout
+    assert "median_N=14" in result.stdout and "gate_source=ema_baseline" in result.stdout
     assert "emerging=" in result.stdout and "fallbacks=" in result.stdout
     assert "2026-10-15" in result.stdout and "flagged" in result.stdout
-    assert "FALLBACK: temporal gate:" in result.stdout
+    assert "FALLBACK: temporal gate:" not in result.stdout
 
 
 def test_temporal_cli_prints_non_ascii(temporal_inputs) -> None:
@@ -1076,9 +1105,12 @@ def test_stage_diagnostics_and_nonwriting_artifact(temporal_inputs):
 
     records, themes, directory = temporal_inputs
     legacy = GateParams(b=10, head=HeadParams(c=1))
-    io.write_json_atomic(paths.cache_dir("gate") / "gate_params.json", legacy.to_dict())
-    stats = run_stage("fixture", bucket="day")
+    target = paths.cache_dir("gate") / "gate_params.json"
+    io.write_json_atomic(target, legacy.to_dict())
+    run_stage("fixture", bucket="day")
     original = (directory / "temporal.json").read_bytes()
+    stats = run_stage("fixture", bucket="day", artifact=target, write=False)
+    assert stats["gate_source"] == "trained" and stats["gate_params"] == legacy.to_dict()
     buckets = bucketise(themes, records, "app_store", Settings(), "day")
     output = detect(buckets.n, buckets.N, legacy)
     z = np.abs((head_features(output, buckets.n, buckets.N) - legacy.head.mu) / legacy.head.sigma)
@@ -1097,3 +1129,27 @@ def test_stage_diagnostics_and_nonwriting_artifact(temporal_inputs):
     assert (directory / "temporal.json").read_bytes() == original
     with pytest.raises(ValueError, match="diagnostic only"):
         run_stage("fixture", artifact=alternative)
+
+
+def test_default_ema_is_exact_and_never_loads_or_checks_a_gate(temporal_inputs, monkeypatch):
+    from unwrapathon.temporal import stage
+
+    monkeypatch.setattr(paths, "cache_dir", lambda *_: pytest.fail("default must not read a gate"))
+    monkeypatch.setattr(stage, "_range_check", lambda *_: pytest.fail("diagnostic only"))
+    monkeypatch.setattr(stage, "detect", lambda *_: pytest.fail("default must use exact EMA"))
+    monkeypatch.setattr(stage, "load_readout", lambda _, themes, *_args:
+                        ({theme.theme_id: None for theme in themes}, {}))
+    stats = stage.run_stage("fixture")
+    assert stats["fallbacks"] == []
+    params, source, trained = stage._load_params(Settings())
+    assert params.w == (0,) * 5 and params.head is None
+    assert params.b == np.log(.88 / .12) and source == "ema_baseline" and trained is None
+    n = np.array([[0, 5, 20, 20, 0, 0], [10, 0, 0, 0, 0, 0]])
+    N = np.array([100, 100, 100, 100, 0, 100])
+    expected, out = run_ema(n, N), stage.detect_default(n, N)
+    for name in ("x", "a", "s", "e"):
+        assert_array_equal(getattr(out, name), getattr(expected, name))
+    assert_array_equal(out.a, .88)
+    assert_array_equal(out.emerging, emerging_flags(expected.e, n))
+    assert_array_equal(out.fading, fading_flags(expected.s))
+    assert np.isnan(out.p).all()

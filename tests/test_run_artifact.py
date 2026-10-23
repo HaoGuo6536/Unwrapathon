@@ -150,9 +150,48 @@ def test_fixture_regenerates_identically(dataset, tmp_path):
         payload.pop("generated_at")
         for key in ("commit", "commit_dirty"):
             payload["meta"].pop(key)
-        # New optional provenance is absent in the legacy fixture.
+        # New optional provenance is absent in the legacy fixture (its temporal.json has no hash).
         assert payload["meta"].pop("embedding_sha256", None) is None
+        for key in ("gate_params", "detector", "policy", "settings_sha256"):
+            assert payload["meta"].pop(key, None) is None
     assert generated == stored
+
+
+def test_policy_and_canonical_settings_hash_round_trip(dataset):
+    import hashlib
+    from dataclasses import asdict, replace
+
+    from unwrapathon.config import Settings
+    from unwrapathon.report.stage import run_stage
+    from unwrapathon.temporal.stage import run_stage as temporal_stage
+
+    settings = Settings(readout_lambda=.7)
+    temporal_stage("fixture", settings)
+    temporal = json.loads((dataset / "temporal.json").read_text(encoding="utf-8"))["meta"]
+    run_stage("fixture", settings)
+    run = artifact.RunArtifact.model_validate_json((dataset / "run.json").read_text(encoding="utf-8"))
+    assert run.meta.gate_source == "ema_baseline"
+    for key in ("gate_params", "detector", "policy", "settings_sha256"):
+        assert getattr(run.meta, key) == temporal[key]
+    policy = run.meta.policy
+    assert (policy["candidate"], policy["bucket_rule"], policy["alpha"]) == ("A1", "daily", .12)
+    assert (policy["bars_passed"], policy["bars_total"]) == (11, 12)
+    assert policy["known_failure"] == {"dataset": "spotify_90d", "bar": "T4", "blip_fpr": .2,
+                                       "maximum_blip_fpr": .1}
+    canonical = json.dumps({"settings": asdict(settings), "temporal_policy": policy},
+                           sort_keys=True, separators=(",", ":"), allow_nan=False)
+    assert run.meta.settings_sha256 == hashlib.sha256(canonical.encode()).hexdigest()
+    assert artifact.build_run("fixture", settings=settings, timings={"report": 123}).meta.settings_sha256 == run.meta.settings_sha256
+    # run.json copies the temporal stage's hash; a report run under other settings says so.
+    changed = artifact.build_run("fixture", settings=replace(settings, emerging_min_n=6))
+    assert changed.meta.settings_sha256 == run.meta.settings_sha256
+    assert any(f.startswith("FALLBACK: settings:") for f in changed.meta.fallbacks)
+    assert not any(f.startswith("FALLBACK: settings:") for f in run.meta.fallbacks)
+    assert artifact.settings_sha256(replace(settings, emerging_min_n=6), policy) != run.meta.settings_sha256
+    assert artifact.settings_sha256(settings, dict(reversed(list(policy.items())))) == run.meta.settings_sha256
+    reordered = replace(settings, bucket_days=dict(reversed(list(settings.bucket_days.items()))))
+    assert artifact.settings_sha256(reordered, policy) == run.meta.settings_sha256
+    assert artifact.settings_sha256(settings, {**policy, "selection_rule": "changed"}) != run.meta.settings_sha256
 
 
 def test_build_run_merges_stage_outputs(dataset):

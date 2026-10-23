@@ -252,9 +252,8 @@ def real_checks():
                 labels[row["theme_id"]] = row["label"]["label"]
         results[dataset] = {"inputs": inputs, "artifacts": {}}
         for name, artifact in artifacts.items():
-            stats = run_stage(dataset, bucket="day", at=date(2026, 10, 16),
-                              artifact=None if name == "legacy" else artifact,
-                              write=False)
+            # The default is A1's EMA since PLAN-016, so the legacy gate is loaded explicitly too.
+            stats = run_stage(dataset, bucket="day", at=date(2026, 10, 16), artifact=artifact, write=False)
             if stats["gate_source"] != "trained":
                 raise RuntimeError("requested artifact was not loaded")
             flags = stats["top_level_flag_days"]
@@ -308,7 +307,7 @@ def real_checks():
     io.write_json_atomic(CACHE / "real_checks.json", {"results": results, "provenance": provenance(),
         "artifact_hashes": hashes, "centroid_sha256": sha256(CACHE / "centroid_series.npz"),
         "centroid_schema": {key: list(value.shape) for key, value in combined.items()}})
-    print("DEPLOYMENT unchanged: legacy only; v3 evaluated in memory. Pre-rebuild old embeddings.")
+    print("DEPLOYMENT unchanged: A1 EMA (PLAN-016); legacy and v3 evaluated in memory. Pre-rebuild old embeddings.")
 
 
 def main(argv=None):

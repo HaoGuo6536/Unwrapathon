@@ -441,9 +441,9 @@ def test_topic_with_state_keeps_strength_sparkline(ui, run, monkeypatch):
     monkeypatch.setattr(app.st, "line_chart", lambda data, **_: charts.append(data))
     page.run()
     assert not page.exception
-    assert charts == [{"daily share (%)": [10.0, 20.0], "gated memory (%)": [1.0, 3.0]}]
+    assert charts == [{"daily share (%)": [10.0, 20.0], "smoothed share (%)": [1.0, 3.0]}]
     assert any(item.value == "Observed share: 15.0% of reviews · last 2 days "
-               "(3 reviews · gated memory 3.0%)" for item in page.text)
+               "(3 reviews · smoothed 3.0%)" for item in page.text)
     assert not any(item.value == "Records per bucket (all member themes)" for item in page.text)
 
 
@@ -452,15 +452,29 @@ def test_topic_with_state_keeps_strength_sparkline(ui, run, monkeypatch):
     ({"bucket_seconds": 86400, "n": [0, 1, 2, 0, 1, 1, 0, 1, 0], "s": [0.0] * 9,
       "x": [0.0, 0.1, 0.2, 0.0, 0.1, 0.1, 0.0, 0.1, 0.0]},
      {"fallbacks": ["FALLBACK: temporal gate: memory frozen in 70.4% of theme-buckets"]},
-     ("7.1% of reviews · last 7 days (5 reviews · gated memory 0.0%)",
-      ("Gated memory frozen in 70.4% of theme-days at this review volume, so the line "
-       "under-reads. Read the daily share."))),
+     "7.1% of reviews · last 7 days (5 reviews · smoothed 0.0%)"),
     ({"bucket_seconds": 604800, "n": [1], "s": [0.00001], "x": [0.00002]}, {"fallbacks": []},
-     ("<0.1% of reviews · last 1 bucket (1 review · gated memory <0.1%)", None)),
+     "<0.1% of reviews · last 1 bucket (1 review · smoothed <0.1%)"),
     ({"s": [0.2]}, {}, None),
 ])
 def test_share_text(state, meta, expected):
     assert app.share_text(state, meta) == expected
+
+
+def test_smoothed_share_fallback_chart(ui, run, monkeypatch):
+    page, _ = ui
+    topic = copy.deepcopy(run["topics"][0])
+    topic.update(state={**run["themes"][0]["state"], "x": []}, theme_ids=[])
+    run["topics"] = [topic]
+    for theme in run["themes"]:
+        theme["state"]["emerging"] = False
+    charts = []
+    monkeypatch.setattr(app.st, "line_chart", lambda data, **_: charts.append(data))
+    page.run()
+    assert not page.exception
+    assert charts == [{"smoothed share (%)": [1.0, 3.0]}]
+    assert any(item.value == "Smoothed share over time" for item in page.text)
+    assert any(item.value == "3.0% smoothed share · latest" for item in page.text)
 
 
 def test_stripped_unlabelled_history_and_empty_emerging(ui, run):

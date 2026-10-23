@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { bucketDates, frozenGate, percent, recentShare } from '../src/api/share'
+import { bucketDates, bucketUnit, percent, recentShare } from '../src/api/share'
 import type { RunArtifact, TemporalState } from '../src/api/types'
 import { InsightCard } from '../src/components/InsightCard'
+import Shell from '../src/pages/Shell'
 
 const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8')) as RunArtifact
 const FROZEN = 'FALLBACK: temporal gate: memory frozen in 70.4% of theme-buckets'
@@ -24,10 +25,10 @@ describe('share helpers', () => {
     expect(recentShare({ ...frozenState(), x: [.2, .4], n: undefined })).toEqual({ share: expect.closeTo(.3, 10), reviews: null, buckets: 2 })
     expect(recentShare({ ...frozenState(), x: undefined })).toBeNull()
   })
-  it('reads the frozen-memory percentage only from that FALLBACK', () => {
-    expect(frozenGate({ ...run.meta, fallbacks: ['FALLBACK: other: memory frozen in 9% of theme-buckets', FROZEN] })).toBe('70.4%')
-    expect(frozenGate(run.meta)).toBeNull()
-    expect(frozenGate(null)).toBeNull()
+  it('keeps daily and non-daily bucket labels explicit', () => {
+    expect(bucketUnit(86400)).toBe('day')
+    expect(bucketUnit(604800)).toBe('bucket')
+    expect(bucketUnit(null)).toBe('bucket')
   })
   it('labels the first and last bucket in UTC', () => {
     expect(bucketDates(1784851200, 86400, 92)).toEqual(['Jul 24', 'Oct 23'])
@@ -37,12 +38,14 @@ describe('share helpers', () => {
 })
 
 describe('share chart on a card', () => {
-  it('headlines the observed share and explains a frozen memory line', () => {
+  it('headlines observed share and labels the EMA line without a frozen note', () => {
     const { container } = render(<InsightCard insight={{ ...run.themes[0], state: frozenState() }} meta={{ ...run.meta, fallbacks: [FROZEN] }} />)
     expect(container.querySelector('.history-latest strong')?.textContent).toBe('7.1%')
-    expect(container.querySelector('.history-latest')?.textContent).toContain('of reviews · last 7 days5 reviews · memory 0.0%')
-    expect(screen.getByText('Gated memory frozen in 70.4% of theme-days at this review volume, so the line under-reads. Read the bars.')).toBeTruthy()
-    expect(screen.getByRole('img', { name: /^Share of reviews per day over 9 buckets: .*latest share = 0\.0%; latest memory = 0\.0%; zero-based y axis from 0 to 20\.0%/ })).toBeTruthy()
+    expect(container.querySelector('.history-latest')?.textContent).toContain('of reviews · last 7 days5 reviews · smoothed 0.0%')
+    expect(screen.getByText('daily share')).toBeTruthy()
+    expect(screen.getByText('smoothed share (EMA)')).toBeTruthy()
+    expect(container.querySelector('.history-note')).toBeNull()
+    expect(screen.getByRole('img', { name: /^Share of reviews per day over 9 buckets: .*the line is the smoothed share \(EMA\); latest share = 0\.0%; latest smoothed share = 0\.0%; zero-based y axis from 0 to 20\.0%/ })).toBeTruthy()
     expect(container.querySelectorAll('rect.sparkline-bar')).toHaveLength(5)
     expect(container.querySelector('polyline')?.getAttribute('points')?.split(' ').every((point) => point.endsWith(',46'))).toBe(true)
     expect([...container.querySelectorAll('.sparkline-scale span')].map((item) => item.textContent)).toEqual(['20.0%', '0.0%'])
@@ -53,12 +56,25 @@ describe('share chart on a card', () => {
     render(<InsightCard insight={{ ...run.themes[0], state: frozenState() }} meta={run.meta} />)
     expect(screen.queryByText(/Gated memory frozen/)).toBeNull()
   })
-  it('falls back to the gated memory as a percentage when the server sends no shares', () => {
+  it('falls back to smoothed share as a percentage when the server sends no shares', () => {
     const state = { ...structuredClone(run.themes[0].state!), x: undefined, n: undefined }
     const { container } = render(<InsightCard insight={{ ...run.themes[0], state }} meta={{ ...run.meta, fallbacks: [FROZEN] }} />)
-    expect(container.querySelector('.history-latest')?.textContent).toBe('3.0%gated memory · latest')
-    expect(screen.getByText('Gated memory over time')).toBeTruthy()
+    expect(container.querySelector('.history-latest')?.textContent).toBe('3.0%smoothed share · latest')
+    expect(screen.getByText('Smoothed share over time')).toBeTruthy()
     expect(container.querySelector('rect.sparkline-bar')).toBeNull()
     expect(screen.queryByText(/Read the bars/)).toBeNull()
   })
+})
+
+it.each([
+  ['ema_baseline', { alpha: 0.12 }, 'Smoothing: EMA (α 0.12)'],
+  ['ema_baseline', null, 'Smoothing: EMA'],
+  ['trained', null, 'Gate: trained'],
+])('shows the deployment footer for %s (policy %j)', async (source, policy, text) => {
+  const meta = { ...run.meta, dataset: run.dataset, gate_source: source, policy }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+    url === '/topics' ? { meta, topics: run.topics } : { meta, themes: run.themes },
+  ), { status: 200 })))
+  render(<Shell />)
+  expect(await screen.findByText((_, element) => element?.tagName === 'P' && !!element.textContent?.includes(text))).toBeTruthy()
 })

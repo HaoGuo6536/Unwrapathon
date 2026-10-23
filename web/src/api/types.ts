@@ -69,6 +69,8 @@ export interface RunMeta {
   commit: string; commit_dirty: boolean | null; embedding_model: string | null
   embedding_sha256?: string | null
   round0_path: string | null; hdbscan_impl: string | null; gate_source: string | null
+  gate_params?: Record<string, unknown> | null; detector?: string | null
+  policy?: Record<string, unknown> | null; settings_sha256?: string | null
   label_models_served: string[] | null; bucket_seconds: number | null
   bucket_origin: number | null; latest_bucket: number | null
   counts: Counts; timings_s: Timings; fallbacks: string[]; trust_label: string

@@ -193,7 +193,6 @@ main { outline: none; }
 .legend-line::before { width: 12px; vertical-align: 3px; border-top: 2px solid var(--text-2); }
 .is-muted .legend-bars::before { background: var(--series-muted); }
 .history-sub { display: block; }
-.history-note { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: var(--text-xs); color: var(--muted); }
 .confidence { font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--space-2); }
 .confidence strong { color: var(--text-2); }
 

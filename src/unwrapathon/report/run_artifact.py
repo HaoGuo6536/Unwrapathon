@@ -9,6 +9,7 @@ from typing import Literal
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from unwrapathon.config import Settings, settings_sha256
 from unwrapathon.contracts import (
     EvidenceRecord,
     SourceType,
@@ -61,6 +62,10 @@ class RunMeta(BaseModel):
     round0_path: str | None
     hdbscan_impl: str | None
     gate_source: str | None
+    gate_params: dict | None = None
+    detector: str | None = None
+    policy: dict | None = None
+    settings_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     label_models_served: list[str] | None
     bucket_seconds: int | None
     bucket_origin: float | None
@@ -214,7 +219,8 @@ def _embeddings(directory: Path) -> dict[str, np.ndarray]:
     return dict(zip(ids, matrix, strict=True))
 
 
-def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -> RunArtifact:
+def build_run(dataset: str, *, timings: dict[str, float | None] | None = None,
+              settings: Settings | None = None) -> RunArtifact:
     directory = processed_dir(dataset)
     for name in ("themes.jsonl", "records.jsonl"):
         if not (directory / name).is_file():
@@ -285,6 +291,12 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
                                         for message in stats.get("fallbacks", [])))
     fallback_union.extend(verification_fallbacks)
     temporal_meta = temporal.get("meta", {})
+    # The run records the hash the temporal stage ran under; it never recomputes one.
+    temporal_hash = temporal_meta.get("settings_sha256")
+    if temporal_hash is not None and temporal_hash != settings_sha256(
+            settings if settings is not None else Settings(), temporal_meta.get("policy")):
+        fallback_union.append("FALLBACK: settings: the report stage's settings differ from the temporal "
+                              "stage's; run.json keeps temporal.json's settings_sha256")
     group_stats = _optional(directory / "group_stats.json")
     fallback_union.extend(message for message in group_stats.get("fallbacks", [])
                           if message not in fallback_union)
@@ -297,6 +309,9 @@ def build_run(dataset: str, *, timings: dict[str, float | None] | None = None) -
         embedding_sha256=source_hash,
         round0_path=clustering.get("round0_path"), hdbscan_impl=clustering.get("hdbscan_impl"),
         gate_source=temporal_meta.get("gate_source"),
+        gate_params=temporal_meta.get("gate_params"), detector=temporal_meta.get("detector"),
+        policy=temporal_meta.get("policy"),
+        settings_sha256=temporal_hash,
         label_models_served=(sorted(set(label.get("models_served", {}))
                                     | set(group_stats.get("models_served", {})))
                              if "models_served" in label or "models_served" in group_stats else None),

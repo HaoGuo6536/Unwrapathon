@@ -12,6 +12,6 @@ def run_stage(dataset: str, settings: Settings | None = None, *,
     The runner records this build/write's duration in pipeline_timings.json after
     publication; the next report can include it without rewriting run.json.
     """
-    run = build_run(dataset, timings=timings)
+    run = build_run(dataset, timings=timings, settings=settings)
     write_run(run, processed_dir(dataset) / "run.json")
     return {"themes": run.meta.counts.themes, "fallbacks": run.meta.fallbacks}

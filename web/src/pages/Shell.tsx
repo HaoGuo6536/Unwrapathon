@@ -23,6 +23,7 @@ export default function Shell() {
   const result = useResource(getThemes)
   const meta = result.data?.meta ?? null
   const dataset = meta?.dataset
+  const alpha = meta?.policy?.alpha
   useEffect(() => {
     const navigate = () => { setRoute(readRoute()); window.scrollTo(0, 0) }
     window.addEventListener('hashchange', navigate)
@@ -56,7 +57,7 @@ export default function Shell() {
     </main>
     <footer>
       <p><strong>UI: React</strong> · Mechanical citation checks, not model claims.</p>
-      <p>Embedding model: {meta?.embedding_model ?? 'unavailable'} · Label models: {meta?.label_models_served?.join(', ') || 'unavailable'} · Gate: {meta?.gate_source ?? 'unavailable'}</p>
+      <p>Embedding model: {meta?.embedding_model ?? 'unavailable'} · Label models: {meta?.label_models_served?.join(', ') || 'unavailable'} · {meta?.gate_source === 'ema_baseline' ? `Smoothing: EMA${typeof alpha === 'number' ? ` (α ${alpha})` : ''}` : `Gate: ${meta?.gate_source ?? 'unavailable'}`}</p>
       <p>Fallbacks:</p>
       {fallbacks.length ? <ul className="fallback-list">{fallbacks.map((item) => <li key={item}>{item}</li>)}</ul> : <p>{meta ? 'None' : 'Metadata unavailable'}</p>}
     </footer>

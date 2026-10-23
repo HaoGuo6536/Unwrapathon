@@ -1,6 +1,7 @@
 """Offline real-data temporal stage; diagnostics never alter detector decisions."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from time import perf_counter
@@ -10,10 +11,11 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from unwrapathon import io, paths
-from unwrapathon.config import Settings
+from unwrapathon.config import Settings, settings_sha256
 from unwrapathon.contracts import EvidenceRecord, TemporalState, Theme
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
+from unwrapathon.temporal.baselines import run_ema
 from unwrapathon.temporal.buckets import Buckets, bucketise
 from unwrapathon.temporal.detector import (
     SCALE_FREE_NAMES,
@@ -27,14 +29,37 @@ from unwrapathon.temporal.drift_readout import load_readout
 from unwrapathon.temporal.drift_rule import DriftRule
 from unwrapathon.temporal.gate import GateParams, run_gate
 from unwrapathon.temporal.readout import emerging_list, rank_scores
+from unwrapathon.temporal.signals import emerging_flags, fading_flags
 
 logger = get_logger(__name__)
 FEATURE_NAMES = ["x", "previous_s", "e", "log1p_N", "gap"]
 
 
+def temporal_policy(settings: Settings, bucket_seconds: int) -> dict[str, Any]:
+    # The bucket is recorded as run, so a non-daily run never claims (or hashes as) A1/daily.
+    rule = "daily" if bucket_seconds == 86400 else f"{bucket_seconds}s"
+    return {"candidate": "A1", "bucket_rule": rule, "bucket_seconds": bucket_seconds, "alpha": settings.ema_alpha,
+            "selection_rule": "PLAN-016 rule 5",
+            "protocol_sha256": "b84086eb532934b8eda48fca65f902fc8f77a2d3223d1d522ddc2d985d692d69",
+            "bars_passed": 11, "bars_total": 12,
+            "known_failure": {"dataset": "spotify_90d", "bar": "T4", "blip_fpr": 0.20,
+                              "maximum_blip_fpr": 0.10}}
+
+
+def detect_default(n: ArrayLike, N: ArrayLike, settings: Settings | None = None) -> DetectorOutput:
+    """A1: exact EMA retention, with the unchanged literal Emerging/Fading rules."""
+    settings = settings if settings is not None else Settings()
+    # sigmoid(log((1-alpha)/alpha)) rounds differently: use the exact recurrence.
+    series = run_ema(n, N, settings)
+    return DetectorOutput(series.x, series.s, series.a, series.e,
+                          np.full_like(series.x, np.nan), emerging_flags(series.e, n, settings),
+                          fading_flags(series.s, settings))
+
+
 def _load_params(settings: Settings, artifact: Path | None = None) -> tuple[GateParams, str, int | None]:
-    # No automatic deployment: the default remains the historical artifact path.
-    target = artifact if artifact is not None else paths.cache_dir("gate") / "gate_params.json"
+    if artifact is None:
+        return GateParams(b=float(np.log((1 - settings.ema_alpha) / settings.ema_alpha))), "ema_baseline", None
+    target = artifact  # Legacy/learned gates are explicit, non-writing diagnostics only.
     try:
         payload = json.loads(target.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
@@ -118,15 +143,23 @@ def group_states(
     """Detect union counts on the temporal grid, ranking all groups as peers.
 
     A temporal.json meta snapshot pins the exact parameters the themes used;
-    standalone callers load the currently deployed artifact through _load_params.
+    standalone callers use A1; old pinned gate snapshots retain their parameters.
     """
     settings = settings if settings is not None else Settings()
-    params = (load_detector_params(deployment["gate_params"]) if deployment is not None
-              else _load_params(settings)[0])
+    if deployment is None:
+        params, source, _ = _load_params(settings)
+    else:
+        params = load_detector_params(deployment["gate_params"])
+        source = deployment.get("gate_source")
     n = np.asarray(n)
     if n.ndim == 2 and n.shape[0] == 0:
         return []
-    out = detect(n, N, params, settings)
+    # Pin alpha too: a report/group rerun must not silently use another setting.
+    if source == "ema_baseline":
+        alpha = (deployment.get("policy") or {}).get("alpha", settings.ema_alpha) if deployment else settings.ema_alpha
+        out = detect_default(n, N, replace(settings, ema_alpha=alpha))
+    else:
+        out = detect(n, N, params, settings)
     return _build_states(n, out, bucket_seconds, origin, list(range(len(n))), settings)
 
 
@@ -144,7 +177,7 @@ def run_stage(
     at: date | None = None, *, artifact: Path | None = None, write: bool = True,
     drift_rule: DriftRule | None = None,
 ) -> dict[str, Any]:
-    """Write legacy deployment; alternate artifacts require explicit non-writing mode."""
+    """Deploy A1; legacy/alternate artifacts require explicit non-writing mode."""
     if artifact is not None and write:
         raise ValueError("alternate artifacts are diagnostic only; use write=False")
     started = perf_counter()
@@ -165,11 +198,15 @@ def run_stage(
             raise ValueError(f"--at {at.isoformat()} is outside the available buckets")
     params, gate_source, trained_days = (_load_params(settings) if artifact is None
                                         else _load_params(settings, artifact))
-    out = detect(buckets.n, buckets.N, params, settings)
-    feature_range = _range_check(buckets, params, settings)
+    out = (detect_default(buckets.n, buckets.N, settings) if artifact is None
+           else detect(buckets.n, buckets.N, params, settings))
+    feature_range = _range_check(buckets, params, settings) if artifact is not None else None
     retention = float(np.mean(out.a > 0.99))
-    if retention > 0.5:
+    if artifact is not None and retention > 0.5:
         log_fallback(logger, "temporal gate", f"memory frozen in {retention:.1%} of theme-buckets")
+    if artifact is None and buckets.bucket_seconds != 86400:
+        log_fallback(logger, "temporal policy", "buckets are not daily, so this run is not PLAN-016's "
+                                                "A1/daily selection")
     top = [i for i, theme in enumerate(themes) if theme.parent_theme_id is None]
     latest = buckets.latest_bucket
     countable_ts = [record.timestamp_source for record in records if is_countable(record)]
@@ -188,6 +225,7 @@ def run_stage(
         "n_buckets": len(buckets.N), "latest_bucket": latest, "N": buckets.N.tolist(),
         "gate_source": gate_source, "gate_params": params.to_dict(),
         "detector": "gate+head" if params.head is not None else "literal",
+        "policy": temporal_policy(settings, buckets.bucket_seconds) if artifact is None else None,
         "gate_trained_bucket_days": trained_days,
         "bucket_matches_training": None if trained_days is None
         else trained_days * 86400 == buckets.bucket_seconds,
@@ -198,6 +236,7 @@ def run_stage(
         "feature_range": feature_range, "retention_gt_0.99_fraction": retention,
         "out_of_range_fraction": None if feature_range is None
         else feature_range["any_feature_fraction"],
+        "out_of_range_note": "not applicable: no learned head" if feature_range is None else None,
         "top_level_flag_days": {
             themes[i].theme_id: {
                 "count": int(out.emerging[i].sum()),
@@ -212,6 +251,7 @@ def run_stage(
         "emerging": emerging_list([themes[i].theme_id for i in top],
                                   out.emerging[top, latest], out.e[top, latest]),
     }
+    meta["settings_sha256"] = settings_sha256(settings, meta["policy"])
     if at is not None:
         meta["at"] = _at_readout(at, at_bucket, themes, records, buckets, out, top)
     meta["seconds"] = perf_counter() - started

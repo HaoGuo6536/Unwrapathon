@@ -307,7 +307,7 @@ def test_stage_is_additive_and_scalar_states_byte_identical(inputs, monkeypatch)
         for row in payload["themes"].values():
             del row["drift"]
     assert json.dumps(after).encode() == json.dumps(before).encode()
-    assert after["meta"]["gate_source"] == "untrained_default"
+    assert after["meta"]["gate_source"] == "ema_baseline"  # PLAN-016 A1 default
     # The integration, not only the loader, preserves scalar states on missing inputs.
     (directory / "block_ids.txt").unlink()
     stage.run_stage("toy")

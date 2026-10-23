@@ -66,10 +66,8 @@ def badge_text(state: dict | None) -> list[str]:
     return badges
 
 
-# Mirrors web/src/api/share.ts: the headline is the observed share, not the gated memory s,
-# which freezes at low volume (owner decision 2026-10-22).
+# Mirrors web/src/api/share.ts: observed share headline, smoothed share (EMA) line.
 RECENT_BUCKETS = 7
-FROZEN = re.compile(r"^FALLBACK: temporal gate: memory frozen in ([\d.]+%) of theme-buckets")
 
 
 def percent(value: float) -> str:
@@ -78,8 +76,8 @@ def percent(value: float) -> str:
     return f"{value * 100:.1f}%"
 
 
-def share_text(state: dict, meta: dict) -> tuple[str, str | None] | None:
-    """Headline for the share chart and the frozen-gate note; None without daily shares."""
+def share_text(state: dict, meta: dict) -> str | None:
+    """Headline for the share chart; None without daily shares."""
     x, s = state.get("x"), state.get("s") or []
     if not x:
         return None
@@ -87,12 +85,8 @@ def share_text(state: dict, meta: dict) -> tuple[str, str | None] | None:
     recent = x[-RECENT_BUCKETS:]
     reviews = sum((state.get("n") or [])[-RECENT_BUCKETS:])
     count = f"{reviews:,} {'review' if reviews == 1 else 'reviews'} · " if state.get("n") else ""
-    headline = (f"{percent(sum(recent) / len(recent))} of reviews · last {len(recent)} {unit}"
-                f"{'' if len(recent) == 1 else 's'} ({count}gated memory {percent(s[-1]) if s else 'n/a'})")
-    frozen = next((m.group(1) for m in map(FROZEN.match, meta.get("fallbacks") or []) if m), None)
-    note = (f"Gated memory frozen in {frozen} of theme-{unit}s at this review volume, so the line "
-            "under-reads. Read the daily share.") if frozen else None
-    return headline, note
+    return (f"{percent(sum(recent) / len(recent))} of reviews · last {len(recent)} {unit}"
+            f"{'' if len(recent) == 1 else 's'} ({count}smoothed {percent(s[-1]) if s else 'n/a'})")
 
 
 def fallback_list(meta: dict, topics_unavailable: bool) -> list[str]:
@@ -302,16 +296,15 @@ def render_card(card: dict, meta: dict, api: ApiClient, key: str, *, detail=Fals
             plain(shifting_text(card["drift"], meta), muted)
         share = share_text(state, meta) if state.get("s") else None
         if share:
-            headline, note = share
-            plain("Observed share: " + headline, muted)
+            plain("Observed share: " + share, muted)
             st.line_chart({"daily share (%)": [value * 100 for value in state["x"]],
-                           "gated memory (%)": [value * 100 for value in state["s"]]},
+                           "smoothed share (%)": [value * 100 for value in state["s"]]},
                           x_label="bucket", y_label="% of reviews")
-            if note:
-                plain(note, muted)
         elif state.get("s"):
-            plain("Gated memory over time (share of reviews, 0-1)", muted)
-            st.line_chart(state["s"])
+            plain("Smoothed share over time", muted)
+            plain(f"{percent(state['s'][-1])} smoothed share · latest", muted)
+            st.line_chart({"smoothed share (%)": [value * 100 for value in state["s"]]},
+                          x_label="bucket", y_label="% of reviews")
         elif card.get("topic_id") and card.get("state") is None:
             latest = meta.get("latest_bucket")
             counts = card.get("bucket_counts")

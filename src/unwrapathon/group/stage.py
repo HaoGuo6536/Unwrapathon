@@ -88,7 +88,7 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
         if "gate_params" not in grid:
             # Older snapshots may lack params, but use the same deployment loader.
             params, state_source, _ = _load_params(settings)
-            deployment = {"gate_params": params.to_dict()}
+            deployment = {"gate_params": params.to_dict(), "gate_source": state_source}
         else:
             deployment = grid
             state_source = grid["gate_source"]
