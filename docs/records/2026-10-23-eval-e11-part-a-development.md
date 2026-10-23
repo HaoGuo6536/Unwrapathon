@@ -662,4 +662,467 @@ Limits/deviations:
 - No E11 confirmation, no all-bars pass, no approved step-3 deployment, and no
   independent review are claimed.
 
+## Attempt 3 (after the generator fix)
+
+### Outcome and scope
+
+Completed: all 24 deciding rows, six fresh A2 fits, eight Deviation-1 sensitivity
+rows and 24 Deviation-3 pooled rows. The frozen rule selects **A1/daily, 11/12
+bars**, not an all-dataset pass. Spotify 90d still fails seed-2 T4: one false blip
+out of five (0.20 > 0.10). No thresholds, exclusions, metrics or selection rule
+were changed. No further repository-code-change blocker was encountered.
+
+These are development numbers only. E11 is scored only on Monster Hunter Wilds
+and YouTube, with the owner's B1 topic review. Neither confirmatory dataset was
+read, pulled, built or scored. This task does not implement or deploy step 3.
+Earlier attempt-1/2 text remains historical; neither failed generation was edited.
+
+Attempt-3 RUN: `C:/Users/Hao Guo/.claude/delegations/unwrap2-p016a-astra-3/`.
+All paths below are relative to this RUN unless otherwise stated.
+
+### Successor freeze and provenance
+
+Measured HEAD: `1ac6302f412c22976c4062cd7e02330133c04e68`.
+Protocol SHA-256: `b84086eb532934b8eda48fca65f902fc8f77a2d3223d1d522ddc2d985d692d69`.
+Verified predecessor: `d07d5e774170af60f2415e615e5c4d728667987101de18bdd66b9a9a96f87c96`.
+Freeze time: `2026-10-23T07:54:18.422478+00:00`.
+
+Every attempt-2 protocol field/value is copied exactly and asserted unchanged.
+One `attempt_3` object adds only the predecessor hash, the `31adf6c` code reference
+and Deviation 3's reported-only seeds 2–21. Nesting preserves attempt 2's own
+predecessor hash and `b618119` reference instead of replacing historical fields.
+`provenance.json`, hash-pinned by `protocol.sha256.json`, identifies the actual
+scripts, sources, environment and checks; inherited timestamps/source hashes
+remain historical. Candidate/bucket/bar/selection text still matches PLAN-016
+verbatim. Deviation 1's definition is inherited without alteration.
+
+Only `temporal/profile.py` and `temporal/synthetic.py` differ from attempt 2's
+measured repository sources. Their normalized text equals commit
+`31adf6caff43fa622212b1b4d4da2d931fd814c9`. All 13 authorized input hashes are
+unchanged. Both copied helpers are byte-identical to attempt 2; no helper or
+repository function was patched. Six inherited fixture checks, two attempt-2
+checks and three new checks passed before freezing. New checks cover zero-rate
+labels, positive rate against zero base, and count-pooling rather than averaging.
+
+| Script | SHA-256 |
+|---|---|
+| attempt2.py | d8a0ee99d94869df2e41f9f1fb7c18645af8178a926895b401e62ba729001073 |
+| attempt3.py | fe477b080d015fcc87ba66b7fd9759287fb057de97169126259174b0d86751a8 |
+| measure_part_a.py | e781f41c7825ef91fab02bffca3f533f75dcf1ae90c79db9ba364c0763406f47 |
+| scripts/train_gate.py (read-only specification) | 52448184018f5300b3e9f017f97538478779324c28b3b83329926662ae3561db |
+| post_score/report.py (saved-evidence rendering only) | 203bc1f49ab1c5a5ecab5ca2e8ae36ced05eb14f89d0f7006b3f2efd2d0cb420 |
+
+The report script was authored after scoring, hashed before execution, and
+only renders saved results; it does not generate panels, fit or score. Frozen
+scientific scripts were not edited. `evidence.sha256.json` pins the saved arrays,
+profiles, artifacts and per-panel outputs for later independent review.
+
+### Pre-score checks: sanity, profiles and every generated panel
+
+A0's entire `sanity.json` equals attempts 1 and 2 exactly, including every
+feature-range field. Counts, grid and parameters match the stored snapshots;
+`x/a/s/e` and scalar diagnostics use the unchanged 1e-12 stored-output tolerance.
+All original rounding-tolerance checks also pass.
+
+| Dataset | Frozen % | Range % | n >= 5 % | Median daily N | Parity |
+|---|---|---|---|---|---|
+| spotify_6w | 45.00314268 | 9.11376493 | 69.03304774 | 384 | EXACT to both |
+| spotify_90d | 52.02380952 | 5.95238095 | 72.92397661 | 409 | EXACT to both |
+| steam_1145360 | 70.44082126 | 100.00000000 | 0.33733133 | 14 | EXACT to both |
+
+Both Spotify profiles equal attempt 2 field by field (serialized and dataclass
+fields, including the default `rank_statistic=median`), with unchanged content
+hashes. Hades is newly fitted, uses `rank_statistic=pooled`, has positive shares
+at every rank, and retains dispersion 0 / `dispersion_estimated=False` with both
+Poisson-floor values zero.
+
+| Profile | Content hash | Rank statistic |
+|---|---|---|
+| spotify_6w | 2d0a96a2fc38c2f40a183fdf983a5a85d2327aaa9db83cbc95ac5652ac4c17a4 | median |
+| spotify_90d | 85742556d7cecb38f9170661b5fe348641a6f12b3b24cb21d622a931573d8ddb | median |
+| steam_1145360 | 82e7323080827f2156711baf7c39349420638238d01881bab80ae187f102f8fc | pooled |
+
+Adaptive days remain 1/1/7. Hades' median-share expectation remains
+0.19266055 records/day or 1.34862385/week, below five even weekly. Seven days is
+the frozen fallback, not evidence that the guard becomes usable.
+
+All 126 main dataset/rule/seed panels (three datasets, both bucket rules, seeds
+1–21) and both Hades sensitivity panels have **zero zero-base themes**. There are
+no exceptions. Each panel's positives were independently reconstructed from
+positive-rate persistent high runs; persistent-event masks equal the labels
+exactly. Training seed 1 was checked before fitting. Seeds 2–21 and sensitivity
+panels were generated only after all fits, checked before candidate scoring.
+Spotify seed-2 arrays and event metadata also equal attempt 2 exactly.
+
+Per-panel counts follow. Each cell is **positive labels / total events
+(persistent, blips)**. Spotify daily and adaptive are identical and both are
+covered by their shared column. `panel_checks.json` and `panel_counts.tsv` contain
+all 128 separate rows, zero-base indices, minimum bases, cap diagnostics and
+counts. No zero-rate labels/events were filtered after generation.
+
+| Seed | Spotify 6w, both | Spotify 90d, both | Hades daily | Hades adaptive |
+|---|---|---|---|---|
+| 1 | 101 / 15 (10, 5) | 154 / 15 (10, 5) | 192 / 22 (15, 7) | 20 / 22 (9, 13) |
+| 2 | 79 / 15 (10, 5) | 124 / 15 (10, 5) | 213 / 22 (15, 7) | 31 / 22 (13, 9) |
+| 3 | 94 / 15 (10, 5) | 146 / 15 (10, 5) | 205 / 22 (15, 7) | 33 / 21 (12, 9) |
+| 4 | 91 / 15 (10, 5) | 141 / 15 (10, 5) | 200 / 22 (15, 7) | 27 / 22 (11, 11) |
+| 5 | 96 / 15 (10, 5) | 134 / 15 (10, 5) | 207 / 22 (15, 7) | 31 / 22 (13, 9) |
+| 6 | 93 / 15 (10, 5) | 103 / 15 (10, 5) | 190 / 22 (15, 7) | 30 / 22 (13, 9) |
+| 7 | 97 / 15 (10, 5) | 123 / 15 (10, 5) | 199 / 22 (15, 7) | 33 / 21 (13, 8) |
+| 8 | 93 / 15 (10, 5) | 147 / 15 (10, 5) | 182 / 22 (15, 7) | 24 / 20 (10, 10) |
+| 9 | 103 / 15 (10, 5) | 122 / 15 (10, 5) | 195 / 22 (15, 7) | 30 / 22 (12, 10) |
+| 10 | 97 / 15 (10, 5) | 133 / 15 (10, 5) | 180 / 22 (15, 7) | 23 / 22 (10, 12) |
+| 11 | 99 / 15 (10, 5) | 140 / 15 (10, 5) | 204 / 22 (15, 7) | 37 / 22 (15, 7) |
+| 12 | 95 / 15 (10, 5) | 129 / 15 (10, 5) | 184 / 22 (15, 7) | 17 / 22 (7, 15) |
+| 13 | 95 / 15 (10, 5) | 134 / 15 (10, 5) | 221 / 22 (15, 7) | 32 / 21 (12, 9) |
+| 14 | 76 / 15 (10, 5) | 116 / 15 (10, 5) | 197 / 22 (15, 7) | 32 / 22 (12, 10) |
+| 15 | 101 / 15 (10, 5) | 126 / 15 (10, 5) | 199 / 22 (15, 7) | 31 / 22 (12, 10) |
+| 16 | 92 / 15 (10, 5) | 131 / 15 (10, 5) | 181 / 22 (15, 7) | 17 / 22 (8, 14) |
+| 17 | 94 / 15 (10, 5) | 129 / 15 (10, 5) | 209 / 22 (15, 7) | 30 / 22 (12, 10) |
+| 18 | 104 / 15 (10, 5) | 149 / 15 (10, 5) | 203 / 22 (15, 7) | 28 / 22 (12, 10) |
+| 19 | 89 / 15 (10, 5) | 151 / 15 (10, 5) | 202 / 22 (15, 7) | 28 / 20 (11, 9) |
+| 20 | 95 / 15 (10, 5) | 117 / 15 (10, 5) | 190 / 22 (15, 7) | 25 / 22 (11, 11) |
+| 21 | 99 / 15 (10, 5) | 115 / 15 (10, 5) | 195 / 22 (15, 7) | 26 / 21 (11, 10) |
+
+| Sensitivity panel, seed 2 | Zero-base themes | Positive labels | Events | Persistent | Blips |
+|---|---|---|---|---|---|
+| daily | 0 | 213 | 22 | 15 | 7 |
+| adaptive | 0 | 31 | 22 | 13 | 9 |
+
+### Full deciding results: combination x dataset x T1–T4
+
+T1/T2 are percentages; T3 is Spearman rho. P/F labels use unrounded values.
+T4 lists FPR, E3 bucket F1 and same-panel A1 F1, with separate checks for each
+sub-bar and the conjunctive T4 verdict. Seed 2 alone decides. T2 n/a passes
+because plain EMA has no fitted range; it is not an estimated zero range.
+T1 is roots only; A0 sanity's frozen diagnostic includes children.
+
+| Combination | Dataset | Days | T1 frozen % | T2 range % | T3 rho | T4 FPR | F1 >= A1 F1 | T4 |
+|---|---|---|---|---|---|---|---|---|
+| A0 daily | spotify_6w | 1 | 51.774786 FAIL | 9.113765 FAIL | 0.864912 PASS | 0.200000 FAIL | 0.440367 / 0.195652 PASS | FAIL |
+| A0 daily | spotify_90d | 1 | 58.421053 FAIL | 5.952381 FAIL | 0.703818 FAIL | 0.000000 PASS | 0.780488 / 0.273973 PASS | PASS |
+| A0 daily | steam_1145360 | 1 | 68.590705 FAIL | 100.000000 FAIL | 0.113092 FAIL | 0.000000 PASS | 0.072398 / 0.000000 PASS | PASS |
+| A0 adaptive | spotify_6w | 1 | 51.774786 FAIL | 9.113765 FAIL | 0.864912 PASS | 0.200000 FAIL | 0.440367 / 0.195652 PASS | FAIL |
+| A0 adaptive | spotify_90d | 1 | 58.421053 FAIL | 5.952381 FAIL | 0.703818 FAIL | 0.000000 PASS | 0.780488 / 0.273973 PASS | PASS |
+| A0 adaptive | steam_1145360 | 7 | 63.300493 FAIL | 100.000000 FAIL | 0.265036 FAIL | 0.000000 PASS | 0.277778 / 0.270270 PASS | PASS |
+| A1 daily | spotify_6w | 1 | 0.000000 PASS | n/a PASS | 0.935088 PASS | 0.000000 PASS | 0.195652 / 0.195652 PASS | PASS |
+| A1 daily | spotify_90d | 1 | 0.000000 PASS | n/a PASS | 0.908293 PASS | 0.200000 FAIL | 0.273973 / 0.273973 PASS | FAIL |
+| A1 daily | steam_1145360 | 1 | 0.000000 PASS | n/a PASS | 0.817381 PASS | 0.000000 PASS | 0.000000 / 0.000000 PASS | PASS |
+| A1 adaptive | spotify_6w | 1 | 0.000000 PASS | n/a PASS | 0.935088 PASS | 0.000000 PASS | 0.195652 / 0.195652 PASS | PASS |
+| A1 adaptive | spotify_90d | 1 | 0.000000 PASS | n/a PASS | 0.908293 PASS | 0.200000 FAIL | 0.273973 / 0.273973 PASS | FAIL |
+| A1 adaptive | steam_1145360 | 7 | 0.000000 PASS | n/a PASS | 0.766155 FAIL | 0.000000 PASS | 0.270270 / 0.270270 PASS | PASS |
+| A2 daily | spotify_6w | 1 | 0.000000 PASS | 0.062854 PASS | 0.910526 PASS | 0.400000 FAIL | 0.451613 / 0.195652 PASS | FAIL |
+| A2 daily | spotify_90d | 1 | 0.000000 PASS | 1.150794 PASS | 0.888986 PASS | 0.200000 FAIL | 0.834008 / 0.273973 PASS | FAIL |
+| A2 daily | steam_1145360 | 1 | 0.000000 PASS | 1.328502 PASS | 0.411041 FAIL | 0.000000 PASS | 0.072398 / 0.000000 PASS | PASS |
+| A2 adaptive | spotify_6w | 1 | 0.000000 PASS | 0.062854 PASS | 0.910526 PASS | 0.400000 FAIL | 0.451613 / 0.195652 PASS | FAIL |
+| A2 adaptive | spotify_90d | 1 | 0.000000 PASS | 1.150794 PASS | 0.888986 PASS | 0.200000 FAIL | 0.834008 / 0.273973 PASS | FAIL |
+| A2 adaptive | steam_1145360 | 7 | 0.000000 PASS | 0.396825 PASS | 0.764423 FAIL | 0.000000 PASS | 0.415094 / 0.270270 PASS | PASS |
+| A3 daily | spotify_6w | 1 | 0.000000 PASS | n/a PASS | 0.935088 PASS | 0.000000 PASS | 0.195652 / 0.195652 PASS | PASS |
+| A3 daily | spotify_90d | 1 | 0.000000 PASS | n/a PASS | 0.908293 PASS | 0.200000 FAIL | 0.273973 / 0.273973 PASS | FAIL |
+| A3 daily | steam_1145360 | 1 | 0.000000 PASS | n/a PASS | 0.817381 PASS | 0.000000 PASS | 0.000000 / 0.000000 PASS | PASS |
+| A3 adaptive | spotify_6w | 1 | 0.000000 PASS | n/a PASS | 0.935088 PASS | 0.000000 PASS | 0.195652 / 0.195652 PASS | PASS |
+| A3 adaptive | spotify_90d | 1 | 0.000000 PASS | n/a PASS | 0.908293 PASS | 0.200000 FAIL | 0.273973 / 0.273973 PASS | FAIL |
+| A3 adaptive | steam_1145360 | 7 | 0.000000 PASS | n/a PASS | 0.766155 FAIL | 0.000000 PASS | 0.270270 / 0.270270 PASS | PASS |
+
+Post-score assertions: **all 16 Spotify rows equal attempt 2 exactly**, including
+T1–T4, all other row fields and every saved output array. No difference required
+explanation. Assertions were applied immediately to each Spotify row, before
+proceeding to Hades or reported-only scoring. All eight Hades rows were freshly
+scored on corrected panels; both Hades A2 fits/artifacts are new. Unchanged
+Hades real-data A0/A1/A3 diagnostics are expected, not reused scores.
+
+A3 switches to A1 in all six dataset/rule cases. Its actual stage trigger remains
+per-feature range FALLBACK or all-theme frozen share, whereas T2 remains the
+any-feature range union. No trigger interpretation was changed. Corrected Hades
+A2 now passes T4 at both grains but fails T3 at both grains.
+
+### Deviation 1 sensitivity — reported only
+
+Only Hades qualifies. Used `dataclasses.replace(profile, dispersion=0.5,
+dispersion_estimated=True)`, with the same fitted artifacts, real-data A3 branch,
+seed 2, aggregation and metric code. No sensitivity training or selection.
+
+| Hades combination | Deciding FPR / F1 | Sensitivity FPR / F1 | Sensitivity A1 F1 | Sensitivity T4 |
+|---|---|---|---|---|
+| A0 daily | 0.000000 / 0.072398 | 0.000000 / 0.063348 | 0.027778 | PASS |
+| A0 adaptive | 0.000000 / 0.277778 | 0.000000 / 0.400000 | 0.350000 | PASS |
+| A1 daily | 0.000000 / 0.000000 | 0.000000 / 0.027778 | 0.027778 | PASS |
+| A1 adaptive | 0.000000 / 0.270270 | 0.000000 / 0.350000 | 0.350000 | PASS |
+| A2 daily | 0.000000 / 0.072398 | 0.000000 / 0.063348 | 0.027778 | PASS |
+| A2 adaptive | 0.000000 / 0.415094 | 0.000000 / 0.350877 | 0.350000 | PASS |
+| A3 daily | 0.000000 / 0.000000 | 0.000000 / 0.027778 | 0.027778 | PASS |
+| A3 adaptive | 0.000000 / 0.270270 | 0.000000 / 0.350000 | 0.350000 | PASS |
+
+### Deviation 3: seeds 2–21 pooled T4 — reported only
+
+Every row pools all 20 held-out panels at the dataset's chosen grain. FPR is
+sum(false blips)/sum(blips); F1 is 2*sum(TP)/(2*sum(TP)+sum(FP)+sum(FN)), through
+the existing `pool_metrics`. No rates are averaged. Seed 2 reuses its already
+saved deciding metrics; seeds 3–21 use the same fixed seed-1 artifacts. Pooled
+A1 is computed on the identical panels. This extension was authorized after
+attempt 2, so **none of these values affects selection or changes a bar**.
+
+| Combination | Dataset | False blips / blips | Pooled FPR | TP / FP / FN | Pooled F1 | Pooled A1 F1 |
+|---|---|---|---|---|---|---|
+| A0 daily | spotify_6w | 13 / 100 | 0.130000 | 993 / 235 / 889 | 0.638585 | 0.243415 |
+| A0 daily | spotify_90d | 5 / 100 | 0.050000 | 1656 / 179 / 954 | 0.745107 | 0.232543 |
+| A0 daily | steam_1145360 | 0 / 140 | 0.000000 | 164 / 5 / 3792 | 0.079515 | 0.022483 |
+| A0 adaptive | spotify_6w | 13 / 100 | 0.130000 | 993 / 235 / 889 | 0.638585 | 0.243415 |
+| A0 adaptive | spotify_90d | 5 / 100 | 0.050000 | 1656 / 179 / 954 | 0.745107 | 0.232543 |
+| A0 adaptive | steam_1145360 | 9 / 202 | 0.044554 | 128 / 41 / 437 | 0.348774 | 0.333333 |
+| A1 daily | spotify_6w | 2 / 100 | 0.020000 | 268 / 52 / 1614 | 0.243415 | 0.243415 |
+| A1 daily | spotify_90d | 2 / 100 | 0.020000 | 348 / 35 / 2262 | 0.232543 | 0.232543 |
+| A1 daily | steam_1145360 | 0 / 140 | 0.000000 | 45 / 2 / 3911 | 0.022483 | 0.022483 |
+| A1 adaptive | spotify_6w | 2 / 100 | 0.020000 | 268 / 52 / 1614 | 0.243415 | 0.243415 |
+| A1 adaptive | spotify_90d | 2 / 100 | 0.020000 | 348 / 35 / 2262 | 0.232543 | 0.232543 |
+| A1 adaptive | steam_1145360 | 8 / 202 | 0.039604 | 118 / 25 / 447 | 0.333333 | 0.333333 |
+| A2 daily | spotify_6w | 20 / 100 | 0.200000 | 1056 / 395 / 826 | 0.633663 | 0.243415 |
+| A2 daily | spotify_90d | 9 / 100 | 0.090000 | 1877 / 450 / 733 | 0.760381 | 0.232543 |
+| A2 daily | steam_1145360 | 0 / 140 | 0.000000 | 164 / 7 / 3792 | 0.079477 | 0.022483 |
+| A2 adaptive | spotify_6w | 20 / 100 | 0.200000 | 1056 / 395 / 826 | 0.633663 | 0.243415 |
+| A2 adaptive | spotify_90d | 9 / 100 | 0.090000 | 1877 / 450 / 733 | 0.760381 | 0.232543 |
+| A2 adaptive | steam_1145360 | 28 / 202 | 0.138614 | 187 / 272 / 378 | 0.365234 | 0.333333 |
+| A3 daily | spotify_6w | 2 / 100 | 0.020000 | 268 / 52 / 1614 | 0.243415 | 0.243415 |
+| A3 daily | spotify_90d | 2 / 100 | 0.020000 | 348 / 35 / 2262 | 0.232543 | 0.232543 |
+| A3 daily | steam_1145360 | 0 / 140 | 0.000000 | 45 / 2 / 3911 | 0.022483 | 0.022483 |
+| A3 adaptive | spotify_6w | 2 / 100 | 0.020000 | 268 / 52 / 1614 | 0.243415 | 0.243415 |
+| A3 adaptive | spotify_90d | 2 / 100 | 0.020000 | 348 / 35 / 2262 | 0.232543 | 0.232543 |
+| A3 adaptive | steam_1145360 | 8 / 202 | 0.039604 | 118 / 25 / 447 | 0.333333 | 0.333333 |
+
+### Reported-only measures
+
+Real shares use top-level theme-buckets. Guard eligibility is n>=5 on current
+and previous buckets, with the initial unqualified bucket in the denominator.
+Shifting is only the requested count eligibility n>=5, not verification of actual
+centroid vectors or a semantic-drift evaluation. No embeddings were read.
+
+| Dataset | Rule | Guard-eligible % | Shifting-defined eligibility % |
+|---|---|---|---|
+| spotify_6w | daily | 61.689106 | 69.033048 |
+| spotify_90d | daily | 65.672515 | 72.923977 |
+| steam_1145360 | daily | 0.000000 | 0.337331 |
+| spotify_6w | adaptive | 61.689106 | 69.033048 |
+| spotify_90d | adaptive | 65.672515 | 72.923977 |
+| steam_1145360 | adaptive | 7.881773 | 14.285714 |
+
+Synthetic recall uses observed n>=5 at event onset and onset+1, with timely hits
+in [onset,onset+1]. Delays are conditional on those hits, in the selected bucket
+units. Zero eligible-event denominators and empty delay samples stay n/a, not
+zero or a vacuous pass. Spotify's identical rules are collapsed to `both` below;
+all separate rows and expected/all-event denominators are retained in results.
+
+| Candidate | Dataset | Rule | Observed hits / eligible (recall) | Mean / max delay | Expected hits / eligible | All hits / events |
+|---|---|---|---|---|---|---|
+| A0 | spotify_6w | both | 4/7 (0.571429) | 0.750000 / 1.000000 | 4/9 | 4/10 |
+| A0 | spotify_90d | both | 8/9 (0.888889) | 0.750000 / 1.000000 | 8/10 | 8/10 |
+| A0 | steam_1145360 | daily | 0/0 (n/a) | n/a / n/a | 0/0 | 0/15 |
+| A0 | steam_1145360 | adaptive | 3/6 (0.500000) | 1.000000 / 1.000000 | 2/6 | 3/13 |
+| A1 | spotify_6w | both | 3/7 (0.428571) | 1.000000 / 1.000000 | 3/9 | 4/10 |
+| A1 | spotify_90d | both | 6/9 (0.666667) | 0.833333 / 1.000000 | 6/10 | 6/10 |
+| A1 | steam_1145360 | daily | 0/0 (n/a) | n/a / n/a | 0/0 | 0/15 |
+| A1 | steam_1145360 | adaptive | 4/6 (0.666667) | 1.000000 / 1.000000 | 2/6 | 4/13 |
+| A2 | spotify_6w | both | 5/7 (0.714286) | 0.800000 / 1.000000 | 5/9 | 6/10 |
+| A2 | spotify_90d | both | 9/9 (1.000000) | 0.555556 / 1.000000 | 9/10 | 9/10 |
+| A2 | steam_1145360 | daily | 0/0 (n/a) | n/a / n/a | 0/0 | 0/15 |
+| A2 | steam_1145360 | adaptive | 6/6 (1.000000) | 0.666667 / 1.000000 | 4/6 | 6/13 |
+| A3 | spotify_6w | both | 3/7 (0.428571) | 1.000000 / 1.000000 | 3/9 | 4/10 |
+| A3 | spotify_90d | both | 6/9 (0.666667) | 0.833333 / 1.000000 | 6/10 | 6/10 |
+| A3 | steam_1145360 | daily | 0/0 (n/a) | n/a / n/a | 0/0 | 0/15 |
+| A3 | steam_1145360 | adaptive | 4/6 (0.666667) | 1.000000 / 1.000000 | 2/6 | 4/13 |
+
+### Selection and frozen-rule reasoning
+
+No selectable combination passes all 12 individual bars. Rule 5 therefore
+applies: most individual T1–T4 passes, ties to the simpler candidate, then daily.
+A0 is baseline-only. Pooled F1 and strict learned improvement are shown for
+transparency but cannot override rule 5 here; neither reported-only extension
+enters this table or selection.
+
+| Combination | Passes / 12 | Strict F1 gain on every profile | Pooled seed-2 F1 |
+|---|---|---|---|
+| A1 daily | 11/12 | False | 0.128603 |
+| A1 adaptive | 10/12 | False | 0.247273 |
+| A2 daily | 9/12 | True | 0.469595 |
+| A2 adaptive | 9/12 | True | 0.669811 |
+| A3 daily | 11/12 | False | 0.128603 |
+| A3 adaptive | 10/12 | False | 0.247273 |
+
+A1/daily and A3/daily tie at 11; A1 wins on simplicity. A3 is exactly A1 after
+fallback in every measured case. Adaptive A1/A3 additionally fail Hades T3
+(0.766155 < 0.80); daily passes (0.817381). A2's strict synthetic improvement
+does not rescue its Spotify T4 failures or corrected Hades T3 failure.
+
+A1/daily's Spotify 90d T4 failure remains explicit: FPR 1/5 = 0.20. Its equality
+to its own F1 baseline satisfies only the F1 sub-bar. Hades daily A1's F1 is zero;
+passing T4 there is equality to a zero baseline and no false blips, **not useful
+spike detection**. Daily Hades has no observed-eligible persistent event in seed
+2 and no real guard-eligible theme-buckets. The selected combination is the
+frozen rule's best fallback, not an all-bars generalization result.
+
+### A2 artifacts, fresh training and byte identity
+
+All six separate seed-1 fits used all three CLI methods, maxiter 1500; all 18
+optimizer runs converged. No held-out panel was generated before all fits
+finished. Each Spotify fresh fit equals attempt 2 in every non-timing field:
+parameters, controls, profile/hash, losses, iterations and convergence diagnostics.
+Its canonical artifact under `artifacts/` is a verified byte-identical copy of
+attempt 2, **including explicitly historical timing fields**. Fresh Spotify
+payloads/timings are separately retained under `refits/` and `training.json`.
+This is not a claim that independently measured wall times are identical.
+Hades artifacts are freshly serialized fits on the new pooled profile and differ
+from attempt 2 in non-timing fields, not merely timestamps or hashes.
+
+| Dataset / rule | Fresh CPU seconds | Fresh wall seconds | Canonical artifact SHA-256 |
+|---|---|---|---|
+| spotify_6w / daily | 0.281250 | 0.273077 | 0f0b174f9e7c7c26612c167d404fee9c7c0e83c66e0bee3565887ef8039fedfa |
+| spotify_6w / adaptive | 0.265625 | 0.276428 | 0e2b339c3dbd7b33f772f98c7a5bb9d985e179c31b466e2c246a1b921cc6f160 |
+| spotify_90d / daily | 0.468750 | 0.480579 | 143a701b1e695a5bd921d695a93e4ef39dba9b186cf04581ceac50dba04fb364 |
+| spotify_90d / adaptive | 0.484375 | 0.485651 | adc4dc1cf89f8bba15720893cf403a6839ac5d9990353ee1bb46da53cae20392 |
+| steam_1145360 / daily | 0.562500 | 0.563366 | 6f2077e6a2781e264e9cab920a31d09469e27d739ac8064b02173a1e33d1b724 |
+| steam_1145360 / adaptive | 0.125000 | 0.115318 | 342837a9cc4c99c3680299370b4be2a9f4f03d69b2f8ea54ea4cef34e7a00bda |
+
+| Dataset / rule | Literal loss initial -> final | EMA+head loss initial -> final | Gate+head loss initial -> final |
+|---|---|---|---|
+| spotify_6w / daily | 0.439053799 -> 0.423393634 | 0.693147181 -> 0.409480782 | 0.693147181 -> 0.323250768 |
+| spotify_6w / adaptive | 0.439053799 -> 0.423393634 | 0.693147181 -> 0.409480782 | 0.693147181 -> 0.323250768 |
+| spotify_90d / daily | 0.385668122 -> 0.361286007 | 0.693147181 -> 0.364666312 | 0.693147181 -> 0.245529836 |
+| spotify_90d / adaptive | 0.385668122 -> 0.361286007 | 0.693147181 -> 0.364666312 | 0.693147181 -> 0.245529836 |
+| steam_1145360 / daily | 1.674301789 -> 1.384192348 | 0.693147181 -> 0.631266266 | 0.693147181 -> 0.573030095 |
+| steam_1145360 / adaptive | 0.841932813 -> 0.755758625 | 0.693147181 -> 0.405106283 | 0.693147181 -> 0.404855020 |
+
+### Step 3's required changes — not implemented here
+
+1. `src/unwrapathon/temporal/stage.py::_load_params`: default to exact A1 plain
+   EMA, w=0, b=log((1-alpha)/alpha), alpha=`Settings.ema_alpha=.12`, no head.
+   Do not approximate it with b=2 or continue silently loading the legacy global
+   learned artifact. Keep an explicit diagnostic legacy-artifact path.
+2. Ensure `run_stage` theme states and `group_states` distinct-record-union topic
+   states use the same pinned policy/parameters. Record the chosen EMA policy in
+   temporal metadata. Emerging keeps the literal score/count/persistence rule;
+   range is inapplicable. Fading/readout stay on the same scalar state path;
+   Shifting is unchanged. Verify existing group/report temporal pins invalidate
+   stale snapshots as intended when the params change.
+3. `tests/test_temporal.py`: exact-alpha deployment and legacy-diagnostic loading,
+   theme/topic consistency, literal Emerging flags and policy/meta regressions.
+   No per-dataset profile training in `scripts/build_dataset.py`, and no adaptive
+   bucket or UI day-label changes are required for the selected A1/daily.
+4. In the separately authorized step-3 task, perform GitNexus impact checks,
+   offline rebuilds of all three development datasets, reproduction of these
+   bars, and the prescribed pytest/ruff/web build. Preserve the Spotify 90d T4
+   failure. The orchestrator handles commits, confirmatory freeze/builds and
+   owner review; this measurement does not grant E11 acceptance.
+
+### CPU time, verification and limitations
+
+- Artificial checks: 0.015625 CPU seconds.
+- Sanity, profiling, all fresh fits, panel checks, deciding/sensitivity/multi-seed
+  scoring: 4.343750 CPU seconds, 5.041974 wall seconds.
+- Scientific compute total: 4.359375 CPU seconds.
+  Fresh training's 2.187500 CPU seconds is included, not added again.
+- First A2 pilot: 0.281250 CPU seconds; unchanged conservative
+  six-fit shape projection: 64.829328 CPU seconds,
+  below the 7,200-second cap. One measurement process, one numerical-library
+  thread; no parallel training. The reported multi-seed work is included above.
+- Saved-output audit: 0.781250 CPU seconds, separate. These are
+  process CPU measurements, not host-wide/session totals; they exclude imports,
+  interpreter startup, protocol freeze/hash I/O, lint, pytest and agent/tool time.
+
+Verification:
+
+- Exact inherited definitions, approved changed sources, unchanged inputs and
+  predecessor evidence, immutable scientific scripts, freeze-before-measurement,
+  all-fits-before-heldout and panel-checks-before-score order passed.
+- Saved-array audit reconstructed positive labels/event masks, event metrics,
+  sufficient counts, T1, T2 via `_range_check`, T3 via SciPy Spearman, real reported
+  shares, every bar verdict, same-panel A1 comparisons, both reported-only
+  extensions and selection. It rechecked all artifact hashes and Spotify byte
+  parity; no panels were regenerated or refitted during this audit.
+- Earlier `ruff check --no-cache src scripts tests`: all checks passed. Ruff on
+  the three frozen RUN scripts and post-score report script passed separately.
+  At handoff the exact repository command fails with five errors in concurrent,
+  untracked files: I001 at `src/unwrapathon/report/review_meta.py:3`,
+  `src/unwrapathon/report/unwrapped.py:3` and `tests/test_review_meta.py:3`;
+  C408 at `tests/test_review_meta.py:41` and `:43`. None is this task's edit.
+  They were left untouched under the shared-checkout rule. Full logs:
+  `ruff_final.txt`, `ruff_repo_handoff.txt`; final RUN-only Ruff still passes
+  (`ruff_run_handoff.txt`). Thus repository lint is **not green at handoff**.
+- Targeted generator regressions: 3 passed in 0.71 s (sparse Poisson/pooled profile,
+  zero-rate labels, old estimated-profile hashes), `pytest_generator.txt`.
+  Pytest cache disabled and its temporary root inside RUN. No full pytest/UI
+  build was run: there is no repository implementation change in this task.
+- GitNexus's `fit_profile` context still has stale locations/zero callers, treated
+  as UNKNOWN; current-source reads and ast-grep confirmed real usages. No symbol
+  or graph index was edited; this finding is recorded here because plans are
+  read-only in this task.
+- No pipeline/stage runner, repository code/data write, secret/.env read,
+  Gemini-pilot cache access, unauthorized dataset, network, paid call, download,
+  delegation, commit or push. Bytecode disabled; data-root guard inside RUN.
+  This appended record is this worker's only repository edit; concurrent/shared
+  checkout changes were left untouched.
+
+Limitations/deviations:
+
+- Authorized Deviations 1–3 only: sparse Poisson dispersion and its .5 sensitivity;
+  pooled sparse rank shares plus positive-rate labels; reported-only multi-seed
+  T4. No additional scientific deviation or code workaround. Timing-bearing
+  Spotify artifacts use the disclosed canonical-copy/fresh-refit arrangement.
+- Seed 2 remains a low-resolution deciding sample (five Spotify blips, seven
+  daily Hades blips). Seeds 2–21 improve descriptive resolution but were added
+  after attempt-2 outcomes and cannot replace deciding T4 or establish a new
+  pass. They are generator-held-out relative to this seed-1 fit, not untouched
+  project-wide data: these seed numbers overlap earlier temporal development.
+- Development windows overlap on Spotify; only three datasets, one training
+  seed, a common synthetic generator and no real emerging-event labels.
+  Hades dispersion is unestimated, not known to be Poisson. Synthetic injections
+  and safety caps do not prove full real-distribution recovery.
+- Original scope choices remain: roots-only T1 versus all-theme sanity/T2 and A3;
+  per-feature A3 trigger versus union T2; E3 micro-bucket F1 despite the plan's
+  event-F1 shorthand; synthetic seven-day chunks versus Monday-aligned real
+  weeks. Warm-up/partial buckets included; sparse T3 is noisy. No bar is changed.
+- No useful-detection claim follows from Hades daily T4's zero-F1 comparator;
+  missing eligible-event recall is n/a. Shifting count eligibility is not drift
+  correctness. The selected rule still has an observed development failure.
+- Protocol hashed before scoring but not committed because this task prohibits
+  commits; PLAN-016's commit-before-scoring provenance requirement remains unmet.
+  B1, confirmatory coordination and step 3 remain later work. No E11 confirmation,
+  all-bars pass, deployment or independent review is claimed.
+
 ## Independent review
+
+Claude Opus 5.5 (high effort), 2026-10-23, of attempt 3. **Verdict: ACCEPT WITH CORRECTIONS.**
+The selection stands; no correction changes a number or the pick. Scripts and logs:
+`C:/Users/Hao Guo/.claude/delegations/unwrap2-p016a-astra-3/review/` (`recompute.py`,
+`recompute_log.txt`, `multiseed_check.py`, `multiseed_log.txt`).
+
+An independent reviewer recomputed T1–T4 for all 24 combination–dataset rows, starting from the
+raw development records and themes, the stored panels and the candidate parameters, without the
+worker's scripts. Every value and verdict matched `results.json` within 1e-9, and so did the
+pooled seeds 2–21 table. The frozen rule was applied correctly. No combination passes everywhere.
+A1 daily and A3 daily tie at 11 of 12, and A1 wins as the simpler, since A3 fell back to A1 on
+every dataset. The outcome is unchanged under other readings of "most passes", if the Hades
+zero-F1 pass is counted as a fail, and under pooled T4, so Deviation 3 could not have influenced
+it (selection was written at 07:54:30.09Z, before `multiseed.json` at 30.72). The protocol only
+adds keys to its predecessors and was hashed seven seconds before measurement began. However, no
+protocol hash was committed before scoring in any attempt; this is logged as PLAN-016 Deviation 4.
+The selection is accepted as the rule's fallback outcome, not as evidence that the thresholds
+generalize.
+
+**Corrections (additions to this record; none changes a value):**
+
+- **Structural passes.** For A1, T1 is 0 and T2 is n/a by construction, and "F1 ≥ EMA's F1"
+  holds on every dataset because A1 *is* the EMA. So 9 of its 11 passes hold by construction. Its
+  real tests were T3 on three datasets and the T4 false-alarm rate on three, and it passed 5 of
+  those 6.
+- **Hades A1 daily never fires.** On seed 2 it raises no flag (0 hits, 0 false flags, 213 missed
+  labels); pooled over seeds 2–21 it catches 45 of 3,956 labelled theme-days. With daily buckets
+  at Hades volume, 0% of theme-buckets are guard-eligible, so Emerging effectively never fires on
+  real data. Monster Hunter Wilds (~33 a day) may behave the same way.
+- **Spotify 90d T4 resolution.** With 5 blips, the seed-2 bar is "zero false blips"; A1, A2 and
+  A3 each had exactly one. The pooled rates (A1 0.02, A2 0.09) suggest a resolution artifact. The
+  confirmatory T4 has the same coarseness.
+- **Thin margin.** Hades T3 for A1 daily is 0.817 against 0.80, over 29 themes and 474 records.
+- **Freeze time.** `protocol.json`'s `frozen_at` is inherited from attempt 1. Attempt 3's real
+  freeze time is `protocol.sha256.json`'s `frozen_at`, 2026-10-23T07:54:18.42Z.
+- **Lint at handoff.** Repository ruff was red at handoff only because of concurrent, untracked
+  PLAN-017 files; step 3 must pass ruff.
+
