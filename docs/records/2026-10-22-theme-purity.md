@@ -674,3 +674,46 @@ Commands (single-pass, the shipped pipeline):
 - **E9 on `spotify_90d`: PASS.** The run was made from an isolated worktree at `0ff08cb`. A first attempt in the shared checkout broke when its second cold run imported the change 21 worker's half-finished grouping edit. The first cold run had already matched. Cold, cold and warm runs all produced identical `themes.jsonl`, equal to the live purified file (`4b19f814…`). Each judge pass came from the cache (303 hits, 0 calls), and the perturbation check passed (`data/cache/e9/post-purity/spotify_90d-isolated/`).
 - **Known E9 limitation:** E9's scratch copy omits `cache/drift/`, so its runs have a null drift readout. E9's bar is `themes.jsonl` identity, which is unaffected.
 - **Not yet purified:** `gplay_apps` and `steam_games`. They have pass-1 artifacts only (no temporal or report). They feed the splitter's group spaces, and they are deferred until a splitter path needs them (planner ceilings 248 and 278 calls).
+
+## One-command build with purity: Hades (orchestrator, 2026-10-22)
+
+`scripts/build_dataset.py` runs `run_pipeline.py`'s single-pass stages, so it has
+included the purity stage since change 20. Its printed stage list still left purity out,
+and it had not been run since purity landed.
+
+- **Fix:** the printed stage list now names purity, and the "Labelling" line now reads
+  "Labelling and purity checks". A new test,
+  `test_printed_stages_match_the_single_pass_runner`, pins the list to `SINGLE_STAGES`.
+  `tests/test_build_dataset.py`: 111 passed.
+- **Run:** `scripts/build_dataset.py --steam 1145360 --rebuild --no-serve`, live, after a
+  one-call quota preflight (OK, `gemini-3.8-flash` served). The previous build was backed up
+  to `data/cache/prepurity-hades-2026-10-22/` (local, gitignored). The run pulled a fresh
+  raw file (1,849 reviews, dated 2026-10-23 UTC) and merged it into the existing records.
+  It exited 0; the purity stage took 407 s.
+
+| | Before (2026-10-21 build) | After this rebuild |
+|---|---|---|
+| Records | 1,303 | 1,313 |
+| Themes (top-level) | 28 | 29 |
+| Theme labels | 34/34 VERIFIED | 36/36 VERIFIED |
+| Topics | 16 | 21, all VERIFIED |
+| Purity | none | 58 judge calls, 102 blocks to noise, re-ask κ 0.93 (43 compared), no fallbacks |
+
+- **Live calls:** 123 new cached Gemini responses: 58 purity judgements, 4 topic labels,
+  and 61 theme labels across the label and relabel passes.
+- **Serving:** `serve.py --dataset steam_1145360 --offline --no-ask-model` (launch config
+  `api-steam-hades`) and the React dev server, in the built-in browser. `/topics` returned
+  21 topics, all VERIFIED, and a topic detail returned 200. The React page rendered the topic
+  cards with verified evidence quotes and logged no console errors.
+- **Read with care:**
+  - Ten new records and the purity pass both changed the themes, so the rise from 16 to 21
+    topics is not attributed to either. Some new topics are near-duplicate praise, for
+    example "Addictive and Highly Replayable Gameplay" (5 themes) beside "Addictive 'Just
+    One More Run' Gameplay Loop" (1 theme).
+  - The temporal gate reports the same FALLBACKs as before on this Steam data: inputs
+    outside its training range, and memory frozen in 70.4% of theme-buckets. Some topic
+    strengths are therefore near zero. "Praise for Vast Dialogue and Storytelling" ends at
+    about 9e-7, which its card shows as "0.0000 latest strength" under a rising chart. Its
+    predecessor theme ended at about 8e-7 before this rebuild, so this is the known
+    real-data gate limit (PLAN-013 change 5), not a purity effect.
+- `gplay_apps` and `steam_games` are still not purified; this was a separate dataset.
