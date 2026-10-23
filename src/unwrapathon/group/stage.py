@@ -20,6 +20,7 @@ from unwrapathon.temporal.buckets import bucketise
 from unwrapathon.temporal.stage import _load_params, group_states
 from unwrapathon.themes.groups import (
     TAU_GROUP,
+    apply_group_overrides,
     group_bucket_counts,
     group_inputs,
     group_themes,
@@ -32,7 +33,7 @@ from unwrapathon.verify.verifier import verify
 
 def run_stage(dataset: str, settings: Settings | None = None, model: str | None = None, *,
               provider: str | None = None, offline: bool = False, no_label_cache: bool = False,
-              client=None, embedder=None) -> dict:
+              client=None, embedder=None, owner_overrides: bool = True) -> dict:
     settings = settings or Settings()
     started = perf_counter()
     directory = processed_dir(dataset)
@@ -58,6 +59,7 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
         raise FileNotFoundError(f"Grouping needs {corpus_path.name} as its corpus reference; rerun embed")
     corpus = np.load(corpus_path, allow_pickle=False)
     groups = group_themes(themes, embedder, corpus_embeddings=corpus)
+    groups, owner_override = apply_group_overrides(groups, themes, dataset, enabled=owner_overrides)
     if groups and all(len(group.theme_ids) == 1 for group in groups):
         log_fallback(get_logger(__name__), "topic grouping", "singleton-only grouping")
     temporal_path = directory / "temporal.json"
@@ -100,8 +102,14 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     groups = asyncio.run(label_groups(groups, themes, records, settings, model, provider=provider,
                                      offline=offline, no_label_cache=no_label_cache, client=client))
     attempts = [attempt for group in groups for attempt in group.label_attempts]
+    offline_missing = [group.group_id for group in groups
+                       if any(attempt.error == "offline" for attempt in group.label_attempts)]
+    if offline_missing:
+        log_fallback(get_logger(__name__), "topic labels",
+                     f"offline cache misses; live relabel required for {', '.join(offline_missing)}")
     stats = {
         "inputs": inputs, "algorithm": grouping_algorithm(), "tau_group": TAU_GROUP,
+        "owner_override": owner_override,
         "cut_metric": "cosine_similarity", "linkage": "centroid",
         "embedding_model": model_name, "encoding_scheme": ENCODING_SCHEME,
         "provider": provider or settings.label_provider,

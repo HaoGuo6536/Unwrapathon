@@ -477,3 +477,104 @@ def test_group_stage_reverifies_theme_member_spans(group_inputs):
     singleton = next(g for g in groups if g.theme_ids == ["verified"])
     assert singleton.verification.verdict is Verdict.PARTIAL
     assert singleton.verification.failures[0].reason.value == "OUTSIDE_MEMBER_SPAN"
+
+
+def test_owner_override_splits_distinct_members_and_merges_duplicate_praise(monkeypatch):
+    from unwrapathon.themes.groups import OWNER_GROUP_OVERRIDES, apply_group_overrides
+
+    themes = [labelled(tid) for tid in ("ads", "podcast", "praise_a", "praise_b", "other")]
+    # The decision comes from reviewed members, not a learned separability claim.
+    for theme, center in zip(themes, ([1, 0], [0, 1], [-1, 0], [-1, 0], [0, -1]), strict=True):
+        theme.centroid = center
+    memberships = [["ads", "podcast"], ["praise_a", "other"], ["praise_b"]]
+    before = [ThemeGroup(group_id=group_id_for(ids), theme_ids=ids,
+                         label=themes[0].label, verification=themes[0].verification,
+                         bucket_counts={0: 99}) for ids in memberships]
+    snapshot = [g.model_dump_json() for g in before]
+    monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", {
+        "decision": "fixture owner decision", "split": [["podcast"]], "merge": [["praise_a", "praise_b"]]})
+    after, stats = apply_group_overrides(before, themes, "fixture")
+    by_members = {tuple(g.theme_ids): g for g in after}
+    assert set(by_members) == {("ads",), ("podcast",), ("other",), ("praise_a", "praise_b")}
+    assert by_members[("praise_a", "praise_b")].label is None
+    assert by_members[("praise_a", "praise_b")].verification is None
+    assert by_members[("podcast",)].label == themes[1].label
+    assert all(not g.bucket_counts and not g.label_attempts and g.state is None for g in after)
+    assert all(g.group_id == group_id_for(g.theme_ids) for g in after)
+    assert stats["changed"] and stats["policy_sha256"]
+    assert [g.model_dump_json() for g in before] == snapshot
+    again, repeat = apply_group_overrides(after, themes, "fixture")
+    assert again == after and not repeat["changed"]
+    assert apply_group_overrides(list(reversed(before)), list(reversed(themes)), "fixture")[0] == after
+
+
+@pytest.mark.parametrize("child", [False, True])
+def test_owner_override_missing_root_fails_before_mutation(monkeypatch, child):
+    from unwrapathon.themes.groups import OWNER_GROUP_OVERRIDES, apply_group_overrides
+
+    themes = [labelled("present")]
+    if child:
+        themes.append(labelled("missing"))
+        themes[-1].parent_theme_id = "present"
+    before = group_themes(themes, Vectors([]), corpus_embeddings=[])
+    snapshot = [g.model_dump_json() for g in before]
+    monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", {
+        "decision": "test", "split": [["missing"]], "merge": []})
+    with pytest.raises(ValueError, match="missing root theme IDs.*missing"):
+        apply_group_overrides(before, themes, "fixture")
+    assert [g.model_dump_json() for g in before] == snapshot
+
+
+def test_owner_override_off_is_byte_identical_to_base(monkeypatch):
+    from unwrapathon.themes.groups import OWNER_GROUP_OVERRIDES, apply_group_overrides
+
+    themes = [labelled(tid) for tid in "abc"]
+    before = group_themes(themes, Vectors([[1, 0], [1, 0], [-1, 0]]), corpus_embeddings=corpus())
+    expected = b"\n".join(g.model_dump_json().encode() for g in before)
+    monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", {"invalid": "must not be read"})
+    after, stats = apply_group_overrides(before, themes, "fixture", enabled=False)
+    assert b"\n".join(g.model_dump_json().encode() for g in after) == expected
+    assert after is before and not stats["enabled"] and stats["decision"] is None
+    assert apply_group_overrides(before, themes, "unconfigured")[0] is before
+
+
+def test_owner_override_stage_metadata_offline_and_report(group_inputs, monkeypatch):
+    from unwrapathon.themes.groups import OWNER_GROUP_OVERRIDES
+
+    directory, _, _ = group_inputs
+    vectors = [[0, 1], [0, -1]]
+    run_stage("fixture", offline=True, embedder=Vectors(vectors), owner_overrides=False)
+    off_bytes = (directory / "groups.jsonl").read_bytes()
+    monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", {
+        "decision": "fixture R15", "split": [], "merge": [["verified", "partial"]]})
+    stats = run_stage("fixture", offline=True, embedder=Vectors(vectors))
+    saved = json.loads((directory / "group_stats.json").read_text())
+    assert saved["owner_override"] == stats["owner_override"]
+    assert stats["owner_override"]["name"] == "owner_topic_granularity"
+    assert stats["owner_override"]["version"] == 1
+    assert stats["owner_override"]["decision"] == "fixture R15"
+    assert stats["owner_override"]["parameters"]["merge"] == [["verified", "partial"]]
+    assert stats["owner_override"]["changed"] and stats["api_calls"] == 0
+    merged = next(g for g in read_jsonl(directory / "groups.jsonl", ThemeGroup) if len(g.theme_ids) > 1)
+    assert merged.label is None and merged.verification.verdict is Verdict.REJECTED
+    assert merged.verification.explanation == "offline"
+    assert any("FALLBACK" in message for message in stats["fallbacks"])
+    assert any(t.topic_id == merged.group_id for t in build_run("fixture").topics)
+    run_stage("fixture", offline=True, embedder=Vectors(vectors), owner_overrides=False)
+    assert (directory / "groups.jsonl").read_bytes() == off_bytes
+
+
+@pytest.mark.parametrize("policy", [
+    {"decision": "test", "split": [["a"]], "merge": [["a", "b"]]},
+    {"decision": "test", "split": [], "merge": [["a"]]},
+    {"decision": "test", "split": [["a", "a"]], "merge": []},
+    {"decision": "", "split": [["a"]], "merge": []},
+])
+def test_owner_override_rejects_ambiguous_or_malformed_policy(monkeypatch, policy):
+    from unwrapathon.themes.groups import OWNER_GROUP_OVERRIDES, apply_group_overrides
+
+    themes = [labelled(tid) for tid in "ab"]
+    groups = group_themes(themes, Vectors([[1, 0], [1, 0]]), corpus_embeddings=corpus())
+    monkeypatch.setitem(OWNER_GROUP_OVERRIDES, "fixture", policy)
+    with pytest.raises(ValueError, match="[Oo]wner group override"):
+        apply_group_overrides(groups, themes, "fixture")

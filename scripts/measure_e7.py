@@ -188,15 +188,18 @@ def score(scratch: Path) -> int:
     return 0 if result["status"] == "PASS" else 1
 
 
-def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
+def measure_real(directory: Path, output: Path, *, embedder=None,
+                 owner_overrides: bool = True, truth: Path | None = None) -> dict:
     """Read/reverify cached labels; no stage calls, label clients or input writes."""
     from unwrapathon.contracts import EvidenceRecord, Theme
     from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+    from unwrapathon.ingest.near_dupe import is_countable
     from unwrapathon.ingest.spans import build_member_spans
     from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
     from unwrapathon.label.models import LabelAttempt
     from unwrapathon.themes.groups import (
         ThemeGroup,
+        apply_group_overrides,
         group_inputs,
         group_themes,
         grouping_algorithm,
@@ -228,12 +231,20 @@ def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
     before = read_jsonl(directory / "groups.jsonl", ThemeGroup)
     corpus = np.load(directory / "block_embeddings.npy", allow_pickle=False)
     after = group_themes(themes, embedder, corpus_embeddings=corpus)
+    after, owner_override = apply_group_overrides(after, themes, directory.name, enabled=owner_overrides)
     by_id = {theme.theme_id: theme for theme in themes}
+
+    def counts(theme_ids):
+        record_ids = {rid for tid in theme_ids for rid in by_id[tid].member_record_ids}
+        return {"records": len(record_ids), "countable_records": sum(is_countable(records[rid]) for rid in record_ids),
+                "blocks": len({bid for tid in theme_ids for bid in by_id[tid].member_block_ids})}
 
     def describe(groups):
         return [{"group_id": group.group_id, "label": group.label.label if group.label else None,
                  "verdict": group.verification.verdict.value if group.verification else None,
+                 **counts(group.theme_ids),
                  "members": [{"theme_id": tid, "label": by_id[tid].label.label if by_id[tid].label else None,
+                              **counts([tid]),
                               "verdict": by_id[tid].verification.verdict.value if by_id[tid].verification else None}
                              for tid in group.theme_ids]} for group in groups]
 
@@ -242,16 +253,62 @@ def measure_real(directory: Path, output: Path, *, embedder=None) -> dict:
     result = {"status": "OWNER_REVIEW_REQUIRED", "input_directory": str(directory), "inputs": inputs,
               "embedding_model": embedder.model_name, "encoding_scheme": embedder.encoding_scheme,
               "algorithm": grouping_algorithm(),
+              "owner_override": owner_override,
               "api_calls": 0, "before": describe(before), "after": describe(after),
               "group_labels_required": multi, "new_group_labels_required": [gid for gid in multi if gid not in prior_ids],
               "note": "Membership-only output: no group labelling, bucket counts or temporal states computed. "
                       "Unchanged multi-member IDs may reuse a valid label cache in a later group-stage run."}
+    if truth is not None:
+        result["synthetic"] = score_memberships(after, json.loads(truth.read_text(encoding="utf-8")))
+    if directory.name == "spotify_90d":
+        result["real_checks"] = score_owner_granularity(after)
     if group_inputs(directory) != inputs:
         raise ValueError("grouping inputs changed during evaluation")
     write_jsonl_atomic(output / "groups.jsonl", after)
     write_json_atomic(output / "e7_real_result.json", result)
     print(json.dumps(result, indent=2), flush=True)
     return result
+
+
+def score_memberships(groups, truth: dict) -> dict:
+    """Score fresh offline memberships, never a stale copied run.json."""
+    totals = Counter(row["topic"] for row in truth.values())
+    ids = [tid for group in groups for tid in group.theme_ids]
+    if len(ids) != len(set(ids)) or set(ids) != set(truth):
+        raise ValueError("Synthetic groups must partition exactly the truth themes")
+    recovered, mixed = set(), []
+    for group in groups:
+        counts = Counter(truth[tid]["topic"] for tid in group.theme_ids)
+        if len(counts) > 1:
+            mixed.append(group.group_id)
+        for topic, count in counts.items():
+            if count / len(group.theme_ids) >= .9 and count / totals[topic] >= .8:
+                recovered.add(topic)
+    return {"status": "PASS" if len(recovered) >= 7 and not mixed else "FAIL",
+            "recovered": len(recovered), "total_topics": len(totals), "mixed_groups": mixed}
+
+
+def score_owner_granularity(groups) -> dict:
+    """R15's frozen 90d IDs are evaluation judgements, not algorithm features."""
+    by_id = {tid: group.group_id for group in groups for tid in group.theme_ids}
+    ads = ["th_0db8307f2c610bba", "th_5fa3b6be5604fc15", "th_7b1c754abe2617c4",
+           "th_7c69c1a38619724c", "th_bd67700004b2c723", "th_cdf7b9447d019773", "th_f7afc9c9f59f1185"]
+    podcast = "th_016d03a43a4ab1c0"
+    praise = ["th_790bb2bed1c812ec", "th_6fb5dd96f24de899", "th_e2234406960bd775"]
+    crashes = ["th_7e62a6da3253729c", "th_ead508ca555ba541"]
+    guards = ["th_583c3b8997fd8f80", "th_aee8b42572598c0c"]
+    required = set(ads + [podcast] + praise + crashes + guards)
+    if not required <= by_id.keys():
+        raise ValueError(f"R15 evaluation missing theme IDs: {sorted(required - by_id.keys())}")
+    ads_count = len({by_id[tid] for tid in ads})
+    forbidden = [(a, b) for a in crashes for b in guards if by_id[a] == by_id[b]]
+    podcast_alone = next(g.theme_ids for g in groups if podcast in g.theme_ids) == [podcast]
+    praise_merged = len({by_id[tid] for tid in praise}) == 1
+    return {"numeric_status": "PASS" if ads_count <= 2 and not forbidden else "FAIL",
+            "owner_requests_met": podcast_alone and praise_merged, "owner_signoff": "PENDING",
+            "ads_premium_groups": ads_count, "podcast_singleton": podcast_alone,
+            "appreciation_merged": praise_merged, "forbidden_merges": forbidden,
+            "podcast_exclusion": "Owner decision R15: paid-podcast topic is not an ads/Premium variant for E7"}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -262,15 +319,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--load-env", action="store_true", help="load GEMINI_API_KEY from .env")
     parser.add_argument("--real-data", type=Path, help="offline before/after report from this processed directory")
     parser.add_argument("--output-dir", type=Path, help="new external directory for the offline report and groups.jsonl")
+    parser.add_argument("--truth", type=Path, help="score offline memberships against this style-corpus truth JSON")
+    parser.add_argument("--no-owner-overrides", action="store_true", help="measure the unchanged base algorithm")
     args = parser.parse_args(argv)
+    if (args.truth is not None or args.no_owner_overrides) and args.real_data is None:
+        parser.error("--truth and --no-owner-overrides require --real-data")
     if args.real_data is not None or args.output_dir is not None:
         if args.real_data is None or args.output_dir is None or args.live or args.score or args.load_env:
             parser.error("--real-data and --output-dir are required together; incompatible with --live/--score/--load-env")
         # Offline model loading for the CLI only; in-process callers keep their environment.
         for name in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "HF_HUB_DISABLE_TELEMETRY"):
             os.environ[name] = "1"
-        measure_real(args.real_data, args.output_dir)
-        return 0
+        options = {}
+        if args.truth is not None:
+            options["truth"] = args.truth
+        if args.no_owner_overrides:
+            options["owner_overrides"] = False
+        result = measure_real(args.real_data, args.output_dir, **options)
+        return int(isinstance(result, dict) and (result.get("synthetic", {}).get("status") == "FAIL"
+                   or result.get("real_checks", {}).get("numeric_status") == "FAIL"))
     scratch = args.scratch_root.resolve()
     os.environ["UNWRAPATHON_DATA_DIR"] = str(scratch)  # paths.data_dir() reads this per call.
     os.environ.setdefault("HF_HUB_OFFLINE", "1")

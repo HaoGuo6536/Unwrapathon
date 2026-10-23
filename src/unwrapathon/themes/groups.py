@@ -20,6 +20,7 @@ from unwrapathon.contracts import (
 )
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.label.models import LabelAttempt
+from unwrapathon.themes.group_overrides import OWNER_GROUP_OVERRIDES
 
 # Attempt 2: development margin [.51, .55]; confirmatory two-pass run still pending.
 # See docs/records/2026-10-21-eval-e7-real-data.md for the selection and limitations.
@@ -156,6 +157,64 @@ def group_themes(themes: Sequence[Theme], embedder, *, corpus_embeddings: np.nda
                                  label=singleton.label if singleton else None,
                                  verification=singleton.verification if singleton else None))
     return sorted(result, key=lambda group: group.group_id)
+
+
+def apply_group_overrides(groups: list[ThemeGroup], themes: Sequence[Theme], dataset: str, *,
+                          enabled: bool = True) -> tuple[list[ThemeGroup], dict]:
+    """Extract exact owner-named sets; leave every unnamed residual group intact.
+
+    This is an explicit granularity decision, not an embedding distinctness test.
+    Validate all entries before changing anything. Changed groups cannot inherit
+    a label, verification, counts or state from a different membership.
+    """
+    policy = OWNER_GROUP_OVERRIDES.get(dataset) if enabled else None
+    stats = {"name": "owner_topic_granularity", "version": 1, "enabled": enabled,
+             "dataset": dataset, "decision": None, "parameters": None,
+             "policy_sha256": None, "changed": False,
+             "removed_group_ids": [], "added_group_ids": []}
+    if policy is None:
+        return groups, stats  # Exact compatibility path, including order and derived fields.
+    roots = {theme.theme_id: theme for theme in themes if theme.parent_theme_id is None}
+    if set(policy) != {"decision", "split", "merge"} or not isinstance(policy["decision"], str) or not policy["decision"]:
+        raise ValueError("Invalid owner group override decision/schema")
+    entries, named = [], set()
+    for operation in ("split", "merge"):
+        if not isinstance(policy[operation], list):
+            raise TypeError("Owner group override entries must be lists")
+        for entry in policy[operation]:
+            if (not isinstance(entry, list) or len(entry) < (2 if operation == "merge" else 1)
+                    or any(not isinstance(tid, str) or not tid for tid in entry)):
+                raise ValueError("Invalid owner group override member set")
+            members = set(entry)
+            if len(members) != len(entry) or named & members:
+                raise ValueError("Owner group override member sets must be disjoint and unique")
+            missing = members - roots.keys()
+            if missing:
+                raise ValueError(f"Owner group override {dataset}: missing root theme IDs {sorted(missing)}; "
+                                 f"themes were rebuilt, so update themes/group_overrides.py ({policy['decision']})")
+            named.update(members)
+            entries.append(sorted(members))
+    flattened = [tid for group in groups for tid in group.theme_ids]
+    if len(flattened) != len(set(flattened)) or set(flattened) != roots.keys():
+        raise ValueError("Owner group overrides require a partition of all root themes")
+    memberships = [sorted(set(group.theme_ids) - named) for group in groups]
+    memberships = [members for members in memberships if members] + entries
+    prior = {tuple(sorted(group.theme_ids)): group for group in groups}
+    result = []
+    for members in memberships:
+        if tuple(members) in prior:
+            result.append(prior[tuple(members)])
+            continue
+        singleton = roots[members[0]] if len(members) == 1 else None
+        result.append(ThemeGroup(group_id=group_id_for(members), theme_ids=members,
+                                 label=singleton.label if singleton else None,
+                                 verification=singleton.verification if singleton else None))
+    before_ids, after_ids = {g.group_id for g in groups}, {g.group_id for g in result}
+    stats.update(decision=policy["decision"], parameters={key: policy[key] for key in ("split", "merge")},
+                 policy_sha256=hashlib.sha256(json.dumps(policy, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+                 changed=before_ids != after_ids, removed_group_ids=sorted(before_ids - after_ids),
+                 added_group_ids=sorted(after_ids - before_ids))
+    return sorted(result, key=lambda group: group.group_id), stats
 
 
 def union_theme(group: ThemeGroup, themes: Mapping[str, Theme],
