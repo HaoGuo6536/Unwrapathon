@@ -442,6 +442,29 @@ def test_profile_filters_children_partial_days_and_resists_outlier(tmp_path) -> 
         GateProfile.from_dict({**actual.to_dict(), "N_median": 2})
 
 
+def test_sparse_profile_records_poisson_instead_of_failing() -> None:
+    # PLAN-016: Hades-like traffic, where no theme reaches the estimator's mean of 5 a day.
+    known = GateProfile(20, 120, 14, 0.1, 0.05, 0.9, 0.5, 0.12, "sparse", "fixture")
+    data = make_series(seed=1, profile=known)
+    fitted = fit_profile(n=data.n, N=data.N)
+    assert not fitted.dispersion_estimated
+    assert (fitted.dispersion, fitted.poisson_floor, fitted.poisson_floor_p95) == (0.0, 0.0, 0.0)
+    assert fitted.N_median == pytest.approx(known.N_median, rel=0.1)
+    assert fitted.to_dict()["dispersion_estimated"] is False
+    assert GateProfile.from_dict(fitted.to_dict()) == fitted
+    with pytest.raises(ValueError, match="must be Poisson"):
+        replace(fitted, dispersion=0.1)
+
+
+def test_estimated_dispersion_keeps_pre_field_hashes() -> None:
+    known = GateProfile(8, 140, 1000, 0.1, 0.05, 0.7, 0.3, 0.1, "fixture", "fixture")
+    fields = known.to_dict()
+    assert "dispersion_estimated" not in fields
+    fields.pop("content_hash")
+    assert known.content_hash == hashlib.sha256(json.dumps(
+        fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 def test_threshold_setting_drives_flags() -> None:
     scores, counts = [[0, 1, 1, 2, 2]], [[5] * 5]
     assert Settings().emerging_threshold == 1

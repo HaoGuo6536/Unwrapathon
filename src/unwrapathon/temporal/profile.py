@@ -37,6 +37,8 @@ class GateProfile:
     rank_shares: tuple[float, ...] = ()
     poisson_floor: float = 0.0
     poisson_floor_p95: float = 0.0
+    # False when no theme was dense enough to estimate dispersion; it is then Poisson (0).
+    dispersion_estimated: bool = True
 
     def __post_init__(self) -> None:
         values = (self.N_median, self.weekly_amplitude, self.jitter,
@@ -53,12 +55,18 @@ class GateProfile:
                 or not np.isfinite([self.poisson_floor, self.poisson_floor_p95]).all()
                 or min(self.poisson_floor, self.poisson_floor_p95) < 0):
             raise ValueError("invalid empirical rank curve or Poisson floor")
+        if not self.dispersion_estimated and (self.dispersion or self.poisson_floor
+                                              or self.poisson_floor_p95):
+            raise ValueError("an unestimated dispersion must be Poisson")
 
     def _fields(self) -> dict:
         fields = asdict(self)
         if self.version == 1:
             for key in ("rank_shares", "poisson_floor", "poisson_floor_p95"):
                 fields.pop(key)
+        if self.dispersion_estimated:
+            # Omitted at its default so profiles written before the field keep their hashes.
+            fields.pop("dispersion_estimated")
         return fields
 
     @property
@@ -76,6 +84,10 @@ class GateProfile:
         if result.content_hash != expected:
             raise ValueError("profile content hash mismatch")
         return result
+
+
+class SparseCountsError(ValueError):
+    """No theme has enough counts per bucket for a dispersion estimate."""
 
 
 def _dispersion(n: np.ndarray, N: np.ndarray, full: np.ndarray) -> float:
@@ -96,7 +108,7 @@ def _dispersion(n: np.ndarray, N: np.ndarray, full: np.ndarray) -> float:
     mean = np.median(local, axis=1)
     reliable = mean >= 5
     if not reliable.any():
-        raise ValueError("no themes have enough counts to estimate dispersion")
+        raise SparseCountsError("no themes have enough counts to estimate dispersion")
     alpha = (variance - mean) / np.maximum(mean ** 2, 1e-15)
     return float(np.median(np.maximum(0, alpha[reliable])))
 
@@ -170,10 +182,19 @@ def fit_profile(
         raise ValueError("at least two themes need positive median share")
     exponent = max(0.0, -float(theilslopes(np.log(positive), np.log(np.arange(1, len(positive) + 1)))[0]))
     curve = np.median(np.sort(shares, axis=0)[::-1], axis=1)
-    floor = [_dispersion(np.random.default_rng(seed).poisson(curve[:, None] * N), N, full)
-             for seed in range(800, 832)]
+    try:
+        dispersion = _dispersion(n, N, full)
+    except SparseCountsError:
+        # PLAN-016: at low volume (Hades, ~14 records a day) dispersion is not identifiable, and
+        # Poisson noise dominates NB2's mean + dispersion*mean**2 anyway. Record it, never guess.
+        dispersion, floor, estimated = 0.0, [0.0], False
+    else:
+        floor = [_dispersion(np.random.default_rng(seed).poisson(curve[:, None] * N), N, full)
+                 for seed in range(800, 832)]
+        estimated = True
     return GateProfile(n.shape[0], int(full.sum()), median, float(np.hypot(sine, cosine)),
                        jitter, exponent, float(np.median(shares.sum(axis=0))),
-                       _dispersion(n, N, full), source_dataset, source_hash, version=2,
+                       dispersion, source_dataset, source_hash, version=2,
                        rank_shares=tuple(curve), poisson_floor=float(np.median(floor)),
-                       poisson_floor_p95=float(np.quantile(floor, .95)))
+                       poisson_floor_p95=float(np.quantile(floor, .95)),
+                       dispersion_estimated=estimated)
