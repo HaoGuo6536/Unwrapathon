@@ -437,6 +437,16 @@ This is where the novelty budget goes. It is deliberately tiny.
   appearing fades at ~12 % per bucket; a theme that keeps recurring pins. With `w = 0` this
   is a plain EMA with α = 0.12 — the **baseline** the learned gate must beat.
 
+  **Deployed default (amended 2026-10-23, PLAN-016 Part A).** The pipeline deploys this
+  baseline: `w = 0`, a = 0.88 exactly (`temporal/stage.py::detect_default`, using
+  `baselines.run_ema`), with the Emerging and Fading rules below unchanged. PLAN-016's frozen
+  rule chose it (rule 5: 11 of 12 development bars; `spotify_90d` fails T4 on one false blip of
+  five). No learned candidate passed everywhere, and the legacy global gate froze (a > 0.99) or
+  left its training range on every development dataset. The learned gate of S6.4 stays a
+  research path, run only as a non-writing diagnostic (`run_stage(artifact=…, write=False)`).
+  `temporal.json` and `run.json` record the policy and a `settings_sha256` over every setting
+  and the policy, so later runs can show they used the same settings.
+
   **Emerging score.** `e_{i,t} = (x_{i,t} - s_{i,t-1}) / (s_{i,t-1} + ε)` — current share
   relative to decayed memory, reported as "(e + 1)× its baseline". Flag **Emerging** when
   `e_{i,t} ≥ 1` (current share at least 2× the decayed memory; `Settings.emerging_threshold`)
@@ -642,7 +652,7 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 |---|---|---|---|
 | E1 | Dedupe | planted exact + paraphrase dupes | both caught; re-ingest adds 0 |
 | E2 | Clustering | 8 planted topics + 20% noise | ≥ 7 recovered, purity ≥ 0.9, stable ids |
-| E3 | Temporal gate | synthetic spikes/blips/ramps | on guard-eligible persistent events (observed n ≥ 5 at onset and onset + 1): recall ≥ 0.9, delay ≤ 1 bucket (expected-count and all-event recall reported); FPR ≤ 0.1 blips; beats EMA baseline |
+| E3 | Temporal gate | synthetic spikes/blips/ramps | on guard-eligible persistent events (observed n ≥ 5 at onset and onset + 1): recall ≥ 0.9, delay ≤ 1 bucket (expected-count and all-event recall reported); FPR ≤ 0.1 blips; beats EMA baseline (applies to S6.4's learned gate; the deployed detector is the EMA itself, S6.2 amended 2026-10-23) |
 | E4 | Verifier | adversarial citation set (S8) | 100% of bad citations caught, 100% of good pass |
 | E5 | Labelling | 20 themes on real data | ≥ 80% `VERIFIED` after one retry |
 | E6 | End-to-end | cold start from cache | **informational** (since 2026-10-21): report the time to cards for about 20k blocks and the machine used; no pass bar (was ≤ 60 s on a laptop CPU) |
@@ -876,3 +886,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | S2 notes PLAN-015's result: a TRAIN-only Gemini splitter pilot failed the false-split bar (20/281, limit 14), with F1 0.826 and join recall 0.967; Gemini as the splitter is closed and E8 stays failed. No behaviour change. | Claude |
 | 2026-10-23 | §2.6 adds E12 (Unwrapped recap) and E13 (ransom-note bot) (PLAN-017, approved by Hao Guo). The D5, S8 and S10 amendments for fragments, `/unwrapped` and `/ransom` follow with PLAN-017 step 1. No behaviour change yet. | Claude |
 | 2026-10-23 | D5, S8.1 and S10 amended (PLAN-017, approved by Hao Guo): two fragment-only failure reasons, a model-free fragment verifier beside S8's unchanged `verify`, and the `/unwrapped` and `/ransom` endpoints, with `/ransom`'s wider pool of verified themes' member spans. No behaviour change until PLAN-017's code lands. | Claude |
+| 2026-10-23 | S6.2 and E3 amended (PLAN-016 Part A, the owner-approved frozen selection rule): the deployed temporal detector is the plain EMA baseline (α = 0.12, a = 0.88), chosen at 11 of 12 development bars with `spotify_90d` T4 failing; S6.4's learned gate is research only; runs record the policy and a settings hash. Pending the owner's acknowledgement in the batched review. | Claude |
