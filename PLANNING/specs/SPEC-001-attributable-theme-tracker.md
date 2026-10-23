@@ -274,6 +274,10 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   gate reached only F1 0.7496 with no false-split limit (0 false splits), below the owner's
   0.75 stop rule, so it stopped early and E8 stays failed
   (`docs/records/2026-10-22-eval-e8-v5-gated-student.md`).
+  PLAN-015 then piloted Gemini itself as the splitter on v2 TRAIN. Boundary F1 (0.826) and
+  synthetic-join recall (0.967) cleared their bars, but it split 20 of 281 single-point reviews
+  (limit 14), so Gemini as the splitter is closed and E8 stays failed
+  (`docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md`).
 
 **S3 Embedding**
 
@@ -795,7 +799,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-012 — COMPLETED 2026-10-22 (E8 failed, accepted by the owner; single-pass) — [archive/plans/PLAN-012-theme-quality.md](../archive/plans/PLAN-012-theme-quality.md)
 - PLAN-013 — COMPLETED 2026-10-22 (E3 failed, accepted by the owner) — [archive/plans/PLAN-013-gate-training-and-fgdn.md](../archive/plans/PLAN-013-gate-training-and-fgdn.md)
 - PLAN-014 — COMPLETED 2026-10-22 (early stop; E8 stays failed) — [archive/plans/PLAN-014-splitter-multi-topic-gate.md](../archive/plans/PLAN-014-splitter-multi-topic-gate.md)
-- PLAN-015 — LIVE (TRAIN-only Gemini splitter pilot) — [plans/PLAN-015-gemini-splitter-pilot.md](../plans/PLAN-015-gemini-splitter-pilot.md)
+- PLAN-015 — COMPLETED 2026-10-23 (Gemini splitter pilot failed false splits; E8 stays failed) — [archive/plans/PLAN-015-gemini-splitter-pilot.md](../archive/plans/PLAN-015-gemini-splitter-pilot.md)
 - PLAN-016 — LIVE (thresholds on unseen datasets) — [plans/PLAN-016-threshold-generalization.md](../plans/PLAN-016-threshold-generalization.md)
 
 ## 7. History
@@ -835,3 +839,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-22 | D2 amended (PLAN-012 changes 20 and 21, PLAN-013 Part B): the purity sidecars, `centroid_series.npz` and `group_stats.json`'s `owner_override`. | Claude |
 | 2026-10-22 | S2 notes PLAN-014's result: a review-level multi-topic gate cannot lift development F1 to the owner's 0.75 even when perfect (0.7496), so E8 stays failed. No behaviour change. | Claude |
 | 2026-10-23 | §2.6 adds E11, generalization to unseen datasets (PLAN-016, approved by Hao Guo): temporal bars T1–T4 and an owner topic sign-off without an override, scored per dataset on two datasets pulled after the freeze. No behaviour change yet. | Claude |
+| 2026-10-23 | S2 notes PLAN-015's result: a TRAIN-only Gemini splitter pilot failed the false-split bar (20/281, limit 14), with F1 0.826 and join recall 0.967; Gemini as the splitter is closed and E8 stays failed. No behaviour change. | Claude |

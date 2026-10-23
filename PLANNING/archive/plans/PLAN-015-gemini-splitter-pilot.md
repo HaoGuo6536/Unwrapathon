@@ -2,7 +2,7 @@
 id: PLAN-015
 type: plan
 title: A TRAIN-only pilot tests Gemini as the splitter against E8's metrics
-status: LIVE
+status: COMPLETED
 created: 2026-10-22
 updated: 2026-10-23
 owner: Hao Guo
@@ -11,12 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: owner request 2026-10-22 (PLAN-014 §7, "Gemini as the splitter")
-evidence: none yet
+evidence: docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md (FAIL on false splits; Opus review ACCEPT)
+archived: 2026-10-23
 ---
 
 # PLAN-015 — A TRAIN-only pilot tests Gemini as the splitter against E8's metrics
 
-> Status: LIVE from 2026-10-22 (approved by Hao Guo, as written). Measurement only, on teacher v2 TRAIN. It changes no repository code, promotes no splitter, ships nothing and leaves the v2 TEST sealed. Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S2 and E8. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-23 and archived (LIVE from 2026-10-22, approved by Hao Guo). **FAIL:** Gemini split 20 of 281 single-point reviews (limit 14); F1 0.826 and join recall 0.967 passed. Gemini as the splitter is closed and E8 stays failed under R23. Measurement only, on teacher v2 TRAIN. It changes no repository code, promotes no splitter, ships nothing and leaves the v2 TEST sealed. Relates to [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S2 and E8. See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -155,12 +156,12 @@ effort. The worker never commits and never touches TEST.
 
 ## 8. Definition of done
 
-- [ ] The protocol is frozen and hashed before the first live call.
-- [ ] The 60 calls ran and every response is cached; the scored result and the owner check file
-  are written.
-- [ ] The record is in `docs/records/` with the verdict, and the Opus review has passed.
-- [ ] The outcome is closed. On a FAIL, Gemini as the splitter is closed and E8 stays failed
-  under R23. On a GO, the owner's decision on a rollout plan is recorded.
+- [x] The protocol is frozen and hashed before the first live call (`f5ca1de4…`, 07:00:40 UTC; first envelope 07:05:11 UTC).
+- [x] The 60 calls ran and every response is cached; the scored result and the owner check file
+  are written. 68 calls of 80; `data/cache/gemini_splitter_pilot/`, including `false_splits.md`.
+- [x] The record is in `docs/records/` with the verdict, and the Opus review has passed. `docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md`: FAIL; review ACCEPT.
+- [x] The outcome is closed. On a FAIL, Gemini as the splitter is closed and E8 stays failed
+  under R23. On a GO, the owner's decision on a rollout plan is recorded. FAIL: Gemini as the splitter is closed, and E8 stays failed under R23.
 
 ## 9. Execution log
 
@@ -169,3 +170,8 @@ effort. The worker never commits and never touches TEST.
 | 2026-10-22 | Written | DRAFT for the owner's approval, after the owner asked for a TRAIN-only Gemini splitter pilot in-session. The prior on false splits (3 of 24) was recomputed from the change 18a cache | this file |
 | 2026-10-22 | Approval | DRAFT → LIVE (Hao Guo), as written. GPT 6 Astra (xhigh) builds and freezes the scripts offline; the orchestrator runs the 60 live calls after a quota preflight; then an Opus review. The owner is asked again only on a GO or if the 80-call cap would be exceeded | in-session |
 | 2026-10-23 | Amendment 1 | Per-source F1 ≥ 0.70 and join recall ≥ 0.80 added to the GO rule, before any live call; false splits stay pooled (§1). Owner asked for a recommendation; applied by the orchestrator, so it can be reverted before scoring | in-session |
+| 2026-10-23 | Build (Astra, xhigh) | Scripts built and frozen offline (`f5ca1de4…`). 12 synthetic checks passed; the fake dry run gave F1 1.0, 0 false splits and join recall 1.0; the rerun was all cache hits. Join generator: eligible 107 / 94 / 52, 100 pairs per source, no mapping exclusions. 66 planned calls including 6 preflights | `unwrap2-p015-astra-1` |
+| 2026-10-23 | Live calls (orchestrator) | Quota preflight ok. 68 calls (60 first attempts, 6 preflights, 2 span-check retries) in 23 minutes; all 1,652 texts accepted | `data/cache/gemini_splitter_pilot/`; `live-pass-1.json` |
+| 2026-10-23 | Score | **FAIL.** Pooled F1 0.826 (0.804–0.848); false splits **20/281** (7.1%, limit 14); join recall 0.967. Per source: F1 0.819 / 0.809 / 0.845 and joins 0.985 / 0.920 / 0.995 (Amendment 1 passes); false splits 10/102, 5/94, 5/85. Named cases 2/2 | `live-score-1/results.json` |
+| 2026-10-23 | Opus review | **ACCEPT.** Every number reproduced with an independent scorer; FAIL under both rules. Sealing and pre-registration order held. In 10 disputed reviews, 8 were Gemini splitting one topic into sub-points and 2 were plausibly topics the teacher merged | `docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md` (Independent review) |
+| 2026-10-23 | Closed | Every §8 item checked; archived as COMPLETED. Gemini as the splitter is closed; E8 stays failed under R23. The two-call agreement idea (§7) was not run and is left to the owner | this file |
