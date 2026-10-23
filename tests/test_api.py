@@ -11,7 +11,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
+from test_ransom import (
+    QUESTION,
+    FakeClient,
+    FakeEmbedder,
+    good_payload,
+    make_ransom_dataset,
+    offline_ransom,  # noqa: F401 -- autouse offline guard shared by the endpoint tests.
+)
 
+from unwrapathon.config import Settings
+from unwrapathon.report import ransom
 from unwrapathon.report.api import create_app
 
 FIXTURE = Path(__file__).parent / "fixtures/run_fixture.json"
@@ -38,7 +48,11 @@ def test_list_meta_carries_served_dataset(client, url):
     assert response.status_code == 200
     meta = response.json()["meta"]
     assert meta["dataset"] == fixture["dataset"]
-    assert {key: meta[key] for key in fixture["meta"]} == fixture["meta"]
+    assert {key: meta[key] for key in fixture["meta"] if key != "fallbacks"} == {
+        key: value for key, value in fixture["meta"].items() if key != "fallbacks"}
+    assert meta["fallbacks"] == [*fixture["meta"]["fallbacks"],
+                                "FALLBACK: unwrapped: missing or invalid artifact/input; artifact dropped",
+                                "FALLBACK: fragments: missing or invalid artifact/input; pool dropped"]
 
 
 def test_theme_detail_and_404(client):
@@ -234,3 +248,137 @@ def test_old_run_keeps_frontend_themes_fallback(tmp_path):
     with TestClient(create_app(target)) as client:
         assert client.get("/topics").status_code == 404
         assert client.get("/themes").status_code == 200
+
+
+def test_unwrapped_200_snapshot_no_request_io(tmp_path, monkeypatch):
+    directory, run, _, _ = make_ransom_dataset(tmp_path)
+    expected = json.loads((directory / "unwrapped.json").read_text(encoding="utf-8"))
+    app = create_app(directory / "run.json")
+    with TestClient(app) as client:
+        assert client.get("/themes").json()["meta"]["fallbacks"] == run.meta.fallbacks
+        (directory / "unwrapped.json").unlink()
+        def forbidden(*args, **kwargs):
+            raise AssertionError("request I/O")
+        monkeypatch.setattr(builtins, "open", forbidden)
+        monkeypatch.setattr(io, "open", forbidden)
+        response = client.get("/unwrapped")
+        assert response.status_code == 200 and response.json() == expected
+
+
+@pytest.mark.parametrize("name", ["absent", "invalid", "records.jsonl", "themes.jsonl", "groups.jsonl",
+                                  "labels.jsonl", "review_meta.json", "run.json", "dataset.json", "raw.jsonl",
+                                  "embed_stats.json", "block_ids.txt", "block_embeddings.npy"])
+def test_unwrapped_404_absent_invalid_or_any_stale_pin(tmp_path, name):
+    directory, _, _, _ = make_ransom_dataset(tmp_path)
+    artifact = directory / "unwrapped.json"
+    if name == "absent":
+        artifact.unlink()
+    elif name == "invalid":
+        artifact.write_text("{}", encoding="utf-8")
+    else:
+        path = directory / name
+        path.write_bytes(path.read_bytes() + b"\n")
+    with TestClient(create_app(directory / "run.json")) as client:
+        assert client.get("/unwrapped").status_code == 404
+        fallbacks = client.get("/themes").json()["meta"]["fallbacks"]
+        assert any("FALLBACK: unwrapped:" in f for f in fallbacks)
+
+
+def test_ransom_live_cache_and_explicit_offline_lucky_dip(tmp_path):
+    directory, run, pool, matrix = make_ransom_dataset(tmp_path)
+    entry = ransom.rehearse_question(QUESTION, run, pool, matrix, FakeEmbedder(),
+                                     FakeClient([good_payload(run)]), Settings())
+    custom = directory / "custom-ransom.json"
+    ransom.save_ransom_cache(custom, {QUESTION: entry})
+    fake, embedder = FakeClient([good_payload(run)]), FakeEmbedder()
+    app = create_app(directory / "run.json", embedder=embedder, client=fake, ransom_cache_path=custom)
+    with TestClient(app) as client:
+        response = client.post("/ransom", json={"question": "  WHAT changed ABOUT playback? "})
+        assert response.status_code == 200 and response.json()["source"] == "cache"
+        assert not fake.calls and not embedder.calls
+        response = client.post("/ransom", json={"question": "Another question"})
+        assert response.status_code == 200 and response.json()["source"] == "live" and len(fake.calls) == 1
+        app.state.ask_client = None
+        response = client.post("/ransom", json={"question": "Not rehearsed"})
+        assert response.status_code == 503 and "try a rehearsed question" in response.json()["error"]
+        response = client.post("/ransom", json={"question": QUESTION, "mode": "lucky_dip"})
+        assert response.status_code == 200 and response.json()["source"] == "lucky_dip"
+        assert len(response.json()["fragments"]) == 4 and len(fake.calls) == 1
+    assert not (directory / "ransom_cache.json").exists()
+    assert ransom.load_ransom_cache(custom)[QUESTION.casefold()].answer.source == "live"
+
+
+def test_ransom_drops_stale_and_failed_cache_with_meta_fallback(tmp_path):
+    directory, run, pool, matrix = make_ransom_dataset(tmp_path)
+    entry = ransom.rehearse_question(QUESTION, run, pool, matrix, FakeEmbedder(),
+                                     FakeClient([good_payload(run)]), Settings())
+    entry.answer.pool_ids.reverse()
+    ransom.save_ransom_cache(directory / "ransom_cache.json", {QUESTION: entry})
+    with TestClient(create_app(directory / "run.json")) as client:
+        assert client.post("/ransom", json={"question": QUESTION}).status_code == 503
+        assert any("FALLBACK: ransom cache: dropped 1" in f
+                   for f in client.get("/themes").json()["meta"]["fallbacks"])
+
+
+@pytest.mark.parametrize("payload,status,error", [({"fragments": []}, 200, "NO_FRAGMENTS"),
+                                                 ("malformed", 503, "MALFORMED_OUTPUT")])
+def test_ransom_empty_and_malformed_endpoint(tmp_path, payload, status, error):
+    directory, _, _, _ = make_ransom_dataset(tmp_path)
+    fake = FakeClient([payload])
+    with TestClient(create_app(directory / "run.json", embedder=FakeEmbedder(), client=fake)) as client:
+        response = client.post("/ransom", json={"question": QUESTION})
+        assert response.status_code == status and response.json()["error"] == error
+    assert len(fake.calls) == 1
+
+
+def test_ransom_missing_pool_returns_nearest_topics_without_call(tmp_path):
+    directory, _, _, _ = make_ransom_dataset(tmp_path)
+    (directory / "fragments.json").unlink()
+    fake = FakeClient()
+    with TestClient(create_app(directory / "run.json", embedder=FakeEmbedder(), client=fake)) as client:
+        response = client.post("/ransom", json={"question": QUESTION})
+        assert response.status_code == 200 and response.json()["error"] == "NO_FRAGMENTS"
+        assert response.json()["topic_ids"] == ["topic-a"]
+    assert not fake.calls
+
+
+@pytest.mark.parametrize("question", ["", "  ", "x" * 501, None, 123])
+def test_ransom_request_validation(client, question):
+    assert client.post("/ransom", json={"question": question}).status_code == 422
+    assert client.post("/ransom", json={"question": "ok", "mode": "invent"}).status_code == 422
+
+
+def test_ransom_lucky_dip_loads_local_only_without_changing_ask(tmp_path, monkeypatch):
+    directory, run, _, _ = make_ransom_dataset(tmp_path)
+    loads = []
+    monkeypatch.setattr(ransom, "load_local_embedder", lambda name: loads.append(name) or FakeEmbedder())
+    app = create_app(directory / "run.json")
+    with TestClient(app) as client:
+        for _ in range(2):
+            assert client.post("/ransom", json={"question": QUESTION, "mode": "lucky_dip"}).status_code == 200
+        assert client.post("/ask", json={"question": QUESTION}).status_code == 503
+    assert loads == [run.meta.embedding_model] and app.state.ask_embedder is None
+
+
+def test_ransom_no_local_weights_loading_and_no_question_model(tmp_path):
+    directory, _, _, _ = make_ransom_dataset(tmp_path)
+    app = create_app(directory / "run.json", client=FakeClient())
+    with TestClient(app) as client:
+        response = client.post("/ransom", json={"question": QUESTION, "mode": "lucky_dip"})
+        assert response.status_code == 503 and "cached question model" in response.json()["error"]
+        response = client.post("/ransom", json={"question": QUESTION})
+        assert response.status_code == 503 and "no question model" in response.json()["error"]
+        app.state.ask_model_loading = True
+        response = client.post("/ransom", json={"question": QUESTION})
+        assert response.status_code == 503 and response.json()["error"] == "question model still loading"
+
+
+def test_ransom_centroid_fallback_survives_missing_matrix(tmp_path):
+    directory, _, _, _ = make_ransom_dataset(tmp_path)
+    (directory / "block_embeddings.npy").unlink()
+    with TestClient(create_app(directory / "run.json", embedder=FakeEmbedder())) as client:
+        response = client.post("/ransom", json={"question": QUESTION, "mode": "lucky_dip"})
+        assert response.status_code == 200 and response.json()["fragments"]
+        fallbacks = client.get("/themes").json()["meta"]["fallbacks"]
+        assert any("using theme centroids" in f for f in fallbacks)
+        assert client.get("/unwrapped").status_code == 404

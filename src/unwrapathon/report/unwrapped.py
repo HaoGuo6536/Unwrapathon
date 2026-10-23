@@ -81,6 +81,8 @@ class FragmentRecord(BaseModel):
     date: date
     block_rows: list[int]
     block_ids: list[str]
+    # Row-aligned raw blocks: merged member spans alone cannot identify a row's text.
+    block_spans: list[str] = Field(default_factory=list)
 
 
 class FragmentTheme(BaseModel):
@@ -544,9 +546,11 @@ def build_fragment_pool(directory: str | Path) -> FragmentPool:
             record = records[rid]
             bids = [b.block_id for b in sorted(record.blocks, key=lambda b: (b.char_start, b.block_id))
                     if b.block_id in members and b.block_id in rows and block_raw_span(record, b) is not None]
+            by_id = {b.block_id: b for b in record.blocks}
             entries[rid] = FragmentRecord(member_spans=spans.get(rid, []),
                                            timestamp_source=record.timestamp_source, date=_day(record),
-                                           block_rows=[rows[bid] for bid in bids], block_ids=bids)
+                                           block_rows=[rows[bid] for bid in bids], block_ids=bids,
+                                           block_spans=[block_raw_span(record, by_id[bid]) for bid in bids])
         index[tid] = FragmentTheme(parent_theme_id=theme.parent_theme_id,
                                    verification=theme.verification, records=entries)
     if pins != input_pins(directory):
@@ -582,13 +586,19 @@ def load_unwrapped(path: str | Path, directory: str | Path, *,
     return artifact, []
 
 
-def load_fragment_pool(path: str | Path, directory: str | Path) -> tuple[FragmentPool | None, list[str]]:
+def load_fragment_pool(path: str | Path, directory: str | Path, *,
+                       allow_embedding_fallback: bool = False) -> tuple[FragmentPool | None, list[str]]:
     try:
         pool = FragmentPool.model_validate_json(Path(path).read_text(encoding="utf-8"))
         pins = input_pins(directory)
-        if (pool.inputs_sha256 != pins or pool.embedding_sha256 != pins["embedding_sha256"]
+        optional = {"block_embeddings.npy", "block_ids.txt", "embed_stats.json"} if allow_embedding_fallback else set()
+        content_pins = {k: v for k, v in pins.items() if k not in optional}
+        saved_pins = {k: v for k, v in pool.inputs_sha256.items() if k not in optional}
+        if (saved_pins != content_pins or pool.embedding_sha256 != pins["embedding_sha256"]
                 or pool.themes_sha256 != pins["themes.jsonl"] or pool.run_sha256 != pins["run.json"]):
             return None, ["FALLBACK: fragments: stale input pin; pool dropped, rebuild fragments"]
     except (OSError, ValueError, KeyError, TypeError):
         return None, ["FALLBACK: fragments: missing or invalid artifact/input; pool dropped"]
+    if any(pool.inputs_sha256.get(k) != pins.get(k) for k in optional):
+        return pool, ["FALLBACK: fragments: embedding files changed; member spans retained, recheck ranking"]
     return pool, []

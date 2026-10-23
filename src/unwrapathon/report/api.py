@@ -1,6 +1,7 @@
 """Read endpoints and verified Q&A over a validated in-memory snapshot."""
 
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
@@ -8,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from unwrapathon.config import Settings
 from unwrapathon.log import get_logger, log_fallback
+from unwrapathon.report import ransom
 from unwrapathon.report.ask import (
     NO_EVIDENCE,
     answer_question,
@@ -17,6 +19,7 @@ from unwrapathon.report.ask import (
     still_valid,
 )
 from unwrapathon.report.run_artifact import RunArtifact
+from unwrapathon.report.unwrapped import load_fragment_pool, load_unwrapped
 
 logger = get_logger(__name__)
 
@@ -33,7 +36,7 @@ class AskRequest(BaseModel):
 
 
 def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=None,
-               settings=None) -> FastAPI:
+               settings=None, ransom_cache_path=None) -> FastAPI:
     run = RunArtifact.model_validate_json(Path(run_path).read_text(encoding="utf-8"))
     loaded = load_ask_cache(ask_cache_path if ask_cache_path is not None
                             else Path(run_path).parent / "ask_cache.json")
@@ -47,6 +50,17 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     app = FastAPI(title="Attributable Theme Tracker")
     payload = run.model_dump(mode="json")
     meta = {**payload["meta"], "dataset": run.dataset}
+    directory = Path(run_path).parent
+    unwrapped, unwrapped_fallbacks = load_unwrapped(directory / "unwrapped.json", directory)
+    fragment_pool, fragment_fallbacks = load_fragment_pool(
+        directory / "fragments.json", directory, allow_embedding_fallback=True)
+    matrix, embedding_fallbacks = (ransom.load_block_embeddings(directory, run, fragment_pool)
+                                   if fragment_pool is not None else (None, []))
+    ransom_cache, cache_fallbacks = ransom.validated_cache(
+        ransom_cache_path if ransom_cache_path is not None else directory / "ransom_cache.json",
+        run, fragment_pool, matrix)
+    meta["fallbacks"] = [*meta["fallbacks"], *unwrapped_fallbacks, *fragment_fallbacks,
+                         *embedding_fallbacks, *cache_fallbacks]
     full = {theme["theme_id"]: theme for theme in payload["themes"]}
     summaries = {}
     for key, theme in full.items():
@@ -71,6 +85,45 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     app.state.ask_client = client
     app.state.ask_model_loading = False
     app.state.ask_settings = settings if settings is not None else Settings()
+    app.state.ransom_embedder = None
+
+    @app.get("/unwrapped")
+    def unwrapped_snapshot():
+        if unwrapped is None:
+            raise HTTPException(404, "Unwrapped unavailable; use Topics or rebuild Unwrapped")
+        return unwrapped
+
+    class RansomRequest(AskRequest):
+        mode: Literal["live", "lucky_dip"] = "live"
+
+    @app.post("/ransom")
+    def ransom_note(request: RansomRequest):
+        lucky = request.mode == "lucky_dip"
+        cached = ransom_cache.get(normalise_question(request.question))
+        if not lucky and cached is not None:
+            return cached.model_copy(update={"source": "cache"})
+        if not lucky and app.state.ask_client is None:
+            return JSONResponse({"error": "live questions need the network; try a rehearsed question"},
+                                status_code=503)
+        question_embedder = app.state.ask_embedder or app.state.ransom_embedder
+        if question_embedder is None and app.state.ask_model_loading:
+            return JSONResponse({"error": "question model still loading"}, status_code=503)
+        if question_embedder is None and lucky:
+            try:
+                question_embedder = ransom.load_local_embedder(run.meta.embedding_model)
+                app.state.ransom_embedder = question_embedder
+            except Exception:  # noqa: BLE001 -- no download or exception body on the offline path.
+                return JSONResponse({"error": "lucky dip needs a cached question model; try a rehearsed question"},
+                                    status_code=503)
+        if question_embedder is None:
+            return JSONResponse({"error": "live questions are disabled (no question model); "
+                                          "try a rehearsed question"}, status_code=503)
+        answer = ransom.answer_ransom(request.question, run, fragment_pool, matrix,
+                                       question_embedder, app.state.ask_client, app.state.ask_settings,
+                                       lucky_dip=lucky)
+        if answer.error not in {None, ransom.NO_FRAGMENTS}:
+            return JSONResponse({"error": answer.error}, status_code=503)
+        return answer
 
     @app.get("/themes")
     def themes():
