@@ -182,8 +182,15 @@ def test_exact_pull_and_pipeline_commands(cli, capsys, source, option, app, lang
     assert pipeline == [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset,
                         "--raw", str(raw_path(source, day, app=app)), "--no-split"]
     output = capsys.readouterr().out
-    assert "Labelling: LIVE" in output and f"{app}: pulled" in output
+    assert "Labelling and purity checks: LIVE" in output and f"{app}: pulled" in output
     assert output.index("Stages:") < output.index(f"{app}: pulled")
+
+
+def test_printed_stages_match_the_single_pass_runner(cli):
+    spec = importlib.util.spec_from_file_location("run_pipeline", ROOT / "scripts/run_pipeline.py")
+    runner = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runner)
+    assert cli.STAGES == " -> ".join(runner.SINGLE_STAGES)
 
 
 def test_absent_passthroughs_keep_pull_defaults(cli):

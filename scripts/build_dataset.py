@@ -20,7 +20,8 @@ from unwrapathon.paths import processed_dir, raw_path
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {"spotify_90d", "spotify_6w", "gplay_apps", "steam_games"}
-STAGES = "ingest -> embed -> themes -> temporal -> label -> group -> report"
+# Mirrors run_pipeline.py's SINGLE_STAGES; tests/test_build_dataset.py keeps the two in step.
+STAGES = "ingest -> embed -> themes -> temporal -> label -> purity -> group -> report"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -334,7 +335,8 @@ def main(argv: list[str] | None = None) -> int:
         for app, path in zip(apps, files, strict=True):
             print(f"Raw {app}: {path} ({'cached' if path.is_file() else 'pull planned'})")
         print(f"Stages: {'cached raw' if args.offline else 'pull/cache'} -> {STAGES} (--no-split)")
-        print("Labelling: " + ("offline; no live calls" if args.offline else "LIVE (cache misses); Gemini default"))
+        print("Labelling and purity checks: " + ("offline; no live calls" if args.offline
+                                                 else "LIVE (cache misses); Gemini default"))
         print("Serve: " + ("disabled" if args.no_serve else f"API port {args.port}; UI {args.ui}"), flush=True)
         step = "port precheck"
         check_ports(args)

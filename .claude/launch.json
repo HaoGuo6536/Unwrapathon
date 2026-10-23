@@ -8,6 +8,12 @@
       "port": 8000
     },
     {
+      "name": "api-steam-hades",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/serve.py", "--dataset", "steam_1145360", "--offline", "--no-ask-model", "--port", "8000"],
+      "port": 8000
+    },
+    {
       "name": "api-fixture",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["scripts/serve.py", "--dataset", "fixture", "--run", "tests/fixtures/run_fixture.json", "--offline", "--no-ask-model", "--port", "8000"],
