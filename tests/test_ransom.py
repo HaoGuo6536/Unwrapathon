@@ -434,17 +434,34 @@ def test_no_fragment_cache_is_revalidated(dataset):
 
 def test_lucky_dip_best_sentence_four_spans_and_word_verification(dataset):
     _, run, pool, matrix = dataset
-    first, best = "Music sounds quite lovely.", "Playback keeps stopping constantly."
-    for rid in list(run.records)[:4]:
-        run.records[rid].content_raw = first + " " + best
+    first = "Music sounds quite lovely."
+    best = ["Playback keeps stopping constantly.", "Playback stops every single time.",
+            "Playback halts when screens lock.", "Playback freezes after one song."]
+    for rid, sentence in zip(list(run.records)[:4], best, strict=True):
+        run.records[rid].content_raw = first + " " + sentence
         entry = pool.themes["theme-a"].records[rid]
         entry.member_spans = entry.block_spans = [run.records[rid].content_raw]
-    embedder = FakeEmbedder(vectors={first: [0, 1], best: [1, 0]})
+    embedder = FakeEmbedder(vectors={first: [0, 1]})
     client = FakeClient(error=AssertionError("must not call"))
     answer = answer_ransom(QUESTION, run, pool, matrix, embedder, client, Settings(), lucky_dip=True)
-    assert answer.source == "lucky_dip" and [f.quote for f in answer.fragments] == [best] * 4
+    assert answer.source == "lucky_dip" and [f.quote for f in answer.fragments] == best
     assert answer.verification.verdict == "VERIFIED" and not client.calls
     assert all(len(f.quote.split()) >= 3 for f in answer.fragments)
+
+
+def test_lucky_dip_skips_checklist_lines_and_repeats(dataset):
+    _, run, pool, matrix = dataset
+    repeated = "Same words every time."
+    for rid in list(run.records)[:4]:  # The four closest spans are one Steam template.
+        run.records[rid].content_raw = "☐ Not too bad.\n" + repeated
+        entry = pool.themes["theme-a"].records[rid]
+        entry.member_spans = entry.block_spans = [run.records[rid].content_raw]
+    answer = answer_ransom(QUESTION, run, pool, matrix, FakeEmbedder(), None, Settings(), lucky_dip=True)
+    quotes = [f.quote for f in answer.fragments]
+    assert len(quotes) == 4 and quotes[0] == repeated and len(set(quotes)) == 4
+    assert not any(q.startswith("☐") for q in quotes)
+    assert [f.record_id for f in answer.fragments][1:] == list(run.records)[4:7]
+    assert answer.verification.verdict == "VERIFIED"
 
 
 def test_lucky_dip_does_not_cut_contractions_or_hyphens(dataset):

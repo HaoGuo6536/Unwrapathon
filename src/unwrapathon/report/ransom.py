@@ -33,6 +33,9 @@ MAX_SPAN_CHARS = 300
 PROMPT_BUDGET = 24000
 RETRY_BUDGET = 4000
 TIMEOUT_S = 30.0
+LUCKY_FRAGMENTS = 4
+# Checkbox and tick glyphs that open review-template lines (☐ ☑ ☒ □ ■ ✓ ✔ ✕ ✖ ✗ ✘ ✅ ❌).
+_CHECKLIST = re.compile("[☐-☒■□✓-✘✅❌]")
 NO_FRAGMENTS = "NO_FRAGMENTS"
 ErrorCode = Literal["NO_FRAGMENTS", "EMBEDDING_FAILED", "PROVIDER_FAILED", "PROVIDER_REFUSAL",
                     "MALFORMED_OUTPUT", "TIMED_OUT"]
@@ -335,11 +338,16 @@ def _provider_attempt(prompt, client, settings, timeout_s):
 
 
 def _lucky_fragments(spans, raw, embedder, vector):
-    fragments = []
-    for span in spans[:4]:
+    # Walk the ranked spans until four distinct sentences: Steam's checklist templates
+    # ("☐ Not too bad") repeat verbatim across reviews and read as failed checks.
+    fragments, seen = [], set()
+    for span in spans:
+        if len(fragments) == LUCKY_FRAGMENTS:
+            break
         sentences = [text.strip() for text in re.split(r"(?<=[.!?])\s+|\n+", span.quote)]
         candidates = [FragmentInput(record_id=span.record_id, quote=text) for text in sentences
-                      if text and _verify([Citation(record_id=span.record_id, quote=text)], [span], raw).passed]
+                      if text and not _CHECKLIST.match(text) and _fold(text) not in seen
+                      and _verify([Citation(record_id=span.record_id, quote=text)], [span], raw).passed]
         if not candidates:
             continue
         vectors = np.asarray(embedder.encode([c.quote for c in candidates]), dtype=float)
@@ -347,7 +355,12 @@ def _lucky_fragments(spans, raw, embedder, vector):
             raise ValueError("invalid sentence vectors")
         best = min(range(len(candidates)), key=lambda i: (-_cosine(vector, vectors[i]), i))
         fragments.append(candidates[best])
+        seen.add(_fold(candidates[best].quote))
     return fragments
+
+
+def _fold(text):
+    return " ".join(text.casefold().split())
 
 
 def _answer(question, run, pool, matrix, embedder, client, settings, *,
