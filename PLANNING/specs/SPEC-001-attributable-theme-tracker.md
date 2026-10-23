@@ -795,6 +795,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-013 — COMPLETED 2026-10-22 (E3 failed, accepted by the owner) — [archive/plans/PLAN-013-gate-training-and-fgdn.md](../archive/plans/PLAN-013-gate-training-and-fgdn.md)
 - PLAN-014 — COMPLETED 2026-10-22 (early stop; E8 stays failed) — [archive/plans/PLAN-014-splitter-multi-topic-gate.md](../archive/plans/PLAN-014-splitter-multi-topic-gate.md)
 - PLAN-015 — LIVE (TRAIN-only Gemini splitter pilot) — [plans/PLAN-015-gemini-splitter-pilot.md](../plans/PLAN-015-gemini-splitter-pilot.md)
+- PLAN-016 — DRAFT (thresholds on unseen datasets) — [plans/PLAN-016-threshold-generalization.md](../plans/PLAN-016-threshold-generalization.md)
 
 ## 7. History
 

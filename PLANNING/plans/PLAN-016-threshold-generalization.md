@@ -1,0 +1,232 @@
+---
+id: PLAN-016
+type: plan
+title: Shipped thresholds hold on datasets they were not tuned on
+status: DRAFT
+created: 2026-10-22
+updated: 2026-10-22
+owner: Hao Guo
+specs: [SPEC-001]
+direction_ids: n/a
+supersedes: none
+superseded_by: none
+source: owner request 2026-10-22 ("It's important that the system is generalizable")
+evidence: none yet
+---
+
+# PLAN-016 — Shipped thresholds hold on datasets they were not tuned on
+
+> Status: DRAFT, awaiting the owner's approval. Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S5.2, S5.3, S5.4, S6 and E2, E3, E7. See [../index.md](../index.md).
+
+## 1. Objective
+
+Every threshold the pipeline ships should work on a new dataset with no hand tuning. This plan
+does three things:
+- it fixes the one component that clearly does not generalize, the temporal gate;
+- it measures the rest out of sample;
+- it confirms both on **two new datasets** pulled after the protocol is frozen. Nobody inspects
+  them before scoring, and no setting changes after the freeze.
+
+**Rule for every fix:** no constant fitted to one dataset may enter the defaults. A per-dataset
+value is allowed only if a frozen rule computes it from that dataset's own unlabelled data,
+and the run records it, as `temporal/profile.py` already does.
+
+## 2. Starting point
+
+**How each threshold was set** (verified 2026-10-22):
+
+| Threshold | How it was set | Evidence of generality |
+|---|---|---|
+| Temporal gate `w, b` (S6.2) | **One global artifact** for every dataset, `data/cache/gate/gate_params.json` (commit `7db9204`, generator v1). It was trained on generic synthetic series: K = 50, T = 120, about 590 records a day. PLAN-013's per-dataset profiled gate failed E3 and was never deployed | **Fails.** See the table below |
+| Emerging guard n ≥ 5 on two buckets, e ≥ 1 | Fixed rules (owner decision A1), not fitted | It is an absolute count, so it scales with volume (table below) |
+| Bucket size, 1 day for every source | Decided on Spotify volume (SPEC §5: a median of 409 a day) | Untested at low volume |
+| Topic grouping τ_group = 0.53 (S5.3) | Chosen in-sample from 10,970 settings on `spotify_90d`, `spotify_6w`, `gplay_apps` and `steam_games`. The joint pass window is 0.5075–0.5571, and no held-out confirmation ran (`docs/records/2026-10-21-eval-e7-real-data.md`, review notes, attempt 2) | Unknown out of sample |
+| Owner override (`themes/group_overrides.py`) | Per-dataset by design; only `spotify_90d` (R15) | None, by definition; a new dataset gets none |
+| Consolidation τ = 0.6 centred (S5.2) | Post-hoc on the synthetic planted-topic test, after the pre-registered 1/√2 failed (E2 record) | Synthetic only |
+| Purity pass, 25% candidate share (S5.4) | `[assumed]`; Gemini judges | Spot-checked on Spotify only (R22) |
+
+**The temporal gate on every dataset that has a temporal run.** The stage's own FALLBACK
+limits are memory frozen ≤ 50% of theme-buckets and out-of-range ≤ 5%.
+
+| Dataset | Median records a day | Memory frozen (a > 0.99) | Out of training range | Theme-days with n ≥ 5 |
+|---|---:|---:|---:|---:|
+| `spotify_6w` | 384 | 45% | 9.1% | 69% |
+| `spotify_90d` | 409 | 52% | 6.0% | 73% |
+| `steam_1145360` (Hades) | 14 | 70% | **100%** | **0.3%** |
+
+- The deployed gate trips its own range limit even on Spotify.
+- On Hades:
+  - Strength is 0 for most themes. "Addictive and Highly Replayable Gameplay" (102 records)
+    never exceeds 4 × 10⁻⁷ in 92 days, although its daily share averages 7.4%.
+  - With s ≈ 0, the emerging score reaches the hundreds. One topic takes the whole ranking
+    (rank score 1.0; the next is 3 × 10⁻¹⁰⁹).
+  - Emerging and Shifting (both need n ≥ 5) can almost never fire.
+  - `run.json` lists the FALLBACKs, but the outputs are unchanged.
+- Session `local_664bce3f` changed only how strength is *displayed*. Its edits to
+  `report/api.py`, `scripts/streamlit_app.py` and `web/` are uncommitted. They must land before
+  this plan touches those files.
+
+**Topic list on Hades** (21 topics, 4 with more than one theme). This is a first look for the
+owner, not a verdict. Several generic topics look like duplicates that 0.53 did not merge:
+- "Praise for Hades as a Roguelike Masterpiece" (335 records), "One of the Best Games Ever"
+  (42) and "High Praise Living Up to the Hype" (14);
+- "Addictive and Highly Replayable Gameplay" (102) and "Addictive 'Just One More Run' Gameplay
+  Loop" (15);
+- "Praise for Vast Dialogue and Storytelling" (70) and "Rewarding Story and Return to Hades'
+  House" (14).
+
+This is the pattern the owner fixed by hand on Spotify (R15: the three appreciation themes
+became one topic).
+
+## 3. Changes
+
+### Part A — the temporal gate at any volume (code change, selected by a frozen rule)
+
+| # | Candidate | Detail |
+|---|---|---|
+| A0 | Current | The global legacy artifact. Baseline only; never selected |
+| A1 | Plain EMA | w = 0, α = 0.12 (S6.2's stated baseline). Nothing learned, so it cannot leave its training range |
+| A2 | Per-dataset profiled gate | At build time, `temporal/profile.fit_profile` on the dataset's own daily counts, then `scripts/train_gate.py --profile <json>` (train seed 1, held-out seed 2). The artifact and profile hash go in the run's `temporal.json` |
+| A3 | Legacy gate with an EMA fallback | Use A0, but switch to A1 when the stage's own frozen (> 50%) or range (> 5%) check trips. Today those checks only log |
+
+Each candidate runs with two bucket rules:
+- **daily** (current);
+- **adaptive**: the smallest of 1 or 7 days at which a theme at the dataset's median top-level
+  share expects at least `emerging_min_n` (5) records per bucket. This is derived from the
+  existing guard, not a new constant.
+
+That gives 8 combinations.
+
+**Bars**, on every dataset (T1–T3 are real data; T4 is synthetic):
+
+| Bar | Test | Pass |
+|---|---|---|
+| T1 | Memory frozen (a > 0.99), share of top-level theme-buckets | ≤ 0.50 |
+| T2 | Out of training range (any feature with absolute z above 4), share of theme-buckets; A1 has no range | ≤ 0.05 |
+| T3 | Strength tracks share: Spearman ρ, over top-level themes, between latest strength and share over the last 28 days | ≥ 0.80 |
+| T4 | Held-out synthetic series from the dataset's own profile: blip false-alarm rate, and E3's event F1 against the EMA baseline | FPR ≤ 0.10; F1 ≥ EMA's |
+
+Reported, not deciding: E3's guard-eligible recall and delay; the share of theme-buckets that
+can pass the Emerging guard; and the share of buckets with a defined Shifting centroid.
+
+**Selection rule** (frozen before scoring; applied on the development datasets `spotify_6w`,
+`spotify_90d` and `steam_1145360`):
+1. Keep the combinations that pass T1–T4 on all three.
+2. Prefer a learned one (A2, A3) only if its synthetic F1 beats A1's on every development
+   profile; S6.2's gate must earn its place. Among those, take the highest pooled synthetic F1.
+3. Otherwise take A1.
+4. Prefer daily buckets over adaptive when both pass.
+5. If nothing passes everywhere, take the combination with the most passes (ties go to the
+   simpler one) and record that.
+
+### Part B — grouping and consolidation, out of sample (measurement only)
+
+| # | Measurement | Detail |
+|---|---|---|
+| B1 | Owner topic review | For Hades and each new dataset, the owner gets the topic list with member themes, sizes and two typical quotes per theme (memory: owner-judges-evidence-on-topic). The owner marks each needed merge or split. **Pass:** the owner would sign off with no override entry |
+| B2 | Threshold sensitivity | Topic counts for τ_group from 0.49 to 0.57 in steps of 0.02, per dataset. Reported, not deciding |
+| B3 | Consolidation | Theme count, noise share and the duplicate theme pairs the owner flags in B1. Reported |
+
+On a B1 fail, this plan records it. A label-free grouping rule would be a separate plan; this
+one retunes nothing.
+
+### Part C — purity and Shifting on new data (reported)
+
+The purity removal share and its 30-judgement spot-check go to the owner, as R22 did. Shifting
+flags and their quotes are reported. Neither decides.
+
+### Part D — two confirmatory datasets
+
+- **Who picks:** the owner names two titles at approval, one low-volume (median under 30
+  records a day) and one high-volume (at least 100 a day). Either a Steam game or a Google Play
+  app is fine.
+- **How they run:** each is pulled and built with `scripts/build_dataset.py` (pull → build →
+  label → purity → report) **after** the protocol and the Part A selection are frozen and
+  committed.
+- **What is scored:** T1–T4 and B1–B3, with no change to any setting.
+
+## 4. Sequence
+
+1. **Freeze the protocol.** In the run folder, with its SHA-256, before any new measurement:
+   - Part A's candidates, bucket rule, bars and selection rule;
+   - B1's review form;
+   - the two titles and the call budget.
+
+   It also proposes the SPEC-001 amendment that adds **E11, generalization to unseen
+   datasets**, made of T1–T4 and B1, to §2.6. Commit both.
+2. **Part A on development data** (worker, offline).
+   - Score all 8 combinations on the three development datasets and their profiles.
+   - Apply the selection rule.
+   - Record the result before writing any code.
+3. **Implement the selection** (worker; GitNexus impact check first). Likely touches:
+   - `temporal/stage.py` (artifact per dataset or the EMA fallback);
+   - `scripts/build_dataset.py` (profile and train at build time, if A2 wins);
+   - bucket handling (if adaptive wins).
+
+   Adaptive buckets reach the UI's day labels, so this step waits until session
+   `local_664bce3f`'s edits are committed. Tests; rebuild the three development datasets and
+   confirm the bars reproduce. Commit.
+4. **Confirmatory builds** (orchestrator). Quota preflight; pull and build the two new
+   datasets; cache every response. Nobody looks at their output before step 5.
+5. **Score E11.** T1–T4 by script, then B1 by the owner (one batched review that also covers
+   Hades), with B2, B3 and Part C reported.
+6. **Record and review.** `docs/records/<date>-eval-e11-generalization.md`, then an Opus
+   review. The verdict per dataset and per bar goes to the owner. A fail is recorded as a fail;
+   no setting changes on confirmatory data.
+
+**Budget:**
+- Part A: at most 2 CPU hours.
+- Gemini: at most 600 calls on the free tier for the two confirmatory builds. Hades took about
+  120; a high-volume app needs more labelling and purity calls. If the cap would be passed,
+  stop and ask.
+- Two public pulls.
+
+**Who:** GPT 6 Astra (xhigh) for Part A's measurement and implementation. The orchestrator
+runs pulls and live calls. Then an Opus review at high effort. The owner does B1 and the purity
+spot-check.
+
+## 5. Verification
+
+- The protocol hash is committed before Part A scoring. The Part A selection is committed
+  before the confirmatory pulls.
+- The confirmatory datasets' `run.json` files record the same settings hash as the frozen
+  selection.
+- A0's numbers reproduce the table in §2 before any candidate is scored.
+- `pytest`, `ruff` and `npm run build` pass after step 3. `gitnexus detect-changes -r
+  Unwrapathon --scope all` runs before the code commit.
+- The review recomputes T1–T4 from the stored outputs.
+
+## 6. Risks and open questions
+
+| Risk | Kind | Effect | Handling |
+|---|---|---|---|
+| EMA (A1) may win, retiring S6.2's learned gate | result | The "novelty budget" component goes unused | The selection rule makes the gate beat EMA to ship; the owner sees the comparison |
+| T3 uses a 28-day share; Hades-size data is noisy | method | ρ is unstable with few records | Reported with its theme count; the low-volume confirmatory dataset tests it |
+| Two confirmatory datasets is a small sample | method | One lucky pass | Volume is spread on purpose; per-dataset verdicts, not pooled |
+| B1 is the owner's judgement | method | Not automatic | Same standard as E7's sign-off; the form is frozen first |
+| Adaptive buckets change S6's semantics (Emerging is weekly on small data) | design | The UI says "today" when it means "this week" | The UI's bucket labels must follow the run's `bucket_seconds`; checked in step 3 |
+| Overlap with the strength-display session | coordination | Edit conflicts | Step 3 waits for that session's commit |
+
+## 7. Deferred follow-ups
+
+- A label-free grouping rule (for example a per-dataset cut from the merge-similarity curve),
+  only if B1 fails.
+- Per-dataset owner overrides stay available as a manual tool, but they do not count as
+  generalization.
+
+## 8. Definition of done
+
+- [ ] The protocol and the E11 amendment are frozen and committed before Part A scoring.
+- [ ] Part A's selection is recorded and implemented, with tests passing and the development
+  bars reproduced.
+- [ ] Both confirmatory datasets are built under the frozen settings and scored on T1–T4.
+- [ ] The owner's B1 review (Hades plus both new datasets) and the purity spot-check are
+  recorded.
+- [ ] The record and its Opus review are in `docs/records/`, and the owner's decision on any
+  failed bar is recorded.
+
+## 9. Execution log
+
+| Date | Step | Result | Evidence |
+|---|---|---|---|
+| 2026-10-22 | Written | DRAFT for the owner's approval, after the owner asked whether thresholds are fitted to datasets. Facts in §2 checked against `temporal.json`, `group_stats.json`, `run.json` and the E2 and E7 records | this file |
