@@ -103,7 +103,7 @@ def test_list_and_child_summaries_are_light_but_details_remain_full(client):
     for theme in summaries:
         original = full[theme["theme_id"]]
         assert not {"centroid", "member_block_ids", "label_attempts"} & theme.keys()
-        assert theme["state"] == {k: v for k, v in original["state"].items() if k not in {"n", "x", "a", "e"}}
+        assert theme["state"] == {k: v for k, v in original["state"].items() if k not in {"a", "e"}}
         assert theme["state"]["s"] == original["state"]["s"]
     for theme_id, original in full.items():
         detail = client.get(f"/themes/{theme_id}").json()

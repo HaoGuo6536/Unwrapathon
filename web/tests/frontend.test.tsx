@@ -111,7 +111,7 @@ describe('time series and trust', () => {
     expect(screen.getByText('Emerging · 3.0× baseline')).toBeTruthy()
     expect(screen.getByText('Fading')).toBeTruthy()
     expect(screen.getByText('Shifting')).toBeTruthy()
-    expect(screen.getByRole('img', { name: /Theme strength over 2 buckets/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Share of reviews per day over 2 buckets/ })).toBeTruthy()
   })
   it('trust contains all six exact server formulas, dimensions and total', () => {
     render(<InsightCard insight={theme('verified')} meta={run.meta} />)

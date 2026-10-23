@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, getTheme, isAbortError } from '../api/client'
 import { shiftingText } from '../api/drift'
+import { bucketDates, bucketUnit, frozenGate, percent, recentShare } from '../api/share'
 import type { LabelAttempt, RunMeta, TemporalState, Theme, ThemeLabel, TrustBreakdown, VerificationResult } from '../api/types'
 import { Icon } from './Icon'
 import { Meter } from './Meter'
@@ -35,6 +36,9 @@ export function InsightCard({ insight, meta, detail = false, kind }: { insight: 
   const passed = insight.verification?.passed ?? 0
   const state = insight.state
   const strength = state?.s.filter(Number.isFinite) ?? []
+  const recent = state ? recentShare(state) : null
+  const frozen = frozenGate(meta)
+  const unit = bucketUnit(state?.bucket_seconds ?? meta?.bucket_seconds)
   const latest = meta?.latest_bucket
   const counts = kind === 'Topic' && !state && insight.bucket_counts && Object.keys(insight.bucket_counts).length &&
     latest != null && Number.isInteger(latest) && latest >= 0
@@ -66,9 +70,20 @@ export function InsightCard({ insight, meta, detail = false, kind }: { insight: 
       {state?.fading && <span className="tag"><Icon name="trend-down" />Fading</span>}
       {insight.drift?.shifting && <span className="tag shifting"><Icon name="wave" />{shiftingText(insight.drift, meta)}</span>}
     </div>}
-    {state && <div className="history"><span className="muted">Strength over time</span><Sparkline values={state.s} />
-      {strength.length > 0 && <span className="history-latest"><strong className="num">{strength[strength.length - 1].toFixed(4)}</strong>latest strength</span>}</div>}
-    {counts && <div className="history"><span className="muted">{countsLabel}</span><Sparkline values={counts} label={countsLabel} />
+    {state && recent && <>
+      <div className="history"><span className="muted">Share of reviews per {unit}
+        <span className="history-legend"><span className="legend-bars">daily share</span><span className="legend-line">gated memory</span></span></span>
+        <Sparkline values={state.s} bars={state.x} label={`Share of reviews per ${unit}`} format={percent}
+          dates={bucketDates(state.origin, state.bucket_seconds, state.x!.length)} />
+        <span className="history-latest"><strong className="num">{percent(recent.share)}</strong>of reviews · last {recent.buckets} {unit}{recent.buckets === 1 ? '' : 's'}
+          <span className="history-sub">{recent.reviews != null && `${recent.reviews.toLocaleString()} ${recent.reviews === 1 ? 'review' : 'reviews'} · `}memory {percent(strength.at(-1) ?? NaN)}</span></span>
+      </div>
+      {frozen && <p className="history-note">Gated memory frozen in {frozen} of theme-{unit}s at this review volume, so the line under-reads. Read the bars.</p>}
+    </>}
+    {state && !recent && <div className="history"><span className="muted">Gated memory over time</span><Sparkline values={state.s} format={percent} />
+      {strength.length > 0 && <span className="history-latest"><strong className="num">{percent(strength[strength.length - 1])}</strong>gated memory · latest</span>}</div>}
+    {counts && <div className="history"><span className="muted">{countsLabel}</span><Sparkline values={counts} label={countsLabel} format={(value) => value.toLocaleString()}
+      dates={bucketDates(meta?.bucket_origin, meta?.bucket_seconds, counts.length)} />
       <span className="history-latest"><strong className="num">{counts[counts.length - 1].toLocaleString()}</strong>latest bucket</span></div>}
     {insight.label && <p className="confidence">Confidence: <strong className="num">{insight.label.confidence.toFixed(2)}</strong> · model self-report</p>}
     <QuoteList label={insight.label} verification={insight.verification} />

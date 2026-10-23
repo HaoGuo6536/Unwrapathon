@@ -35,8 +35,8 @@ try {
   assert.equal(await multi.getByText('✓ verified', { exact: true }).count(), 3)
   assert.equal(await single.getAttribute('class'), 'insight-card is-muted')
   assert.equal(await single.getByText('QUOTE_NOT_VERBATIM', { exact: true }).count(), 3)
-  // Served topics now carry a group TemporalState, so the strength line replaces the counts line.
-  assert.equal(await cards.getByText('Strength over time', { exact: true }).count(), 2)
+  // Served topics now carry a group TemporalState, so the share chart replaces the counts line.
+  assert.equal(await cards.getByRole('img', { name: /^Share of reviews per day over/ }).count(), 2)
   assert.equal(await cards.getByText('Records per bucket (all member themes)', { exact: true }).count(), 0)
   assert.equal(await multi.locator('polyline').count(), 1)
   assert.equal(await page.locator('.topic-members').count(), 0)

@@ -17,7 +17,7 @@ export interface TrustBreakdown {
 }
 export interface TemporalState {
   bucket_seconds: number; origin: number; s: number[]
-  // Stripped by list endpoints; theme detail retains the full series.
+  // List endpoints strip a and e (n and x stay for the share chart); theme detail keeps all.
   n?: number[]; x?: number[]; a?: number[]; e?: number[]
   emerging: boolean; fading: boolean; emerging_score: number; rank_score: number | null
 }

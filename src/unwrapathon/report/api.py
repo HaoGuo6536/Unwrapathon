@@ -53,7 +53,8 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
         summary = {k: v for k, v in theme.items()
                    if k not in {"centroid", "member_block_ids", "label_attempts"}}
         if theme["state"] is not None:
-            summary["state"] = {k: v for k, v in theme["state"].items() if k not in {"n", "x", "a", "e"}}
+            # n and x stay so list cards can show the observed daily share beside s.
+            summary["state"] = {k: v for k, v in theme["state"].items() if k not in {"a", "e"}}
         summaries[key] = summary
     roots = [theme for theme in run.themes if theme.parent_theme_id is None]
     # rank_score is a softmax value (never negative); missing scores sort as zero.

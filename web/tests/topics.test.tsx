@@ -59,7 +59,7 @@ describe('combined topic history', () => {
     expect(screen.getByText(countsLabel)).toBeTruthy()
     expect(screen.getByRole('img', { name: /Records per bucket.*5 buckets; latest count = 0/ })).toBeTruthy()
     expect(container.querySelector('polyline')?.getAttribute('points')).toBe('4,46 62,25 120,46 178,4 236,46')
-    expect(screen.queryByText('Strength over time')).toBeNull()
+    expect(screen.queryByRole('img', { name: /^Share of reviews per/ })).toBeNull()
   })
   it.each([null, undefined])('draws nothing without latest_bucket (%s)', (latest_bucket) => {
     render(<TopicCard topic={stateless()} themes={[]} meta={{ ...run.meta, latest_bucket: latest_bucket as null }} />)
@@ -80,10 +80,9 @@ describe('combined topic history', () => {
     expect(container.querySelector('circle')?.getAttribute('cy')).toBe('46')
     expect(screen.getByText(countsLabel)).toBeTruthy()
   })
-  it('prefers state.s when a topic has state', () => {
+  it('prefers the state share chart when a topic has state', () => {
     render(<TopicCard topic={{ ...stateless(), state: run.themes[0].state }} themes={[]} meta={run.meta} />)
-    expect(screen.getByText('Strength over time')).toBeTruthy()
-    expect(screen.getByRole('img', { name: /Theme strength over 2 buckets/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Share of reviews per day over 2 buckets: bars are the daily share/ })).toBeTruthy()
     expect(screen.queryByText(countsLabel)).toBeNull()
   })
   it('does not add a counts history to a theme without state', () => {
