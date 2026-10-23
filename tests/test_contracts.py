@@ -111,6 +111,7 @@ def test_enums_match_spec() -> None:
     assert {v.value for v in c.FailureReason} == {
         "ID_NOT_IN_THEME", "ID_UNKNOWN", "QUOTE_NOT_VERBATIM", "QUOTE_TOO_SHORT",
         "OUTSIDE_MEMBER_SPAN",  # PLAN-012 change 11
+        "FRAGMENT_TOO_SHORT", "NOT_WORD_ALIGNED",  # PLAN-017 B1, fragment verifier only
     }
     assert all(isinstance(v, str) for enum in (c.SourceType, c.Verdict, c.FailureReason)
                for v in enum)
