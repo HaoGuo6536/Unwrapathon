@@ -623,3 +623,54 @@ Test gaps the reviewer noted and left open:
 - the runner's pass-through of `--purity-model` is not directly asserted.
 
 The live spot-check file is the semantic check.
+
+## Live results on Spotify (orchestrator, 2026-10-22)
+
+Run at commit `49fc2ba` with `gemini-3.8-flash` (free tier). Before the run:
+
+- the planner was re-run on the real datasets (budgets matched the worker's);
+- a one-request quota check passed;
+- both datasets were backed up to `data/cache/prepurity-2026-10-22/`.
+
+Commands (single-pass, the shipped pipeline):
+
+1. `--from label --until label --no-split --offline`. This recorded `themes_sha256`. Every label came from the cache (37/37 and 28/28), and the content is identical to the backup apart from the cache flags.
+2. `--from purity --until purity --no-split`, live.
+3. `--from group --no-split`, live.
+
+| | `spotify_6w` | `spotify_90d` |
+|---|---:|---:|
+| Eligible themes (incl. children) | 37 | 28 |
+| Candidates / judged | 5,257 / 5,257 | 9,944 / 9,904 |
+| Judged off-topic (share of judged) | 2,024 (38.5%) | 4,029 (40.7%) |
+| Blocks sent to noise | 1,342 | 3,095 |
+| Noise blocks before → after | 5,722 → 7,064 of 19,923 | 10,106 → 13,201 of 42,578 |
+| Themes dropped below minimum size | 0 | 0 |
+| Judge calls (first + re-ask) | 188 | 303 |
+| Unresolved | 0 | 40 (one batch returned an unknown id; kept) |
+| Re-ask agreement / Cohen's κ | 0.901 / 0.794 (526 pairs) | 0.875 / 0.740 (991 pairs) |
+| Relabel calls; final verdicts | 36; 37/37 VERIFIED | 29; 28/28 VERIFIED |
+| Group-label calls; topics before → after | 5; 11 → 11 | 3; 10 → 11 |
+| Elapsed (purity + downstream) | 27 min | 45 min |
+
+- **Spot-check files** (30 judgements each: 15 off-topic, 15 kept) are in `data/processed/<dataset>/purity_spotcheck.md` and go on the owner review page.
+- **The orchestrator's own reading** of 36 sampled `spotify_6w` judgements across four high-rejection themes found the drops genuinely off-topic for their theme:
+  - generic praise or ad complaints in the offline-download theme;
+  - gibberish and other-game text in an ads theme;
+  - audiobook complaints in the podcast theme.
+
+  The kept reviews were on-topic, including terse or non-English ones. Rejection is high inside the least typical quarter because that quarter is where the stray members collect. Whole-theme removal shares are lower: 1,342 of 19,923 blocks, and 3,095 of 42,578.
+- **Rehearsed /ask answers** on `spotify_90d` were re-asked live, because `ask_cache.json` had been invalidated. All 4 are VERIFIED. The two widget questions behave as before: an on-topic widget answer, and an honest no-evidence answer for "last week".
+- **Temporal, with change 14's rule:**
+
+  | | `spotify_90d` | `spotify_6w` |
+  |---|---|---|
+  | Flagged theme-days | 201/1,100 → 9/1,050 | 117/408 → 15/380 |
+  | Shifting themes | 5 → 1 | 6 → 1 |
+
+  See `docs/records/2026-10-22-shifting-after-purity.md`.
+- **Temporal FALLBACKs:** the gate's `e` input is now out of range on `spotify_6w` (|z| > 4 in 6.5% of theme-buckets, against a 5% threshold); outputs are unchanged. On `spotify_90d` that FALLBACK is gone, and the memory-frozen FALLBACK moved from 58.7% to 52.0%.
+- **E9 on `spotify_6w`: PASS.** Two cold runs and one warm run produced identical `themes.jsonl`, and its hash is exactly the live purified file's (`a9d2315c…`). The judge was served entirely from the cache (188 hits, 0 calls), and the perturbation check passed against the pre-purity membership (`data/cache/e9/post-purity/spotify_6w/`).
+- **E9 on `spotify_90d`: PASS.** The run was made from an isolated worktree at `0ff08cb`. A first attempt in the shared checkout broke when its second cold run imported the change 21 worker's half-finished grouping edit. The first cold run had already matched. Cold, cold and warm runs all produced identical `themes.jsonl`, equal to the live purified file (`4b19f814…`). Each judge pass came from the cache (303 hits, 0 calls), and the perturbation check passed (`data/cache/e9/post-purity/spotify_90d-isolated/`).
+- **Known E9 limitation:** E9's scratch copy omits `cache/drift/`, so its runs have a null drift readout. E9's bar is `themes.jsonl` identity, which is unaffected.
+- **Not yet purified:** `gplay_apps` and `steam_games`. They have pass-1 artifacts only (no temporal or report). They feed the splitter's group spaces, and they are deferred until a splitter path needs them (planner ceilings 248 and 278 calls).
