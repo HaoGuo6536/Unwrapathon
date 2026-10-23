@@ -646,6 +646,15 @@ total "heuristic trust (hand-set weights)".
     `/ransom` only, "no retrieval outside the verified set" reads as "no retrieval outside
     verified themes' member spans".
   - **`/ask` and its pool are unchanged.**
+- **Hub** (amended 2026-10-23, PLAN-018). `scripts/hub.py` serves every built dataset from one
+  loopback process: `/d/<dataset>/…` reaches that dataset's own unchanged API (the endpoints
+  above, loaded lazily), and bare paths reach a default dataset. `GET /hub` and `GET /datasets`
+  describe the hub and its datasets. `POST /builds` runs the unchanged `build_dataset.py` (and,
+  optionally, the C8 rehearsal) as a subprocess, one build at a time, under a per-build cap on
+  Gemini answers, with `GET /builds/<id>` for progress and `DELETE` to cancel. `GET /search`
+  looks up Steam and Google Play products by name, link or ID. Read endpoints stay model-free;
+  builds change no pipeline rule. State-changing requests need JSON and a loopback Host and
+  Origin. Protected datasets, including the E11–E13 evaluation sets, cannot be rebuilt.
 
 ### 2.6 Evaluation pass bars (E1–E9)
 
@@ -848,7 +857,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-015 — COMPLETED 2026-10-23 (Gemini splitter pilot failed false splits; E8 stays failed) — [archive/plans/PLAN-015-gemini-splitter-pilot.md](../archive/plans/PLAN-015-gemini-splitter-pilot.md)
 - PLAN-016 — COMPLETED 2026-10-23 (E11 failed: YouTube T4 and B1 on all three datasets) — [archive/plans/PLAN-016-threshold-generalization.md](../archive/plans/PLAN-016-threshold-generalization.md)
 - PLAN-017 — LIVE (Unwrapped recap and ransom-note bot) — [plans/PLAN-017-unwrapped-and-ransom-note.md](../plans/PLAN-017-unwrapped-and-ransom-note.md)
-- PLAN-018 — DRAFT (build and open any Steam game or Google Play app from the UI) — [plans/PLAN-018-build-any-game-or-app-from-the-ui.md](../plans/PLAN-018-build-any-game-or-app-from-the-ui.md)
+- PLAN-018 — LIVE (build and open any Steam game or Google Play app from the UI) — [plans/PLAN-018-build-any-game-or-app-from-the-ui.md](../plans/PLAN-018-build-any-game-or-app-from-the-ui.md)
 
 ## 7. History
 
@@ -894,3 +903,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | S10 `/unwrapped` clarified (PLAN-017 step 3 part 2): card C8 is composed when the API starts, from the validated ransom rehearsal cache, and shows only a VERIFIED note for the fixed question. `unwrapped.json` stays deterministic. This documents the implemented behaviour; no other rule changes. | Claude |
 | 2026-10-23 | §2.6 E11 result recorded (PLAN-016, owner decision): Monster Hunter Wilds passes T1–T4; YouTube fails T4 and is accepted as failed, with no setting changed. B1 pending. | Claude |
 | 2026-10-23 | §2.6 E11 result completed (PLAN-016, archived): B1 fails on Hades, Monster Hunter Wilds and YouTube, judged by Claude at the owner's request; no setting or override changed. | Claude |
+| 2026-10-23 | S10 amended (PLAN-018, approved by Hao Guo): the hub serves every dataset from one loopback process and adds build, progress and search endpoints; the per-dataset API and every pipeline rule are unchanged. PLAN-018 LIVE. | Claude |

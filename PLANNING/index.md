@@ -16,7 +16,7 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-23 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
 | PLAN-017 | plan | Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments | LIVE | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-017-unwrapped-and-ransom-note.md |
-| PLAN-018 | plan | The owner builds and opens a dataset for any Steam game or Google Play app from the UI | DRAFT | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-018-build-any-game-or-app-from-the-ui.md |
+| PLAN-018 | plan | The owner builds and opens a dataset for any Steam game or Google Play app from the UI | LIVE | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-018-build-any-game-or-app-from-the-ui.md |
 
 ## Archived
 

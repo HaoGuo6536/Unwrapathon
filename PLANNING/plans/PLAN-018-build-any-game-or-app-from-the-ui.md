@@ -2,7 +2,7 @@
 id: PLAN-018
 type: plan
 title: The owner builds and opens a dataset for any Steam game or Google Play app from the UI
-status: DRAFT
+status: LIVE
 created: 2026-10-23
 updated: 2026-10-23
 owner: Hao Guo
@@ -16,7 +16,8 @@ evidence: none yet
 
 # PLAN-018 — The owner builds and opens a dataset for any Steam game or Google Play app from the UI
 
-> Status: DRAFT, waiting on the owner's answers to Q1–Q7 (§6). Relates to
+> Status: LIVE from 2026-10-23 (approved by Hao Guo with every recommendation in Q1–Q7; §6 and §9
+> record them). Relates to
 > [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S10 and the frontend row of §3.2.
 > It follows the one-command build `scripts/build_dataset.py` (PLAN-010 change 13, archived) and
 > PLAN-017's Unwrapped deck. See [../index.md](../index.md).
@@ -166,7 +167,8 @@ under `verify/`).
 
 ## 6. Risks and open questions
 
-**Decisions for the owner (batched).**
+**Decisions for the owner (batched).** Decided 2026-10-23: Hao Guo approved every
+recommendation below as written, and left the live-acceptance product to Claude (Q4).
 
 | Q | Decision | Recommendation |
 |---|---|---|
@@ -200,7 +202,7 @@ under `verify/`).
 
 ## 8. Definition of done
 
-- [ ] Q1–Q7 answered; SPEC-001 S10 amended; plan LIVE.
+- [x] Q1–Q7 answered; SPEC-001 S10 amended; plan LIVE.
 - [ ] Parts A and B implemented with tests; H1, H3, H4 and H5 pass.
 - [ ] Parts C and D implemented with tests; H2 and H6 pass.
 - [ ] Opus review recorded; H7 live acceptance recorded in `docs/records/`.
@@ -210,3 +212,4 @@ under `verify/`).
 | Date | Step | Result | Evidence |
 |---|---|---|---|
 | 2026-10-23 | Drafted | DRAFT for the owner's Q1–Q7 | this file |
+| 2026-10-23 | Approval | DRAFT → LIVE (Hao Guo): every Q1–Q7 recommendation approved; Claude picks the live-acceptance product. SPEC-001 S10 amended for the hub | in-session |

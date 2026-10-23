@@ -209,6 +209,15 @@ Part E, every card names its real 90-day window.
    every note's fragments, faithfulness and the deck sign-off. Write the record in
    `docs/records/<date>-eval-e12-e13-unwrapped-ransom.md`, then an Opus review.
    `gitnexus detect-changes -r Unwrapathon --scope all` before each code commit.
+8. **Quote-choice fix** (added 2026-10-23 by the owner's Hades U6 decision, option (b); Deviation 5).
+   Model-free, no Gemini calls, in `report/unwrapped.py` only:
+   - rank fill quotes by cosine to the mean embedding of the blocks behind the topic's passing
+     citations, falling back to the topic centroid;
+   - skip fill quotes under 6 words;
+   - on C5 and C6, show a whole sentence of 25–200 characters rather than a mid-phrase cut.
+
+   Rebuild `unwrapped.json` with the `unwrapped` stage alone on the four datasets, re-run U1–U5
+   by script, re-judge every changed quote, Opus review. Commit.
 
 **Budget.**
 - Gemini: about 40 rehearsal questions × at most 2 calls = 80, plus at most 2 × 8 × 2 = 32 for
@@ -325,3 +334,4 @@ landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
 | 2026-10-23 | Independent review (Opus, high) | **ACCEPT WITH CORRECTIONS.** A plain-JSON oracle sharing no code with `unwrapathon` matched 200 card values on all four datasets with 0 mismatches. All 76 served spans re-verified against rebuilt scopes; 32/32 titles window-honest; U5, R1 and R2 reproduce; the pack is verbatim with every owner cell blank. Correction applied: SPEC-001's E12 has no records-and-raw-only clause, so U1's FAIL is a PLAN-017 wording conflict only. §8 box 4 stays open until the owner approves the U1 amendment; box 5 waits for U6, R3 and the deck sign-offs | `unwrap2-p017-step7-astra-1/review/` |
 | 2026-10-23 | Owner decisions (Hao Guo) | The U1 wording amendment is approved and applied in §5: the independent script may read the theme, group and label membership files. With it, U1 passes on all four datasets (150/150 card numbers exact), so §8 box 4 closes. Deviations 1–4 and SPEC-001 S10's C8 note are acknowledged. §8 box 5 (U6, R3 and the deck sign-offs) waits for the owner's pack | `docs/records/2026-10-23-owner-review.md` |
 | 2026-10-23 | Owner pack judged (Claude, at the owner's request) | Hao Guo asked Claude to score the U6, deck, R3 and humour columns. An Opus judge (high) filled them, reading every R3 fragment against its full source review; Claude checked that only judgement cells changed and recounted the tallies. **U6:** Spotify 21/21, Monster Hunter Wilds 22/22 and YouTube 13/13 pass with their decks approved; **Hades fails at 16/20 = 80%** (bar 90%) and its deck is not approved. The misses: two C2 quotes (combat; generic repetition) under "RNG and Grind In Dialogue and Questlines", C5's quote cut mid-phrase by `cut_quote`'s word-boundary fallback, and C7's generic "I highly recommend this game." Two are borderline; with only the clear misses Hades would be 18/20. **R3:** 16/16, 14/14 and 1/1 faithful, all pass. Humour means 1.38, 1.36 and 2 (reported). §8 box 5 stays open: Hades' U6 fail waits on the owner's decision (record it, or fix the model-free quote choice and re-judge) | `docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md` (Owner judgements), `docs/records/2026-10-23-owner-review-e12-e13.md`; `unwrap2-owner-judge-e12/judgements.json` (`7a64742a…`) |
+| 2026-10-23 | Owner decision (Hao Guo): Hades U6, option (b) | Fix the model-free card-quote choice before closing: rank fill quotes by closeness to the topic's verified citations rather than its centre, skip short generic sentences, and show whole sentences on the single-quote cards (C5, C6). This is **step 8** below, and it will be **Deviation 5** (a change to the frozen A3 quote rule after scoring, made to fix what U6 found, so its re-judged U6 is not a blind measurement). Then rebuild `unwrapped.json` on all four datasets with the `unwrapped` stage alone, re-run U1–U5 by script, and re-judge every changed quote. §8 box 5 closes on that record | `docs/records/2026-10-23-owner-review.md` |

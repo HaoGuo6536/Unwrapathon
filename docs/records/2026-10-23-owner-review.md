@@ -66,3 +66,10 @@ recommended) fix the model-free quote choice first: rank card quotes by closenes
 verified citations rather than its centre, skip short generic sentences, and show whole
 sentences on single-quote cards. Then rebuild the four decks, re-run U1–U5 by script and
 re-judge the changed quotes.
+
+## Decision, third batch (2026-10-23)
+
+Hao Guo approved option (b) for Hades' U6 in chat: fix the model-free quote choice, rebuild the
+four decks with the `unwrapped` stage alone, re-run U1–U5 by script and re-judge every changed
+quote. PLAN-017 records it as step 8 and Deviation 5. In the same message the owner approved
+PLAN-018's Q1–Q7 as written and left the live-build product to Claude.
