@@ -4,7 +4,7 @@ type: spec
 title: Attributable theme tracker prototype
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-22
+updated: 2026-10-23
 owner: Hao Guo
 supersedes: none
 superseded_by: none
@@ -614,6 +614,7 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 | E7 | Topic grouping | style variants and `spotify_90d` | On the style-variant corpus, ≥ 7/8 topics have one group with purity ≥ 0.9 holding ≥ 80% of that topic's themes, and no group spans two planted topics. On `spotify_90d`, ads/Premium variants fall into ≤ 2 groups, no crash × shuffle or crash × widget merges, and owner sign-off. |
 | E8 | Learned splitting | frozen TEST, synthetic joins and two-pass outputs | Bars `[assumed]`, fixed 2026-10-21; unchanged by R5/R7: TEST boundary F1 ≥ 0.7 (hit = cut within one word of a teacher boundary); false splits ≤ 5% on the random half's single-point reviews; synthetic-join recall ≥ 0.8; fewer themes with ≥ 30% of member blocks predicted opposite to the theme's polarity; zero final citations fail `OUTSIDE_MEMBER_SPAN`. Named no-cut/contrast cases and their outcomes are reported, not extra gates. |
 | E9 | Reproducibility | cold/warm on `spotify_6w` and `spotify_90d`; Gaussian noise σ = 3e-7 over 10 seeds | Same machine/thread settings, embedding cache cold and label cache warm: identical `themes.jsonl` SHA-256 across cold/warm runs on both datasets. Under noise, **every seed** must retain a final top-level theme count within ±25% of the unperturbed control and the largest final theme's block count ≤ 20% of distinct assigned blocks (excluding noise and children); empty theme sets fail. ARI and one-to-one theme matching at Jaccard ≥ 0.8 are reported, not gated (owner decision R3; S5.1's R6 guard leaves these measurements unchanged). |
+| E11 | Generalization | two datasets pulled after the PLAN-016 freeze, with no setting changed: Monster Hunter Wilds (Steam) and YouTube (Google Play) | Per dataset, not pooled: memory frozen (a > 0.99) in ≤ 50% of top-level theme-buckets; out of training range in ≤ 5%; Spearman ρ ≥ 0.80 between top-level themes' latest strength and their 28-day share; on held-out synthetic series from the dataset's own profile, blip false-alarm rate ≤ 0.10 and event F1 ≥ the EMA baseline's; and the owner signs off the topic list with no override entry. Added 2026-10-23 (PLAN-016). |
 
 **PLAN-012 status, 2026-10-22 (closed).** E7 passed: the style corpus recovers 8/8, and on
 purified `spotify_90d` with the owner override (S5.3) the numeric bar holds and the owner
@@ -795,7 +796,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-013 — COMPLETED 2026-10-22 (E3 failed, accepted by the owner) — [archive/plans/PLAN-013-gate-training-and-fgdn.md](../archive/plans/PLAN-013-gate-training-and-fgdn.md)
 - PLAN-014 — COMPLETED 2026-10-22 (early stop; E8 stays failed) — [archive/plans/PLAN-014-splitter-multi-topic-gate.md](../archive/plans/PLAN-014-splitter-multi-topic-gate.md)
 - PLAN-015 — LIVE (TRAIN-only Gemini splitter pilot) — [plans/PLAN-015-gemini-splitter-pilot.md](../plans/PLAN-015-gemini-splitter-pilot.md)
-- PLAN-016 — DRAFT (thresholds on unseen datasets) — [plans/PLAN-016-threshold-generalization.md](../plans/PLAN-016-threshold-generalization.md)
+- PLAN-016 — LIVE (thresholds on unseen datasets) — [plans/PLAN-016-threshold-generalization.md](../plans/PLAN-016-threshold-generalization.md)
 
 ## 7. History
 
@@ -833,3 +834,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-22 | §2.6 PLAN-012 status updated to its close: E7 signed off, E8 accepted as failed, E9 re-passed after the purity pass. | Claude |
 | 2026-10-22 | D2 amended (PLAN-012 changes 20 and 21, PLAN-013 Part B): the purity sidecars, `centroid_series.npz` and `group_stats.json`'s `owner_override`. | Claude |
 | 2026-10-22 | S2 notes PLAN-014's result: a review-level multi-topic gate cannot lift development F1 to the owner's 0.75 even when perfect (0.7496), so E8 stays failed. No behaviour change. | Claude |
+| 2026-10-23 | §2.6 adds E11, generalization to unseen datasets (PLAN-016, approved by Hao Guo): temporal bars T1–T4 and an owner topic sign-off without an override, scored per dataset on two datasets pulled after the freeze. No behaviour change yet. | Claude |

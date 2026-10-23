@@ -4,7 +4,7 @@ type: plan
 title: A TRAIN-only pilot tests Gemini as the splitter against E8's metrics
 status: LIVE
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-10-23
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -33,6 +33,17 @@ hold:
 | Boundary F1 against teacher v2 (hit = a cut within one word of a teacher boundary, matched one-to-one) | ≥ 0.70 |
 | False splits: random-half single-point reviews that get any cut | ≤ 14 of 281 (≤ 5%) |
 | Synthetic-join recall, both separators pooled | ≥ 0.80 |
+
+**Amendment 1** (2026-10-23, before any live call; the owner asked for a recommendation and
+the orchestrator applied it). GO also requires, **for each of the three sources**:
+- boundary F1 ≥ 0.70;
+- synthetic-join recall ≥ 0.80.
+
+False splits stay pooled. Each source has only 85–102 single-point reviews, so its 5% limit
+is 4–5 reviews. A splitter with a true 4% rate would fail at least one source about 70% of the
+time by chance. Per-source false splits are still reported. The amendment can only turn a GO
+into a FAIL. It is computed from the per-source values the frozen scorer already writes, so no
+hashed script changes.
 
 GO means only that a rollout plan may be written for the owner to approve. It is not an E8
 pass. E8 is defined on the frozen v2 TEST and on two-pass outputs, and this pilot touches
@@ -157,3 +168,4 @@ effort. The worker never commits and never touches TEST.
 |---|---|---|---|
 | 2026-10-22 | Written | DRAFT for the owner's approval, after the owner asked for a TRAIN-only Gemini splitter pilot in-session. The prior on false splits (3 of 24) was recomputed from the change 18a cache | this file |
 | 2026-10-22 | Approval | DRAFT → LIVE (Hao Guo), as written. GPT 6 Astra (xhigh) builds and freezes the scripts offline; the orchestrator runs the 60 live calls after a quota preflight; then an Opus review. The owner is asked again only on a GO or if the 80-call cap would be exceeded | in-session |
+| 2026-10-23 | Amendment 1 | Per-source F1 ≥ 0.70 and join recall ≥ 0.80 added to the GO rule, before any live call; false splits stay pooled (§1). Owner asked for a recommendation; applied by the orchestrator, so it can be reverted before scoring | in-session |

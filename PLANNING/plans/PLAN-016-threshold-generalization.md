@@ -2,9 +2,9 @@
 id: PLAN-016
 type: plan
 title: Shipped thresholds hold on datasets they were not tuned on
-status: DRAFT
+status: LIVE
 created: 2026-10-22
-updated: 2026-10-22
+updated: 2026-10-23
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
@@ -16,7 +16,7 @@ evidence: none yet
 
 # PLAN-016 — Shipped thresholds hold on datasets they were not tuned on
 
-> Status: DRAFT, awaiting the owner's approval. Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S5.2, S5.3, S5.4, S6 and E2, E3, E7. See [../index.md](../index.md).
+> Status: LIVE from 2026-10-23 (approved by Hao Guo, as written, with the two titles in Part D). Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S5.2, S5.3, S5.4, S6 and E2, E3, E7. See [../index.md](../index.md).
 
 ## 1. Objective
 
@@ -137,9 +137,17 @@ flags and their quotes are reported. Neither decides.
 
 ### Part D — two confirmatory datasets
 
-- **Who picks:** the owner names two titles at approval, one low-volume (median under 30
-  records a day) and one high-volume (at least 100 a day). Either a Steam game or a Google Play
-  app is fine.
+- **Titles** (named by the owner at approval, 2026-10-23):
+  - **Low volume:** *Monster Hunter Wilds* on Steam (app 2246340), English, 90 days. About 33
+    reviews a day (500 newest over 15.2 days, 2026-10-23), or about 3,000 records.
+  - **High volume:** *YouTube* on Google Play (`com.google.android.youtube`), `en` / `us`,
+    **30 days**. About 1,500 reviews a day (1,000 newest over 15.7 hours), or about 46,000
+    records, close to `spotify_90d`'s size. 90 days would be about 138,000 records and
+    exceed the Gemini budget.
+- **Band amended before the freeze:** "low volume" is a median under **50** records a day, not
+  30. The owner's low-volume pick sits at about 33. That is still 12× below Spotify, and Hades
+  (14 a day) covers the very low end as development data. Only timestamps and counts were
+  read in the volume check; no review text was looked at.
 - **How they run:** each is pulled and built with `scripts/build_dataset.py` (pull → build →
   label → purity → report) **after** the protocol and the Part A selection are frozen and
   committed.
@@ -176,9 +184,10 @@ flags and their quotes are reported. Neither decides.
 
 **Budget:**
 - Part A: at most 2 CPU hours.
-- Gemini: at most 600 calls on the free tier for the two confirmatory builds. Hades took about
-  120; a high-volume app needs more labelling and purity calls. If the cap would be passed,
-  stop and ask.
+- Gemini: at most 600 calls on the free tier for the two confirmatory builds. Estimated from
+  past builds (`spotify_90d`: 38,628 records, 334 calls; Hades: 1,313 records, 87 calls), the
+  plan expects about 380 for YouTube and about 100 for Monster Hunter Wilds. This may span two
+  quota days. If the cap would be passed, stop and ask.
 - Two public pulls.
 
 **Who:** GPT 6 Astra (xhigh) for Part A's measurement and implementation. The orchestrator
@@ -230,3 +239,5 @@ spot-check.
 | Date | Step | Result | Evidence |
 |---|---|---|---|
 | 2026-10-22 | Written | DRAFT for the owner's approval, after the owner asked whether thresholds are fitted to datasets. Facts in §2 checked against `temporal.json`, `group_stats.json`, `run.json` and the E2 and E7 records | this file |
+| 2026-10-23 | Approval | DRAFT → LIVE (Hao Guo), as written. Titles: Monster Hunter Wilds (Steam) and YouTube (Google Play). E11 added to SPEC-001 §2.6 | in-session |
+| 2026-10-23 | Volume check (orchestrator) | Public review timestamps only: Monster Hunter Wilds about 33 English reviews a day; YouTube about 1,500 a day (`en`/`us`). The low-volume band was widened to under 50 a day, and YouTube's window set to 30 days, both before any freeze or measurement (Part D) | this file |
