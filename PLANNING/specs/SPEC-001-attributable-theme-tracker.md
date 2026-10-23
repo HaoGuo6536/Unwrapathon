@@ -204,7 +204,9 @@ displayed but never used as a gate).
 
 **D5 `VerificationResult`** — `verdict ∈ {VERIFIED, PARTIAL, REJECTED}`, `checked: int`,
 `passed: int`, `failures: list[{record_id, quote, reason}]` with `reason ∈ {ID_NOT_IN_THEME,
-ID_UNKNOWN, QUOTE_NOT_VERBATIM, QUOTE_TOO_SHORT, OUTSIDE_MEMBER_SPAN}`, `explanation: str`.
+ID_UNKNOWN, QUOTE_NOT_VERBATIM, QUOTE_TOO_SHORT, OUTSIDE_MEMBER_SPAN, FRAGMENT_TOO_SHORT,
+NOT_WORD_ALIGNED}`, `explanation: str`. The last two come only from S8's fragment verifier
+(amended 2026-10-23, PLAN-017).
 
 **D6 `TrustBreakdown`** — six floats in [0,1] plus a weighted total, same dimension names as
 EGKS (S9).
@@ -566,6 +568,21 @@ silently dropped.
 from a record in a *different* theme, quotes spanning two records, fabricated IDs. All must
 be caught. Verbatim quotes with different whitespace/curly quotes must pass.
 
+**S8.1 Fragment verifier** (amended 2026-10-23, PLAN-017 B1). `verify/fragments.py::verify_fragments`
+is a pure, model-free sibling of `verify`, used only by `/ransom`; `verify` itself is unchanged.
+Per fragment, in order:
+1. the ID is known → else `ID_UNKNOWN`;
+2. the record is in the question's pool → else `ID_NOT_IN_THEME`;
+3. the fragment has at least 3 words, each containing a letter → else `FRAGMENT_TOO_SHORT`.
+   S8's 25-character floor does not apply;
+4. it is verbatim after S8's normalisation (`match_normalise`) → else `QUOTE_NOT_VERBATIM`;
+5. it lies inside one member span → else `OUTSIDE_MEMBER_SPAN`;
+6. at least one occurrence starts and ends on a word boundary → else `NOT_WORD_ALIGNED`.
+
+Verdicts use S8's counts. A fragment is a real, attributed span. A stitched note's
+**meaning** is not verified, and the UI says so on every note. `verify/` still imports no
+model or provider code.
+
 **S9 Trust breakdown (hand-set, labelled as such)**
 
 Same six dimensions as EGKS `TrustBreakdown`; formulas are explicit and shown on hover.
@@ -602,6 +619,20 @@ total "heuristic trust (hand-set weights)".
   selected theme **and of its child themes**, each shown with its record date so time-window
   questions can be answered; the window filter applies to those dates (amended 2026-10-21).
   No retrieval outside the verified set.
+- **`/unwrapped`** (amended 2026-10-23, PLAN-017 Part A). It serves `unwrapped.json`, a
+  Wrapped-style recap built by a model-free stage after `report`, with no model calls. It
+  returns 404 when the artifact is absent or its input pin is stale, so clients fall back to
+  Topics. Card numbers are counted from stored records and the review-metadata sidecar, and
+  card quotes pass `verify` against each card's own scope and member spans. Card titles name
+  the data's real window.
+- **`/ransom`** (amended 2026-10-23, PLAN-017 Part B). This is the ransom-note variant of
+  `/ask`. It answers only with verbatim fragments that S8.1 verifies. The response schema has
+  no free-text field, and when nothing fits the bot says so in plain interface text.
+  - **Its pool is wider than `/ask`'s:** the member spans of the selected VERIFIED or
+    PARTIAL themes (and their children), ranked by similarity to the question. So for
+    `/ransom` only, "no retrieval outside the verified set" reads as "no retrieval outside
+    verified themes' member spans".
+  - **`/ask` and its pool are unchanged.**
 
 ### 2.6 Evaluation pass bars (E1–E9)
 
@@ -619,6 +650,8 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 | E8 | Learned splitting | frozen TEST, synthetic joins and two-pass outputs | Bars `[assumed]`, fixed 2026-10-21; unchanged by R5/R7: TEST boundary F1 ≥ 0.7 (hit = cut within one word of a teacher boundary); false splits ≤ 5% on the random half's single-point reviews; synthetic-join recall ≥ 0.8; fewer themes with ≥ 30% of member blocks predicted opposite to the theme's polarity; zero final citations fail `OUTSIDE_MEMBER_SPAN`. Named no-cut/contrast cases and their outcomes are reported, not extra gates. |
 | E9 | Reproducibility | cold/warm on `spotify_6w` and `spotify_90d`; Gaussian noise σ = 3e-7 over 10 seeds | Same machine/thread settings, embedding cache cold and label cache warm: identical `themes.jsonl` SHA-256 across cold/warm runs on both datasets. Under noise, **every seed** must retain a final top-level theme count within ±25% of the unperturbed control and the largest final theme's block count ≤ 20% of distinct assigned blocks (excluding noise and children); empty theme sets fail. ARI and one-to-one theme matching at Jaccard ≥ 0.8 are reported, not gated (owner decision R3; S5.1's R6 guard leaves these measurements unchanged). |
 | E11 | Generalization | two datasets pulled after the PLAN-016 freeze, with no setting changed: Monster Hunter Wilds (Steam) and YouTube (Google Play) | Per dataset, not pooled: memory frozen (a > 0.99) in ≤ 50% of top-level theme-buckets; out of training range in ≤ 5%; Spearman ρ ≥ 0.80 between top-level themes' latest strength and their 28-day share; on held-out synthetic series from the dataset's own profile, blip false-alarm rate ≤ 0.10 and event F1 ≥ the EMA baseline's; and the owner signs off the topic list with no override entry. Added 2026-10-23 (PLAN-016). |
+| E12 | Unwrapped recap | every card on `spotify_90d` and `steam_1145360` (and later builds) | Per dataset: an independent script reproduces every card number exactly; 100% of shown quotes pass `verify` against the card's scope and member spans, each card VERIFIED or visibly PARTIAL / withheld; synthetic withholding cases 100%; no title names a period longer than the data (a year only on ≥ 300-day windows); byte-identical `unwrapped.json` from the same inputs, stale artifacts dropped with a FALLBACK; owner judges ≥ 90% of quotes on-topic and signs off the deck. Added 2026-10-23 (PLAN-017). |
+| E13 | Ransom-note bot | adversarial fragment set; frozen 20-question set per Spotify and Hades dataset (12 topic, 4 windowed, 4 off-topic) | Model-free fragment verifier catches 100% of bad fragments (paraphrase, dropped word, cross-record fusion, mid-word cut, under 3 words, outside member span, pool or window, fabricated ID) and passes 100% of good ones; ≥ 80% of answerable questions VERIFIED after one rehearsal retry; owner judges ≥ 80% of VERIFIED notes faithful; no failing fragment renders as verified and fallback text never renders as fragments. Humour, latency and retries reported. Added 2026-10-23 (PLAN-017). |
 
 **PLAN-012 status, 2026-10-22 (closed).** E7 passed: the style corpus recovers 8/8, and on
 purified `spotify_90d` with the owner override (S5.3) the numeric bar holds and the owner
@@ -801,6 +834,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-014 — COMPLETED 2026-10-22 (early stop; E8 stays failed) — [archive/plans/PLAN-014-splitter-multi-topic-gate.md](../archive/plans/PLAN-014-splitter-multi-topic-gate.md)
 - PLAN-015 — COMPLETED 2026-10-23 (Gemini splitter pilot failed false splits; E8 stays failed) — [archive/plans/PLAN-015-gemini-splitter-pilot.md](../archive/plans/PLAN-015-gemini-splitter-pilot.md)
 - PLAN-016 — LIVE (thresholds on unseen datasets) — [plans/PLAN-016-threshold-generalization.md](../plans/PLAN-016-threshold-generalization.md)
+- PLAN-017 — LIVE (Unwrapped recap and ransom-note bot) — [plans/PLAN-017-unwrapped-and-ransom-note.md](../plans/PLAN-017-unwrapped-and-ransom-note.md)
 
 ## 7. History
 
@@ -840,3 +874,5 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-22 | S2 notes PLAN-014's result: a review-level multi-topic gate cannot lift development F1 to the owner's 0.75 even when perfect (0.7496), so E8 stays failed. No behaviour change. | Claude |
 | 2026-10-23 | §2.6 adds E11, generalization to unseen datasets (PLAN-016, approved by Hao Guo): temporal bars T1–T4 and an owner topic sign-off without an override, scored per dataset on two datasets pulled after the freeze. No behaviour change yet. | Claude |
 | 2026-10-23 | S2 notes PLAN-015's result: a TRAIN-only Gemini splitter pilot failed the false-split bar (20/281, limit 14), with F1 0.826 and join recall 0.967; Gemini as the splitter is closed and E8 stays failed. No behaviour change. | Claude |
+| 2026-10-23 | §2.6 adds E12 (Unwrapped recap) and E13 (ransom-note bot) (PLAN-017, approved by Hao Guo). The D5, S8 and S10 amendments for fragments, `/unwrapped` and `/ransom` follow with PLAN-017 step 1. No behaviour change yet. | Claude |
+| 2026-10-23 | D5, S8.1 and S10 amended (PLAN-017, approved by Hao Guo): two fragment-only failure reasons, a model-free fragment verifier beside S8's unchanged `verify`, and the `/unwrapped` and `/ransom` endpoints, with `/ransom`'s wider pool of verified themes' member spans. No behaviour change until PLAN-017's code lands. | Claude |

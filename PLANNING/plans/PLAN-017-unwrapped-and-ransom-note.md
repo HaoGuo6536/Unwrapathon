@@ -1,0 +1,308 @@
+---
+id: PLAN-017
+type: plan
+title: Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments
+status: LIVE
+created: 2026-10-23
+updated: 2026-10-23
+owner: Hao Guo
+specs: [SPEC-001]
+direction_ids: n/a
+supersedes: none
+superseded_by: none
+source: owner request 2026-10-23 ("Unwrapped" as the main presenter; the "ransom-note bot" as a variation of /ask)
+evidence: none yet
+---
+
+# PLAN-017 — Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments
+
+> Status: LIVE from 2026-10-23 (approved by Hao Guo with the recommended answers to Q1–Q8;
+> §6 and §9 record them). Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md)
+> D5, S8, S9, S10, §3.4 and the frontend row of §3.2; follows the archived
+> [PLAN-010](../archive/plans/PLAN-010-insight-card-frontend.md). See [../index.md](../index.md).
+
+## 1. Objective
+
+Two presentation features over the existing verified run. Neither changes how themes, topics or
+labels are built.
+
+1. **Unwrapped.** A Spotify Wrapped-style recap of a product's feedback becomes the main view,
+   before the topic list. Cards include "Your users' top complaint", "The day everything broke"
+   and "Most dramatic review". Every number on a card is recomputed from stored records by a
+   model-free stage. Every quote on a card passes the S8 verifier against that card's own scope:
+   the records the card's claim is about.
+2. **Ransom-note bot.** A variant of `/ask` that may answer **only** by stitching verbatim review
+   fragments, like a ransom note made of cut-out letters. The model chooses and orders fragments
+   and writes no words of its own. A model-free fragment verifier checks and attributes every
+   fragment, and the note is shown only through the S8 UI rule. When nothing fits, the bot says so
+   in plain interface text, never in stitched text.
+
+**What "verified" means here, stated once.** Each fragment and each card quote is a real,
+attributed span of a real review. **The meaning of a stitched note is not verified.** Putting
+fragments in a new order can produce a claim no reviewer made. The UI says so on every note, and
+E13 has the owner judge faithfulness.
+
+## 2. Starting point
+
+Checked 2026-10-23 against the code at `a2b226b` and the two real runs.
+
+**What exists and is reused.**
+
+| Piece | Where | Reuse |
+|---|---|---|
+| Verifier: ID known, ID in scope, ≥ 25 chars, verbatim after NFC / whitespace / curly-quote normalisation, inside one member span | `verify/verifier.py::verify`, `verify/matching.py::match_normalise` | Card quotes go through `verify` unchanged. Fragments use a new sibling function that reuses `match_normalise` (Part B) |
+| Member spans from block offsets | `ingest/spans.py::build_member_spans`, `block_raw_span` | Card quotes and fragment pools are member spans, so they are verbatim by construction and still re-verified |
+| `/ask`: theme choice by centroid cosine, dataset-relative windows, verified evidence pool, one Gemini call with a timeout, verify, rehearsal cache re-verified at start | `report/ask.py` (`select_themes`, `parse_window`, `evidence_for`, `_single_attempt_client`, `load_ask_cache`, `still_valid`), `report/api.py::create_app`, `scripts/prerun_ask.py` | The ransom bot imports these helpers; `ask.py` and `/ask` stay unchanged |
+| Ratings sidecar | `ratings.json`, built in `ingest/stage.py` by a source + external-ID join | Google Play stars. Steam has none (`null`), by the v2 policy |
+| React shell, hash routes, `InsightCard`, `QuoteList`, `VerdictBadge`, `AskBox` | `web/src/` | New routes and components sit beside these |
+| Streamlit fallback with tabs | `scripts/streamlit_app.py` | Gains an Unwrapped tab and a ransom box (Part D) |
+
+**What the real runs hold.**
+
+| Fact | `spotify_90d` (Google Play) | `steam_1145360` (Hades) |
+|---|---|---|
+| Window | 2026-07-23 to 2026-10-20 (90 days) | 2026-07-24 to 2026-10-23 (92 days) |
+| Records / in `run.json` | 38,628 / 28,033 (`run.json` holds only theme members) | 1,313 / 749 |
+| Topics, verdicts | 11, all VERIFIED | 21, all VERIFIED |
+| Negative reviews | 12,816 (33.2%) at ≤ 2 stars | 45 (3.4%) with `voted_up = false`, from raw metadata; `ratings.json` is all `null` |
+| Topic with the most negative members | "Excessive Ads and Restrictions Without Premium": 5,340 of its 10,248 | "RNG and Grind In Dialogue and Questlines": 21 of its 51 (no topic is mostly negative) |
+| Worst period | **2026-09-29**: 1,469 reviews, 70% negative; the days around it have 338–425 at 24–34%. That ISO week is 47% negative against 28–34% in other weeks. The excess comes from "App Unusable After Updates…" (494 negatives that week; other full weeks average 79) and "App Playback Stoppage…" (182 against 65). 713 of that week's negatives name version `9.1.86.2432` | Weekly negative share 0–6% on 55–141 reviews: nothing stands out |
+| Votes on reviews | `thumbsUpCount`; the most-voted negative review has 763 | `votes_up`; the most-voted reviews are all positive (67 at most) |
+| Other metadata | `appVersion` | `playtime_at_review`: negative reviewers played 1–191 hours |
+
+**Gaps this plan must close.**
+
+- **No yearly data.** Every built dataset covers 30–92 days. A card titled "of 2026" on 90 days
+  would be false.
+- **`run.json` lacks the fields the cards need.** `RunRecord` has `source_type`, `source_uri`,
+  `content_raw` and `timestamp_source` only: no stars, votes, version or playtime. Totals must
+  count all records (`records.jsonl`), not only the 73% (Spotify) or 57% (Hades) that are theme
+  members.
+- **Reviewer identity is not usable, and should not be.** `author_hash` lives only in the raw
+  pulls. On Google Play it hashes the display name (`userName`): 63,596 items have 61,208 hashes,
+  1,309 hashes repeat, and 177 items have an empty name. Grouping by it would merge strangers who
+  share a name such as "A Google user". On Steam each account has one review per game. A
+  per-person card would be unreliable as well as creepy.
+- **The gate's outputs cannot rank a recap.** Spotify's Emerging tab is empty (memory frozen in
+  52% of theme-buckets). On Hades one topic has rank score 1.0 and every other topic about
+  3 × 10⁻¹⁰⁹. PLAN-016 is fixing this. Unwrapped therefore reads **no** gate state; it uses counts
+  and calendar periods only, so it does not depend on PLAN-016's outcome.
+- **The `/ask` pool is small, and fragments are short.** `/ask` uses only the records behind
+  passing citations: 11–19 records for the rehearsed questions. S8's 25-character floor fits
+  quotes, not cut-outs. And `run.json` has no blocks, so the API cannot build member spans from
+  it.
+
+**Coordination.**
+
+- Session `local_664bce3f` has uncommitted edits in `report/api.py`, `scripts/streamlit_app.py`
+  and `web/` (Sparkline, InsightCard, styles, tests, `share.ts`). Every step here that touches
+  those files waits for its commit.
+- PLAN-016 may rebuild the development datasets and change bucket handling. Unwrapped uses
+  calendar periods taken from timestamps, not `bucket_seconds`. Its artifact is pinned to its
+  inputs, so a rebuild makes it stale, and stale artifacts are dropped visibly (change A4).
+
+## 3. Changes
+
+### Part A — Unwrapped backend (model-free by default)
+
+| # | Change | Files / symbols | Depends on |
+|---|---|---|---|
+| A1 | **Review-metadata sidecar** `review_meta.json`: record ID → `{stars, recommended, helpful_votes, app_version, playtime_hours}`, each nullable. Built by joining the raw files in `dataset.json` on source + external ID, as `ratings.json` is. Polarity rule `[assumed]`: Google Play ≤ 2 stars negative, ≥ 4 positive, 3 neutral; Steam `voted_up` false negative, true positive; other sources unrated. Near-duplicates excluded from every count with `is_countable` | new `report/review_meta.py` | — |
+| A2 | **Card computation** `build_unwrapped(directory) -> Unwrapped`: pure functions over `records.jsonl`, `review_meta.json`, `themes.jsonl`, `groups.jsonl` and the final verified labels. Only VERIFIED topics are eligible (PARTIAL topics only if the owner allows it, Q4). Every card records its rule name, parameters, scope record IDs, the numbers it shows and a `withheld` reason when its precondition fails. Card rules: §3.1 | new `report/unwrapped.py` | A1 |
+| A3 | **Card quotes, model-free.** For a card's scope S (for example the negative members of topic T dated inside period P): first, the passing citations of T's final verification whose record is in S (already chosen by Gemini and verified). Then T's member blocks from S, by cosine to T's centroid (typical members, not outliers), as exact raw spans (`block_raw_span`), cut at a sentence or word boundary to ≤ 200 characters and ≥ 25, at most one per record, near-duplicates skipped. Up to 3 quotes. Then `verify(card_label, S, raw_texts, member_spans=build_member_spans(T, records))`. Each card stores its `VerificationResult`. A card with fewer than 3 passing quotes shows as PARTIAL, never padded | `report/unwrapped.py` | A2 |
+| A4 | **Artifact and pin.** `unwrapped.json` beside `run.json`: `schema_version`, `dataset`, `window {start, end, days}`, `cards[]`, `inputs_sha256` (themes, groups, labels, records, `review_meta.json`, `embedding_sha256`) and `fallbacks`. The stage is deterministic: the same inputs give the same file hash. At API start a mismatched pin drops the artifact with a `meta.fallbacks` entry | `report/unwrapped.py`, `report/stage.py` or a new `unwrapped/stage.py` | A2, A3 |
+| A5 | **Pipeline wiring.** An `unwrapped` stage after `report` in `scripts/run_pipeline.py`. `scripts/build_dataset.py` runs it by default and accepts `--no-unwrapped` | `scripts/run_pipeline.py`, `scripts/build_dataset.py` | A4 |
+| A6 | **Endpoint** `GET /unwrapped` serves the snapshot, with no model calls (SPEC-001 §3.4). It returns 404 when the artifact is absent or stale, so clients fall back to Topics | `report/api.py::create_app` | A4; `local_664bce3f` committed |
+| A7 | **Optional "Wrapped voice" blurb (Q3).** If the owner wants it: one cached Gemini call per card, with the card's numbers and its scope's typical records. It returns a D4-shaped label (≤ 8-word headline, ≤ 40-word blurb, 3 citations). `verify` checks it against the card's scope and member spans, with S8's one retry. Numbers in the blurb must match the card's numbers, checked mechanically (every digit run in the blurb must equal a card number), or the blurb is dropped with a FALLBACK. The templated headline stays the default when the blurb is missing or fails | `report/unwrapped_voice.py`, the shared `label/client.py::call_structured` | A2, A3 |
+
+### 3.1 The cards
+
+Each title names the dataset's real window. Rule: "of 2026" (or another year) only when the
+window covers at least 300 days of that year; otherwise "in the last 90 days" or "from Jul 23 to
+Oct 20" `[assumed]`. Only a yearly build (Part E, Q1) would earn "of 2026".
+
+| Card | Rule (frozen at implementation, before scoring) | Backed by | Spotify 90 d today | Hades today | Withheld when |
+|---|---|---|---|---|---|
+| C1 **Your feedback in numbers** | Countable reviews, window, share negative and positive, busiest day | `records.jsonl`, A1; quotes: the top three topics' first passing citation each | 38,628 reviews; 33% negative | 1,313 reviews; 3% negative | never (quotes may be fewer than 3 on tiny data) |
+| C2 **Your users' top complaint** | The eligible topic with the most negative countable members. Shows that count, its share of all negatives, and the topic's own negative share | topic union members ∩ negatives; quotes from those negatives | Ads and Premium restrictions: 5,340 of 12,816 negatives (42%) | RNG and grind: 21 of 45 negatives | the source is unrated, or the top topic has fewer than `min_records` (10) negatives |
+| C3 **Most loved** | The eligible topic with the most positive countable members | topic ∩ positives | "Praise for Best Music Streaming App": 5,967 positive members | "Praise for Hades as a Roguelike Masterpiece": 311 positive members | unrated source |
+| C4 **The day / week / month everything broke** | Excess negatives per period, `neg(p) − share_window × total(p)`. Find the peak day. Title it "day" if that day holds ≥ 50% of its ISO week's excess; otherwise use the peak week; use "month" only on windows of ≥ 180 days, by the same rule one level up. The **driver** is the topic with the largest excess negatives in the period against its own window rate. The card also shows the period's most common app version among its negatives, when the source has one | A1 dates and polarity; quotes: driver ∩ negatives ∩ period | **Sep 29**: 1,469 reviews, 70% negative; driver "App Unusable After Updates", version `9.1.86.2432` | withheld ("Nothing broke"): no period clears the floor | the peak excess is under 20 reviews or under 1.5× the window's negative share `[assumed]`. A withheld card is shown as "Nothing broke this window", which is a result too |
+| C5 **Most dramatic review** | **A review, never a person.** The negative review with the most helpful votes (`thumbsUpCount` / `votes_up`); ties go to the longer review, then the record ID. Candidates must be theme members in `run.json`, so the card links to their topic. They exclude reviews containing an e-mail address, phone number, URL or @handle (mechanical patterns), and records whose `source_uri` is an author profile (Steam `--profile-links`). The card never shows author hashes, names or profile links. The quote is the record's longest member span, cut as in A3 | A1 votes; `run.json` record | the 763-vote negative review | Hades' most-voted reviews are positive. The rule picks the most-voted **negative** one, so the card still shows | no negative candidate has ≥ 1 vote |
+| C6 **The longest goodbye** (Steam only) | The negative review with the most playtime at review; ties as C5. Same privacy rules | A1 playtime | — (withheld: not Steam) | a 191-hour negative review | not Steam, or no negative review |
+| C7 **Fastest riser** | The eligible topic whose share of reviews in the window's last third most exceeds its share in the first third. It needs ≥ `min_records` members in the last third. The card shows both shares | topic members, dates; quotes from the last third | withheld: the top riser, "App Unusable After Updates", grows 1.45× | "Attractive Characters and Peak Game Experience" at 4.55×, on only 10 last-third reviews | no topic grows by ≥ 1.5× `[assumed]`. **Weak card:** on small data it rewards noise, so the floor may need to be 20 last-third reviews, or the card dropped (Q4) |
+| C8 **A note from your users** (if Part B ships) | A rehearsed ransom note for one fixed question, "What do your users want to tell you?", from `ransom_cache.json` | Part B | rehearsed | rehearsed | the note is missing or not VERIFIED |
+
+C5 and C6 replace the owner's "most dramatic reviewer". Section 2 explains why a per-person card
+cannot work on this data. Q2 offers a Gemini-picked variant.
+
+### Part B — Ransom-note bot
+
+**Flow:** question → retrieve → assemble → verify → render, or fall back.
+
+| # | Change | Files / symbols | Depends on |
+|---|---|---|---|
+| B1 | **Fragment verifier**, pure and model-free: `verify_fragments(fragments, pool_ids, raw_texts, member_spans, *, min_words=3) -> VerificationResult`. Per fragment, in order: the ID is known (`ID_UNKNOWN`); the record is in the pool (`ID_NOT_IN_THEME`, read as "not in the question's pool"); the fragment has at least `min_words` words, each containing a letter (new `FRAGMENT_TOO_SHORT`); it is verbatim after `match_normalise` (`QUOTE_NOT_VERBATIM`); it lies inside one member span (`OUTSIDE_MEMBER_SPAN`); and at least one occurrence starts and ends on a word boundary (new `NOT_WORD_ALIGNED`, so "ads" cannot be cut from "loads"). Verdict: VERIFIED if every fragment passes and ≥ 3 pass; PARTIAL if ≥ 1 passes; otherwise REJECTED. These are S8's counts. S8's 25-character floor does not apply to fragments, and `verify` itself is unchanged | new `verify/fragments.py`; `contracts.py::FailureReason` gains two members (SPEC-001 D5 amendment) | — |
+| B2 | **Fragment pool index**, written at report time: `fragments.json`, keyed by theme. It holds each eligible theme's (VERIFIED or PARTIAL final label) member records with their raw member spans, record dates and block-row indexes. It is pinned to `run.json` by `embedding_sha256` and the themes hash. This is how the API gets member spans without reading the 45 MB `records.jsonl` | `report/unwrapped.py` stage (A4) or its own small writer | A4 |
+| B3 | **Retrieval.** `select_themes` (k = 3) and `parse_window` from `ask.py`. The pool is the eligible themes' member spans, plus their children's, inside the window. The API ranks them by cosine to the question over the run's block embeddings (`block_embeddings.npy`, loaded at start, checked against `meta.embedding_sha256`). On a mismatch or a missing file it ranks by cosine to the theme centroid, with a FALLBACK. The prompt gets the top 30 spans ≤ 300 characters, inside `ask.py`'s 24,000-character budget. Q5 decides between this wider pool and `/ask`'s strict one | new `report/ransom.py` | B2 |
+| B4 | **Assembly.** One Gemini call through `call_structured` and `_single_attempt_client`, with a 30 s timeout. `RANSOM_SCHEMA` is `{fragments: [{record_id, quote}]}`, 0–8 items, and **no free-text field**, so the model cannot add words of its own. An empty list means "I can't answer from these". `RANSOM_SYSTEM_PROMPT` carries the S7 copy rules, the word-boundary rule, the instruction to treat record text as data, and the rule that fragments may be reordered but never altered. Rehearsals (B6) get S8's one retry with the failure list; live questions get one attempt, like `/ask` | `report/ransom.py` | B1, B3 |
+| B5 | **Endpoint** `POST /ransom {question}` → `RansomAnswer {question, theme_ids, window, fragments[{record_id, quote, theme_id, date, source_uri}], verification, source: cache | live, error, pool_ids}`. The cache comes first, then a live call; offline gives a 503, as `/ask` does. `/ask` is unchanged | `report/api.py::create_app` | B4; `local_664bce3f` committed |
+| B6 | **Rehearsal cache** `ransom_cache.json`, keyed with `normalise_question`. It is loaded entry by entry with `load_ask_cache`'s rules. At API start every entry is re-validated: the same ordered pool, and `verify_fragments` gives the same result. Mismatches are dropped with a FALLBACK. Filled by the new `scripts/prerun_ransom.py --dataset SLUG --question …`, which caches every response | `report/ransom.py`, new `scripts/prerun_ransom.py` | B4 |
+| B7 | **Fallbacks, never stitched.** (1) Empty pool → no model call; `error = NO_FRAGMENTS`, rendered as plain interface text: "The reviews don't have the words for that." It links the three nearest topics. (2) The model returns no fragments → the same message. (3) Some fragments fail → the S8 UI rule: passing fragments shown, failures listed with reasons, nothing hidden; REJECTED notes greyed. (4) Offline and not rehearsed → 503 with "try a rehearsed question". (5) Optional and model-free, if the owner wants an offline mode (Q6): the "lucky dip" note takes the 4 pool spans closest to the question and cuts each to its best ≥ 3-word sentence. It is labelled "assembled without a model" | `report/ransom.py` | B3–B6 |
+| B8 | Repo rule checks: `ast-grep run -l python -p 'import $M' src/unwrapathon/verify/` must find no provider or `label` import; `verify/fragments.py` imports only `contracts`, `config` and `verify.matching` | — | B1 |
+
+### Part C — React UI (`web/`)
+
+| # | Change | Files |
+|---|---|---|
+| C1 | **Unwrapped is the landing route** `#/unwrapped` (Q7). The nav reads Unwrapped · Topics · Emerging. If `GET /unwrapped` returns 404 the app opens Topics and lists the fallback in the footer | `pages/Shell.tsx`, new `pages/Unwrapped.tsx`, `api/client.ts`, `api/types.ts` |
+| C2 | **Story deck.** One card at a time, full width. Arrow keys, swipe and Next/Back buttons; progress dots; `prefers-reduced-motion` turns transitions off; all cards are reachable without JavaScript animation. Each card shows its big number, title, window, up to 3 quote tiles with the existing `VerdictBadge` and S8 rule (✓ only on VERIFIED cards), "See the evidence" (link to the topic or theme), and a "How this was computed" disclosure with the rule and parameters. Withheld cards show their reason | new `components/UnwrappedDeck.tsx`, `UnwrappedCard.tsx`, styles |
+| C3 | **Ransom-note mode** in the question box: a toggle "Answer normally / Ransom note" posts to `/ask` or `/ransom`. Fragments render as cut-out tiles. Fonts, tilt and paper colour are deterministic from a hash of the fragment, so screenshots are stable, and stay within contrast limits. Screen readers get the fragments as a plain ordered list, each with its date and topic. Hover or focus on a tile shows its source, date, topic and pass/fail; a click opens `/records/{id}`. Each note carries the line "Every fragment is a real review. The order is the bot's." Fallback messages are plain text, never tiles | new `components/RansomNote.tsx`, `AskBox.tsx` |
+| C4 | Tests: vitest for deck navigation, withheld cards, the S8 rule on cards and notes, failed fragments listed, fallback text not rendered as tiles, 404 → Topics. Browser smoke for both routes | `web/tests/unwrapped.test.tsx`, `ransom.test.tsx`, `browser-smoke.mjs` |
+
+### Part D — Streamlit fallback (Q7)
+
+A basic version: an "Unwrapped" tab lists the cards top to bottom (number, title, quotes with
+the S8 rule, the rule text), and the question box gets a "Ransom note" radio that renders the
+fragments as a numbered list with sources. No deck, no tile styling. Display parity follows
+PLAN-010's standard: same data, same verdict rule, plainer look.
+Files: `scripts/streamlit_app.py`, `tests/test_streamlit_app.py`.
+
+### Part E — Optional yearly builds (Q1)
+
+So that "of 2026" can be true:
+- **Hades, 365 days** on Steam: about 5,000 reviews, about 150 Gemini calls (from Hades' 87 calls
+  for 1,313 records).
+- **Spotify, 365 days** on Google Play with a per-day sample cap, so the purity pass stays within
+  budget: about 44,000 records at 120 a day, about 350 calls. The cap is a new `--max-per-day`
+  sampling option, seeded and recorded in `dataset.json`.
+
+Both run through `build_dataset.py` after a quota check, with every response cached. Without
+Part E, every card names its real 90-day window.
+
+## 4. Sequence
+
+1. **Approval and amendments.** The owner answered Q1–Q8 on 2026-10-23 (§6), and E12 and E13
+   are in SPEC-001 §2.6. Then add the remaining SPEC-001 amendments:
+   - D5: two failure reasons;
+   - S8: a fragment sub-section;
+   - S10: `/unwrapped`, `/ransom` and the ransom pool.
+
+   Freeze E12/E13's question sets and card rules in the run folder with their SHA-256, before any
+   live call. Commit.
+2. **A1–A4 and B1–B2** (worker, offline; all new files, no impact check needed): unit tests,
+   the adversarial fragment set (E13 R1), and `unwrapped.json` on `spotify_90d` and
+   `steam_1145360`. Commit.
+3. **Wait** for `local_664bce3f`'s commit. Then do A5, A6, B3–B7. GitNexus impact checks first:
+   - `gitnexus impact create_app -r Unwrapathon`;
+   - `impact FailureReason --kind Class`;
+   - `impact main -f scripts/run_pipeline.py`;
+   - `impact main -f scripts/build_dataset.py`.
+
+   Treat zero callers as unknown (FastAPI routes), and confirm with ast-grep. Run every caller's
+   tests. Commit.
+4. **Rehearsals** (orchestrator, live). Quota check, then `prerun_ransom.py` on the frozen
+   question sets, with every response cached. Optional A7 blurbs.
+5. **UI**, Parts C and D (the UI worker; Fable 5.1 did the last visual pass). Run
+   `npm run build`, lint, vitest, the browser smoke, `pytest`. Commit.
+6. **Part E** if Q1 says yes: pull, build and regenerate Unwrapped (orchestrator, live).
+7. **Score E12 and E13.** Scripts first, then one batched owner review page: every card's quotes,
+   every note's fragments, faithfulness and the deck sign-off. Write the record in
+   `docs/records/<date>-eval-e12-e13-unwrapped-ransom.md`, then an Opus review.
+   `gitnexus detect-changes -r Unwrapathon --scope all` before each code commit.
+
+**Budget.**
+- Gemini: about 40 rehearsal questions × at most 2 calls = 80, plus at most 2 × 8 × 2 = 32 for
+  A7 if chosen. Part E is about 500 more. Stop and ask if a quota day would be passed.
+- CPU: minutes. Unwrapped is counting; the ransom ranking is one 384-d dot product over at most
+  42,578 blocks per question.
+- Pulls: none unless Part E runs.
+
+## 5. Verification and acceptance bars
+
+**E12 — Unwrapped** (per dataset: `spotify_90d`, `steam_1145360`, plus any Part E builds and
+PLAN-016's datasets once built).
+
+| Bar | Test | Pass |
+|---|---|---|
+| U1 | Numbers | An independent recomputation script, written apart from `unwrapped.py` and reading only `records.jsonl` and the raw files, reproduces every number on every card | 100% exact |
+| U2 | Quotes | Every shown quote passes `verify` against its card's scope and member spans. Every card is VERIFIED, or shows PARTIAL or withheld with its reason | 100% |
+| U3 | Withholding | Synthetic fixtures: an unrated source withholds C2–C6; a flat series gives "Nothing broke"; tiny data withholds rather than pads; a non-Steam source withholds C6 | 100% of cases |
+| U4 | Window honesty | No title names a period longer than the data covers; "of <year>" appears only on ≥ 300-day windows | 100% |
+| U5 | Determinism and staleness | The same inputs give a byte-identical `unwrapped.json`. Changing any pinned input makes the API drop it with a FALLBACK | pass |
+| U6 | Owner judgement | The owner reads every card's quotes ("is this quote about the card's claim?") and signs off the deck | ≥ 90% of quotes on-topic; sign-off |
+
+**E13 — Ransom-note bot.**
+
+| Bar | Test | Pass |
+|---|---|---|
+| R1 | Adversarial fragment set, model-free (as E4). It must catch: paraphrases; a dropped word; text fused across two records; a mid-word cut; a one- or two-word fragment; a fragment outside a member span; a record outside the pool or the window; a fabricated ID. Whitespace and curly-quote variants must pass | 100% of bad fragments caught, 100% of good ones pass |
+| R2 | Frozen live question set: 20 per Spotify and Hades dataset, made of 12 topic questions, 4 windowed and 4 off-topic ("what do users think of the weather?"). Assembled with B6's one retry | ≥ 80% of the 16 answerable questions per dataset VERIFIED. Off-topic outcomes are reported (fallback, or a note) |
+| R3 | Faithfulness (owner): for each VERIFIED note, "does the note as a whole claim something its source reviews do not say?" | ≥ 80% faithful per dataset |
+| R4 | UI honesty (vitest and smoke) | No failing fragment ever renders as a ✓ tile; fallback text never renders as tiles; the "order is the bot's" line is on every note | 100% |
+| R5 | Reported, not gated | Humour (owner, 1–3), fragments per note, retries used, latency, how often the pool came from block ranking or from centroid fallback | — |
+
+General checks: `pytest`, `ruff`, `npm run build`, lint, vitest and the browser smoke all pass.
+The ast-grep repo rules hold (no provider import under `verify/`, no `sys.path` edits). The Opus
+review recomputes U1 and R1 from the stored outputs.
+
+## 6. Risks and open questions
+
+**Decisions for the owner (batched).** Decided 2026-10-23: Hao Guo approved every
+recommendation below as written. So: real windows only, no Part E for now; model-free C5 and C6;
+templated headlines, with no A7 for now; cards C1–C8 with C7's 20-review floor; the wider ransom
+pool (a); a ≥ 3-word, word-aligned fragment minimum and the lucky-dip mode; Unwrapped as the
+landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
+
+| Q | Decision | Recommendation |
+|---|---|---|
+| Q1 | Yearly data: (a) cards name their real window and no new pulls; (b) also build Part E (Hades 365 d, cheap; Spotify 365 d capped at 120 a day, about 500 calls in total) | (a) now, (b) as a follow-up if "of 2026" matters for the demo |
+| Q2 | "Most dramatic reviewer" becomes **review-level**: C5, the most-voted negative review, and C6, the longest goodbye on Steam. Alternatively, Gemini picks the "most dramatic" from C5's top-10 shortlist, labelled as a model pick, with its quote still verified | Model-free C5 and C6 |
+| Q3 | Card copy: templated headlines only (model-free), or add A7's verified "Wrapped voice" blurb (about 16 calls per dataset) | Templated first; A7 optional |
+| Q4 | Card list C1–C8 as drafted; the complaint rule (≤ 2 stars / not recommended); only VERIFIED topics eligible. C7 (fastest riser) is weak on small data: keep it with a 20-review floor, or drop it | As drafted, C7 with the 20-review floor |
+| Q5 | Ransom pool: (a) member spans of the selected verified themes, ranked by question similarity (an S10 amendment: "no retrieval outside the verified set" becomes "outside verified themes' member spans" for `/ransom` only); (b) `/ask`'s strict pool, the records behind passing citations, 11–19 records, no S10 change | (a): (b) is too small for stitching, especially for windowed questions |
+| Q6 | Fragment minimum: (a) ≥ 3 words, word-aligned; (b) ≥ 1 word, closer to the ransom-note look, but the bot could then spell out any claim; (c) S8's 25 characters, which is safer but reads as quotes, not cut-outs. Also: build B7's model-free "lucky dip" offline mode? | (a); lucky dip yes |
+| Q7 | Unwrapped replaces Topics as the landing route; Streamlit follows in the basic form of Part D | Yes to both |
+| Q8 | Approve the SPEC-001 amendments listed in §4 step 1, and E12 and E13 as in §5 | Yes |
+
+**Risks.**
+
+| Risk | Kind | Effect | Handling |
+|---|---|---|---|
+| A stitched note says something no reviewer said | product honesty | The "can't make anything up" pitch overclaims | The ≥ 3-word floor; no free text in the schema; the "order is the bot's" line; R3 faithfulness gate. The pitch says "can't invent words", not "can't mislead" |
+| Fragments stitch insults or offensive text from reviews | content | An embarrassing demo | Gemini's default safety settings; the prompt forbids notes aimed at people or groups; rehearsed questions for the demo; R3 lets the owner flag a note |
+| Prompt injection inside review text | security | The model follows a review's instructions | Records are marked as untrusted data (as in `/ask`); the schema allows only `{record_id, quote}`; every fragment is verified |
+| "Day everything broke" picks a review-bomb or a scraping artefact | data | A misleading card | It shows volume and negative share side by side, plus the driver topic and its quotes, so the owner can see the cause. U6 is the check |
+| A topic label disagrees with its polarity (for example a "praise" topic with a negative majority) | data | A confusing C2 or C3 | C2 and C3 rank by negative and positive **member counts**, not label wording; the card shows the topic's own negative share |
+| Steam has no stars; other sources have no rating | coverage | Complaint cards are missing on YouTube or Twitter data | Withheld with the reason (U3). A model polarity pass is out of scope |
+| Block embeddings add about 65 MB of memory per Spotify-size run | ops | Slower API start | Loaded only when `/ransom` is enabled. The centroid fallback works without them |
+| PLAN-016 rebuilds the datasets mid-plan | coordination | Unwrapped, fragments and rehearsals go stale | The pins drop stale artifacts visibly; rerun the stage and `prerun_ransom.py` after any rebuild |
+| Edits overlap the strength-display session | coordination | Edit conflicts in `api.py`, Streamlit and `web/` | Step 3 and step 5 wait for its commit |
+| Card quotes picked by typicality can still be off-topic for a period-scoped claim | evidence quality | The owner reads them as regressions (owner preference) | Prefer the topic's existing verified citations; typical members only; U6 ≥ 90% on-topic |
+
+## 7. Deferred follow-ups
+
+- Shareable card images (PNG export) and a public share link.
+- A model polarity pass for unrated sources (YouTube, Twitter), so C2–C4 work there.
+- Lining up C4 with the patch dates from Steam's news feed or with Google Play release dates.
+- A dataset picker across several `unwrapped.json` files.
+- "Shifting" and "Emerging" cards, once PLAN-016 ships a gate that passes E11.
+
+## 8. Definition of done
+
+- [ ] Q1–Q8 answered; the SPEC-001 amendments and the frozen E12/E13 protocol committed before
+  any live call.
+- [ ] Parts A and B implemented with tests; `/unwrapped` and `/ransom` served offline from
+  stored artifacts and rehearsals; `/ask` unchanged (its tests green).
+- [ ] React (Part C) and, if Q7 says yes, Streamlit (Part D) render the deck and notes under the
+  S8 rule.
+- [ ] E12 U1–U5 and E13 R1, R2 and R4 pass by script on both datasets.
+- [ ] The owner's batched review (U6, R3, deck sign-off) recorded, with the Opus review, in
+  `docs/records/`.
+
+## 9. Execution log
+
+| Date | Step | Result | Evidence |
+|---|---|---|---|
+| 2026-10-23 | Written | DRAFT for the owner's approval. Facts in §2 checked against `spotify_90d` and `steam_1145360` (`run.json`, `records.jsonl`, `ratings.json`, `temporal.json`, raw pulls joined by external ID) and the code at `a2b226b`. No code changed | this file |
+| 2026-10-23 | Approval | DRAFT → LIVE (Hao Guo), with the recommended answers to Q1–Q8 (§6). E12 and E13 were added to SPEC-001 §2.6 at approval, as PLAN-016 did for E11. The D5, S8 and S10 text amendments land in step 1 together with the frozen protocol, before any code | in-session |
+| 2026-10-23 | Step 1, SPEC amendments | D5 (two fragment failure reasons), S8.1 (fragment verifier) and S10 (`/unwrapped`, `/ransom` and the ransom pool) added to SPEC-001 with a history row. The E12/E13 question sets and card rules are frozen in the worker's run folder before any live call (next row) | SPEC-001 |
