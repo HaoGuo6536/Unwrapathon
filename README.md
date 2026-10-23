@@ -1,16 +1,36 @@
 # Unwrapathon — Attributable Theme Tracker
 
-**Status: pre-event prototype, nothing implemented yet.**
+**Status: working pre-event prototype.** The single-pass pipeline, the FastAPI backend and the
+React UI are built and tested on Google Play app reviews (Spotify among them) and Steam game
+reviews.
 
 A prep prototype for the Unwrapathon (Unwrap.ai's student hackathon, Oct 23–25 2026). It turns
-public customer text (Reddit, app-store reviews, YouTube comments, Kaggle customer-support
-tweets) into themes and emerging issues, and every insight it shows is backed by quotes that
-are checked to appear verbatim in the cited source records.
+public customer text (Google Play and Steam reviews; YouTube comments and Kaggle
+customer-support tweets also have adapters) into themes and emerging issues, and every insight
+it shows is backed by quotes that are checked to appear verbatim in the cited source records.
+Code written here before the event may not be reusable at it; see [`AGENTS.md`](AGENTS.md).
 
-Pipeline: ingest → dedupe by content hash → embed → kNN block graph → iterative clustering into
-themes → per-theme gated exponential-decay temporal memory for emerging-issue detection → LLM
-labels each theme citing record IDs and verbatim quotes → verifier checks every quote → insight
-cards with a "verified" badge.
+## Pipeline
+
+Shipped runs are single-pass: ingest → embed → themes → temporal → label → purity → group →
+report. Each stage reads the previous stage's files under `data/processed/<dataset>/` and
+writes its own.
+
+| Stage | What it does |
+|---|---|
+| ingest | Source adapters pull into a per-app, per-day raw cache, storing only salted author hashes. Text is normalised, exact duplicates (SHA-256) and records under 20 characters are dropped, and long reviews are packed into 40–300-character blocks. |
+| embed | Embeds blocks with `BAAI/bge-small-en-v1.5` (cached by exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
+| themes | UMAP + HDBSCAN with a 10% cluster-size cap, then up to five centroid-merge rounds in mean-centred space (τ = 0.6) that refuse chained merges. Pre-merge clusters stay as child themes; theme IDs hash their founding blocks. |
+| temporal | Each theme's daily share of reviews feeds a gated, decaying memory. **Emerging** means at least 2× the decayed baseline with n ≥ 5 on two consecutive days; **Fading** and a separate **Shifting** (content drift) readout are written too. |
+| label | The LLM (Gemini by default, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
+| purity | Gemini judges each verified theme's least typical 25% of members; off-topic blocks go to noise, then temporal and label run again on what remains. |
+| group | Merges labelled themes into **topics** (τ = 0.53, plus per-dataset owner overrides) and verifies each topic's label against its members' records. |
+| report | Adds hand-set trust scores and writes `run.json`, which FastAPI serves read-only to the React UI (Streamlit fallback). Only `POST /ask` calls a model at request time. |
+
+`scripts/run_pipeline.py --dataset <name> --no-split --from <stage> --until <stage>` re-runs
+part of the pipeline. Learned review splitting and a two-pass pipeline are built and tested but
+not promoted, because their evaluation (E8) failed. The emerging-detection recall bar (E3) also
+failed and was accepted. Evaluation results are in [`docs/records/`](docs/records/).
 
 Full design: [`PLANNING/specs/SPEC-001-attributable-theme-tracker.md`](PLANNING/specs/SPEC-001-attributable-theme-tracker.md).
 Implementation plans: [`PLANNING/index.md`](PLANNING/index.md).
@@ -28,8 +48,9 @@ The command prints its plan, pulls into the per-app raw cache (or reuses today's
 with `--no-split`, reports counts, verdicts, label calls/cache hits and every fallback, then
 starts the API and React UI. Open http://127.0.0.1:5173 once ready; Ctrl+C stops both and exits 0.
 Interrupting a pull or build exits 130 instead.
-The first live build normally uses one label call per theme plus group labels, under the
-configured free Gemini tier; verification retries and quota retries can add calls.
+The first live build normally uses one label call per theme plus group labels and the purity
+judge's batched calls (at most 40 blocks each), under the configured free Gemini tier;
+verification retries, relabelling after purity and quota retries can add calls.
 
 - Repeat `--steam` or `--gplay` to combine apps from one source; mixing sources is refused.
   Names default to `steam_<id>` / `gplay_<id>` (dots and hyphens become underscores, letters
@@ -62,7 +83,8 @@ manually. The command never deletes these files or folders for you.
 
 | Path | What it is |
 |---|---|
-| `src/unwrapathon/` | Python package (pipeline modules) |
+| `src/unwrapathon/` | Python package (pipeline modules; map in its [`README.md`](src/unwrapathon/README.md)) |
+| `web/` | React + TypeScript UI ([`web/README.md`](web/README.md)) |
 | `tests/` | Tests |
 | `scripts/` | Pipeline and utility scripts |
 | `data/` | Local data; raw, cache and processed data are gitignored |
