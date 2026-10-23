@@ -634,7 +634,10 @@ total "heuristic trust (hand-set weights)".
   returns 404 when the artifact is absent or its input pin is stale, so clients fall back to
   Topics. Card numbers are counted from stored records and the review-metadata sidecar, and
   card quotes pass `verify` against each card's own scope and member spans. Card titles name
-  the data's real window.
+  the data's real window. The one exception is C8, "A note from your users". When the API
+  starts, C8 is filled from the validated `/ransom` rehearsal cache: it shows the fixed
+  question's note only if that rehearsal is VERIFIED under S8.1, and otherwise it is withheld
+  with its reason. `unwrapped.json` itself stays a deterministic build output.
 - **`/ransom`** (amended 2026-10-23, PLAN-017 Part B). This is the ransom-note variant of
   `/ask`. It answers only with verbatim fragments that S8.1 verifies. The response schema has
   no free-text field, and when nothing fits the bot says so in plain interface text.
@@ -887,3 +890,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | §2.6 adds E12 (Unwrapped recap) and E13 (ransom-note bot) (PLAN-017, approved by Hao Guo). The D5, S8 and S10 amendments for fragments, `/unwrapped` and `/ransom` follow with PLAN-017 step 1. No behaviour change yet. | Claude |
 | 2026-10-23 | D5, S8.1 and S10 amended (PLAN-017, approved by Hao Guo): two fragment-only failure reasons, a model-free fragment verifier beside S8's unchanged `verify`, and the `/unwrapped` and `/ransom` endpoints, with `/ransom`'s wider pool of verified themes' member spans. No behaviour change until PLAN-017's code lands. | Claude |
 | 2026-10-23 | S6.2 and E3 amended (PLAN-016 Part A, the owner-approved frozen selection rule): the deployed temporal detector is the plain EMA baseline (α = 0.12, a = 0.88), chosen at 11 of 12 development bars with `spotify_90d` T4 failing; S6.4's learned gate is research only; runs record the policy and a settings hash. Pending the owner's acknowledgement in the batched review. | Claude |
+| 2026-10-23 | S10 `/unwrapped` clarified (PLAN-017 step 3 part 2): card C8 is composed when the API starts, from the validated ransom rehearsal cache, and shows only a VERIFIED note for the fixed question. `unwrapped.json` stays deterministic. This documents the implemented behaviour; no other rule changes. | Claude |
