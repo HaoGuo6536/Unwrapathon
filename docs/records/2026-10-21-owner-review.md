@@ -6,7 +6,7 @@ while they wait; each plan waits only on its own items. Status: **first batch an
 | # | Plan | Item | What to check | Evidence | Status |
 |---|---|---|---|---|---|
 | 1 | PLAN-013 / PLAN-006 | E3 guard-eligibility reading | SPEC-001 now scores E3 recall on events with an **observed** count ≥ 5 at onset and onset + 1, not an expected count. Your approved wording was "events the n ≥ 5 guard can see"; the expected-count wording I first wrote capped even a label-aware detector at 0.86–0.89 pooled recall, below the 0.9 bar. Expected-count recall stays reported. Approve, or revert to expected counts (then E3 cannot pass) | commit `4caefef`; Opus review of PLAN-013 Part A | **approved** 2026-10-21 |
-| 2 | PLAN-012 | Topic-group list on `spotify_90d` (change 17) | Duplicate merging now puts the 6 ads/Premium groups into 1 and the 3 praise groups into 1; 14 groups become 6, with no crash × shuffle or crash × widget merges. Decide the granularity: (a) one broad ads topic, which includes *paying subscribers hearing podcast ads*, or keep that churn signal apart; (b) *launch/login failure* and *in-app playback glitches* now share a group. Caveat: the 90d result is fragile (it passes only for cuts 0.733–0.771) and not independent of the development data. Independent check on Google Play and Steam: of 8 new merges, 6 join clear duplicates, 1 joins generic praise for two games, and 1 group gains a wrong member (joke "ruined my life" reviews under developer complaints) | `docs/records/2026-10-21-eval-e7-real-data.md` (Results, Review notes, Independent check, Production relabel) | asked 2026-10-21; the owner asked how topics are made (answered: generated, see R12). Asked again after change 19, because a promoted splitter would change the themes. **Asked again 2026-10-22:** change 19 was not promoted, so the list below ("Item 2 detail") is final. **Decided** 2026-10-22 (R15): keep paid-podcast ads apart, and merge topics 8 and 9 unless their member reviews genuinely differ; asked again on the result |
+| 2 | PLAN-012 | Topic-group list on `spotify_90d` (change 17) | Duplicate merging now puts the 6 ads/Premium groups into 1 and the 3 praise groups into 1; 14 groups become 6, with no crash × shuffle or crash × widget merges. Decide the granularity: (a) one broad ads topic, which includes *paying subscribers hearing podcast ads*, or keep that churn signal apart; (b) *launch/login failure* and *in-app playback glitches* now share a group. Caveat: the 90d result is fragile (it passes only for cuts 0.733–0.771) and not independent of the development data. Independent check on Google Play and Steam: of 8 new merges, 6 join clear duplicates, 1 joins generic praise for two games, and 1 group gains a wrong member (joke "ruined my life" reviews under developer complaints) | `docs/records/2026-10-21-eval-e7-real-data.md` (Results, Review notes, Independent check, Production relabel) | asked 2026-10-21; the owner asked how topics are made (answered: generated, see R12). Asked again after change 19, because a promoted splitter would change the themes. **Asked again 2026-10-22:** change 19 was not promoted, so the list below ("Item 2 detail") is final. **Decided** 2026-10-22 (R15): keep paid-podcast ads apart, and merge topics 8 and 9 unless their member reviews genuinely differ; asked again on the result. **Asked again 2026-10-22 after change 21** (applied as a recorded override, labels relabelled live): see "Item 2 detail (after change 21)" |
 | 3 | PLAN-012 | 30 teacher annotations | Spans, polarity and gists are right. The 30 are seeded and stratified (11 train + 4 test per selection half). Note that the teacher splits finer than topic changes: 45% of random-half reviews have two or more points | `data/cache/aspects/spotcheck_30.md` (local, gitignored); `docs/records/2026-10-21-teacher-set.md` (Live annotation) | **approved** 2026-10-21 |
 | 4 | PLAN-013 | Shifting themes on real data | Each flagged theme's quotes show a real content shift. The final list (PLAN-013 step 7) is on the final **single-pass** themes, because PLAN-012's splitter was not promoted (item 12). It has 11 themes: 5 on `spotify_90d` and 6 on `spotify_6w`, each read at its own latest scored bucket (Oct 3–19; the data ends Oct 20). E10 passed on synthetic data, but its threshold was calibrated there and flags 18% (90d, 201/1,100) and 29% (6w, 117/408) of real theme-buckets, so judge the list on its quotes | `docs/records/2026-10-21-eval-e10-drift.md`; `docs/records/2026-10-21-temporal-shifting-readout.md` (section "Step 7 re-run on the final single-pass themes"); "Item 4 detail (final)" below | asked 2026-10-21; the owner asked for examples (`docs/records/2026-10-21-shifting-examples.md`), then reported off-topic quotes. Fixed the same day with a quote floor (`docs/records/2026-10-21-shifting-quote-regression.md`), and the examples were regenerated with each day's loose-passage count. Asked again after change 19. **Asked again 2026-10-22** on the same final single-pass themes, with the post-fix quotes in "Item 4 detail (final)". 2026-10-22: the owner asked for a clearer explanation (R16); explained in-session and asked again. The purity pass (R14) will change the list. **Asked again 2026-10-22 after the purity pass and change 14's tighter rule:** see "Item 4 detail (after purity)" |
 | 5 | PLAN-010 | Card-state walkthrough and the five §2.1 steps | Screenshots of VERIFIED / PARTIAL / REJECTED / unlabelled cards, topics, Emerging, ask; React and Streamlit | `docs/records/2026-10-21-frontend-walkthrough.md`; screenshots in `data/cache/walkthrough/` (local, gitignored) | **approved** 2026-10-21 (R10) |
@@ -62,7 +62,45 @@ The review of change 19 passed with minors. Two choices were made without asking
 - **The threshold grid was refined before the single registered attempt.** The fine-tuned model's probabilities cluster just below 1, where the grid had only 0.98, 0.99 and "no cut". The 3.5% false-split cap fell between those steps, and the 8-epoch variant's F1 of 0 most likely came from that, not from the model. Both development variants are re-run on v1 TRAIN with a finer grid. This makes the attempt test the model class, not the grid.
 - **The Spotify group space is the current generation.** The registration had copied change 18e's pass-1 digests, but Spotify's labels and groups were rebuilt since (the records, themes and embeddings are identical). The token model reads raw text only, and the space only marks the dataset as seen and picks the TEST synthetic-join pairs. The current digests are registered instead of rebuilding pass 1. That keeps the served generation intact, and it is the space the two-pass deploy would run on.
 
-## Item 2 detail: final `spotify_90d` topic groups (single-pass, change 17 attempt 2)
+## Item 2 detail (after change 21): `spotify_90d` topics, 2026-10-22
+
+Change 21 applied R15 to the purified themes as a recorded override (`themes/group_overrides.py`). No general rule could tell these pairs apart from merges you accepted: almost any two themes' reviews look separable to a classifier. All 11 topic labels are VERIFIED (relabelled live). Record counts per member theme:
+
+1. **Enjoyment of Music and Song Selection**: 1 theme (2,955).
+2. **Praise for Best Music Streaming App** (your old topics 8 and 9, merged; 3 themes):
+   - Best Music App Praise (2,651);
+   - Appreciation for Spotify Streaming and Music Discovery (2,295);
+   - Best Music Streaming App (264).
+   Their central reviews say the same thing ("I love Spotify", "best music app"), so they were merged.
+3. **AI DJ and AI-Generated Music Concerns**: 1 theme (228).
+4. **Excessive Ads and Restrictions Without Premium** (6 themes):
+   - Frustration Over Mandatory Premium Subscription (1,688);
+   - Excessive and Irritating In-App Advertisements (1,551);
+   - App Has Too Many Ads (350);
+   - User Frustration With Ads and Premium Prompts (1,474);
+   - Excessive Ads and Free Tier Feature Restrictions (1,667);
+   - Excessive Ads and Restrictions Without Premium (3,621).
+5. **Frustration with the New Spotify Widget**: 1 theme (262).
+6. **App Playback Stoppage and Glitches**: 1 theme (1,367).
+7. **Ads During Podcasts Despite Paying Premium**: 1 theme (543), now its own topic (R15).
+8. **Excessive and Frequent Advertisements Disrupting Music Listening**: 1 theme (322).
+9. **Ineffective shuffle repeatedly playing same songs**: 1 theme (281).
+10. **Positive User Praise and Appreciation** (2 themes): Positive User Praise and Appreciation (2,308); High User Praise and Recommendations (1,755).
+11. **App Unusable After Updates Despite Reinstalling**: 1 theme (1,811).
+
+**What else changed since you last saw the list** (from the purity pass, not from change 21):
+- **Crashes:** post-update unusability (11) and in-app playback glitches (6) are now apart; your earlier point (b) no longer applies. Crash, shuffle and widget stay apart.
+- **Ads:** "Requirement to Purchase Premium" joined the main ads topic (now "Frustration Over Mandatory Premium Subscription"), and "Excessive Ads Between Songs" (8) left it. That is 2 ads/Premium topics, within E7's limit of 2; the podcast topic is outside that count by your decision.
+- **Praise** is now in 3 topics (1, 2 and 10).
+
+**Caveat on topic 7 (review finding M1).** Its label overstates its reviews. By keyword count, 90% mention podcasts, but only about a third are paying users complaining about podcast ads. The rest are podcast playback bugs, the video toggle, transcripts and recommendations. The label is still VERIFIED, because the reviews it cites do say that. So topic 7 is really "podcast experience", with paid-podcast ads its most common complaint.
+
+**To decide:**
+- **(a) Sign off this list as is** (recommended). Topic 7's caveat is recorded.
+- **(b) Sign off, but split topic 7** into paid-podcast ads and other podcast problems. That is a new theme-level change: a split of that one theme, a relabel (a few live calls), and E7 and E9 re-run.
+- Or name any other merge or split, for example praise topics 2 and 10.
+
+## Item 2 detail: `spotify_90d` topic groups before purity and change 21 (single-pass, change 17 attempt 2; superseded by the list above)
 
 There are 10 topics, and every topic label is VERIFIED. Member themes are listed with their record counts.
 
