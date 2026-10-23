@@ -2,7 +2,7 @@
 id: PLAN-014
 type: plan
 title: A review-level multi-topic gate is tested as the last cheap splitter attempt
-status: LIVE
+status: COMPLETED
 created: 2026-10-22
 updated: 2026-10-22
 owner: Hao Guo
@@ -11,13 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: owner request 2026-10-22 (owner review item 16, option 2)
-evidence: none
-archived: none
+evidence: docs/records/2026-10-22-eval-e8-v5-gated-student.md (EARLY STOP; Opus review ACCEPT with minors)
+archived: 2026-10-22
 ---
 
 # PLAN-014 — A review-level multi-topic gate is tested as the last cheap splitter attempt
 
-> Status: LIVE since 2026-10-22 (approved by Hao Guo, unchanged). Measurement only, on teacher v2 TRAIN. It changes no repository code, promotes no splitter, and leaves the v2 TEST sealed. Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S2 and E8. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-22 and archived (LIVE from 2026-10-22, approved by Hao Guo). Early stop: even a perfect gate stays below the owner's 0.75; E8 stays failed under R23. Measurement only, on teacher v2 TRAIN. It changes no repository code, promotes no splitter, and leaves the v2 TEST sealed. Relates to [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S2 and E8. See [../../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -131,11 +131,11 @@ high effort. The worker never commits and never touches TEST.
 
 ## 8. Definition of done
 
-- [ ] The protocol is frozen and hashed before any fit.
-- [ ] The oracle ceilings, fewer-epoch fits and gate results (or the early stop) are recorded
-  in `docs/records/`, with the stop-rule verdict, and the Opus review has passed.
-- [ ] The outcome is closed: on a fail, E8 stays failed under R23; on a pass, the owner's
-  decision on the registered attempt is recorded.
+- [x] The protocol is frozen and hashed before any fit (`9220816…e32c`, frozen 05:32:42 UTC, before the sanity checks, the oracle and the first fit).
+- [x] The oracle ceilings, fewer-epoch fits and gate results (or the early stop) are recorded
+  in `docs/records/`, with the stop-rule verdict, and the Opus review has passed. `docs/records/2026-10-22-eval-e8-v5-gated-student.md`: EARLY STOP; review ACCEPT with minors, applied.
+- [x] The outcome is closed: on a fail, E8 stays failed under R23; on a pass, the owner's
+  decision on the registered attempt is recorded. The early stop stands in for a fail: E8 stays failed under R23.
 
 ## 9. Execution log
 
@@ -143,3 +143,6 @@ high effort. The worker never commits and never touches TEST.
 |---|---|---|---|
 | 2026-10-22 | Written | DRAFT for the owner's approval, after the owner chose option 2 of review item 16 in-session | this file |
 | 2026-10-22 | Approval | DRAFT → LIVE (Hao Guo), as written. Delegated to GPT 6 Astra (xhigh) with an Opus review. The owner is asked again only if the stop rule passes or the budget would be exceeded | in-session |
+| 2026-10-22 | Measurement (Astra, xhigh) | **EARLY STOP.** Protocol frozen before any result. Sanity: stored uncapped F1 0.670863 and 0.697051 reproduced exactly. Oracle-gated F1 (no limit, and equal at ≤ 5% because the oracle has 0/281 false splits): MiniLM 8 0.714, MiniLM + extras 0.722, bge-base 8 0.742, average **0.7496**. Fewer epochs: MiniLM 2 / 4 / bge-base 4 reach gate-free capped F1 0.487 / 0.453 / 0.540 and oracle 0.716 / 0.712 / 0.741. The ≥ 0.99 false-cut tail shrank (MiniLM 25 → 0–1) but the ceiling did not rise. No model reaches the 0.75 prerequisite, so the real gates and bootstrap were not run. Determinism: all 50 loss values equal the stored prefixes. TEST sealed. 4.30 of 8 CPU hours | `unwrap2-p014-astra-1`; `docs/records/2026-10-22-eval-e8-v5-gated-student.md` |
+| 2026-10-22 | Opus review | **ACCEPT with minors.** Every number recomputed with an independent scorer. The early stop holds. The margin is below the grid's resolution (a finer grid gives 0.7511), but the plan's bootstrap run on a perfect gate gives a 95% lower bound of 0.732, so the stop rule could not pass even then. For the owner: a perfect gate would clear E8's own development bar (0.712–0.750 at 0 false splits); a real gate would need to recover 80–96% of the oracle gap. Fixes applied to the record | `docs/records/2026-10-22-eval-e8-v5-gated-student.md` (Independent review) |
+| 2026-10-22 | Closed | Every §8 item checked; archived as COMPLETED. E8 stays failed under R23 | this file |

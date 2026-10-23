@@ -15,7 +15,6 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-22 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
-| PLAN-014 | plan | A review-level multi-topic gate is tested as the last cheap splitter attempt | LIVE | 2026-10-22 | 2026-10-22 | n/a | SPEC-001 | none | plans/PLAN-014-splitter-multi-topic-gate.md |
 
 ## Archived
 
@@ -33,3 +32,4 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | PLAN-010 | plan | Judges browse verified insight cards and ask questions | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked; walkthrough signed off by owner decision R10 | `a91ffb2` (UI overhaul), `5bd51d5` (one-command build); walkthrough ([record](../docs/records/2026-10-21-frontend-walkthrough.md)) | archive/plans/PLAN-010-insight-card-frontend.md |
 | PLAN-013 | plan | The gate is trained at real-data scale and an FGDN-style memory tracks theme drift | COMPLETED | 2026-10-21 | 2026-10-22 | done: every §8 item checked; item 1 (E3) closed as failed by owner decision R4; Shifting signed off by owner decision R21 | `8eec262`, `4caefef` (Part A), `2d169ae` (Part B), `0b658c3` (Part C), `82e01a7` (change 14); E10 PASS ([record](../docs/records/2026-10-21-eval-e10-drift.md)) | archive/plans/PLAN-013-gate-training-and-fgdn.md |
 | PLAN-012 | plan | Themes are distinct, mixed reviews count for each topic, and runs reproduce | COMPLETED | 2026-10-21 | 2026-10-22 | done: every §8 item checked; E7 signed off (R20); E8 closed as failed and the two-pass run as not deployed by owner decision R23 | `49fc2ba` (purity), `47ce6a1` (owner override); E7 PASS ([record](../docs/records/2026-10-22-eval-e7-owner-granularity.md)), E9 PASS | archive/plans/PLAN-012-theme-quality.md |
+| PLAN-014 | plan | A review-level multi-topic gate is tested as the last cheap splitter attempt | COMPLETED | 2026-10-22 | 2026-10-22 | done: every §8 item checked; early stop, a perfect gate reaches F1 0.7496 below the owner's 0.75; E8 stays failed (R23) | measurement only; EARLY STOP ([record](../docs/records/2026-10-22-eval-e8-v5-gated-student.md)) | archive/plans/PLAN-014-splitter-multi-topic-gate.md |
