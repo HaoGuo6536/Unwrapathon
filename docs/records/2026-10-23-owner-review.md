@@ -2,7 +2,7 @@
 
 Every scripted step of PLAN-016 (threshold generalization) and PLAN-017 (Unwrapped and the
 ransom-note bot) is done, independently reviewed and committed. The items below are the only ones
-that need Hao Guo's judgement. Status: **open**.
+that need Hao Guo's judgement. Status: **first batch answered 2026-10-23** (items 1, 4, 5, 8 and 9); the review packs (items 2, 3, 6 and 7) are open.
 
 **How to answer.** For the two review packs, either fill in their blank columns, or reply in chat
 with only the exceptions (for example "B1: merge X and Y; U6: quote 3 on Hades C2 is off-topic;
@@ -27,3 +27,15 @@ everything else OK"). For items 1, 4, 5, 8 and 9, a letter or "approve" is enoug
 **After your answers:**
 - **PLAN-016:** I record items 1–5 and tick §8 boxes 1, 4 and 5. PLAN-016 is then archived as COMPLETED, with E11 failed on YouTube if you choose (a).
 - **PLAN-017:** I record items 6–9, amend U1, and tick §8 boxes 4 and 5. PLAN-017 is archived if U6 and R3 meet their bars; if not, the failed bar is recorded for your decision.
+
+## Decisions, first batch (2026-10-23)
+
+Hao Guo approved the recommendations in chat on 2026-10-23:
+
+- **Item 1: (a).** E11 is recorded as failed on YouTube (T4: 1/6 false blips against the 10% bar). The deployed EMA is kept, and no setting changes. No follow-up plan is opened now.
+- **Item 4: acknowledged.** Deviation 4's local, hash-checked freezes stand in for commits before scoring. PLAN-016 §8 box 1 closes.
+- **Item 5: approved.** SPEC-001 S6.2 and E3 keep the plain EMA (α = 0.12) as the deployed detector.
+- **Item 8: approved.** PLAN-017 §5 U1 now reads `records.jsonl`, the raw files named in `dataset.json`, and the membership files `themes.jsonl`, `groups.jsonl` and `labels.jsonl`. PLAN-017 §8 box 4 closes.
+- **Item 9: acknowledged.** PLAN-017's Deviations 1–4 and the SPEC-001 S10 note on C8 stand.
+
+Items 2, 3, 6 and 7 (the two review packs) are still open; the owner will answer them separately.

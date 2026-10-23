@@ -224,7 +224,7 @@ PLAN-016's datasets once built).
 
 | Bar | Test | Pass |
 |---|---|---|
-| U1 | Numbers | An independent recomputation script, written apart from `unwrapped.py` and reading only `records.jsonl` and the raw files, reproduces every number on every card | 100% exact |
+| U1 | Numbers | An independent recomputation script, written apart from `unwrapped.py` and reading only `records.jsonl`, the raw files named in `dataset.json`, and the membership files `themes.jsonl`, `groups.jsonl` and `labels.jsonl` (amended 2026-10-23 by the owner: topic membership lives there), reproduces every number on every card | 100% exact |
 | U2 | Quotes | Every shown quote passes `verify` against its card's scope and member spans. Every card is VERIFIED, or shows PARTIAL or withheld with its reason | 100% |
 | U3 | Withholding | Synthetic fixtures: an unrated source withholds C2–C6; a flat series gives "Nothing broke"; tiny data withholds rather than pads; a non-Steam source withholds C6 | 100% of cases |
 | U4 | Window honesty | No title names a period longer than the data covers; "of <year>" appears only on ≥ 300-day windows | 100% |
@@ -295,7 +295,7 @@ landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
   stored artifacts and rehearsals; `/ask` unchanged (its tests green).
 - [x] React (Part C) and, if Q7 says yes, Streamlit (Part D) render the deck and notes under the
   S8 rule.
-- [ ] E12 U1–U5 and E13 R1, R2 and R4 pass by script on both datasets.
+- [x] E12 U1–U5 and E13 R1, R2 and R4 pass by script on both datasets.
 - [ ] The owner's batched review (U6, R3, deck sign-off) recorded, with the Opus review, in
   `docs/records/`.
 
@@ -323,3 +323,4 @@ landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
 | 2026-10-23 | Step 7 prep (orchestrator) | §5 E12 covers PLAN-016's datasets once built, so the `unwrapped` stage ran alone (`--from unwrapped --until unwrapped --offline`) on `steam_2246340` (Monster Hunter Wilds) and `gplay_com_google_android_youtube` (YouTube). Their E11-scored inputs are unchanged by hash. After a quota preflight, the C8 question was rehearsed on both: **4 Gemini calls**. MHW's note is VERIFIED; YouTube's is PARTIAL after its one retry, so its C8 stays withheld. It was not re-run | `~/.claude/delegations/unwrap2-p017-step7-prep/` |
 | 2026-10-23 | Step 7, E12/E13 scoring (Astra, xhigh) | Successor protocol `f68d9146…` (links `ad2cde75…`) frozen before any bar was computed. **E12 on all four datasets:** U1 card numbers exact (Spotify 37/37, Hades 38/38, MHW 38/38, YouTube 37/37), from a script that does not import `report.unwrapped` or `review_meta`; U2 shown quotes 21/20/22/13 pass; U3 4/4, U4 8/8, U5 rebuilds byte-identical and stale pins dropped. The literal U1 clause ("reading only `records.jsonl` and the raw files") fails, because topic membership needs `themes.jsonl`, `groups.jsonl` and `labels.jsonl`; a wording amendment awaits the owner. **E13:** R1 24/24 bad caught and 11/11 good passed; R2 confirms Spotify 15/16 and Hades 13/16, with 8/8 off-topic questions abstaining; R4 passes. pytest 1,693, vitest 111, build, lint, smoke and ruff pass. The owner pack holds 76 quote judgements, 31 VERIFIED notes and 4 deck sign-offs. No data or code changed | `docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md`; `unwrap2-p017-step7-astra-1` |
 | 2026-10-23 | Independent review (Opus, high) | **ACCEPT WITH CORRECTIONS.** A plain-JSON oracle sharing no code with `unwrapathon` matched 200 card values on all four datasets with 0 mismatches. All 76 served spans re-verified against rebuilt scopes; 32/32 titles window-honest; U5, R1 and R2 reproduce; the pack is verbatim with every owner cell blank. Correction applied: SPEC-001's E12 has no records-and-raw-only clause, so U1's FAIL is a PLAN-017 wording conflict only. §8 box 4 stays open until the owner approves the U1 amendment; box 5 waits for U6, R3 and the deck sign-offs | `unwrap2-p017-step7-astra-1/review/` |
+| 2026-10-23 | Owner decisions (Hao Guo) | The U1 wording amendment is approved and applied in §5: the independent script may read the theme, group and label membership files. With it, U1 passes on all four datasets (150/150 card numbers exact), so §8 box 4 closes. Deviations 1–4 and SPEC-001 S10's C8 note are acknowledged. §8 box 5 (U6, R3 and the deck sign-offs) waits for the owner's pack | `docs/records/2026-10-23-owner-review.md` |

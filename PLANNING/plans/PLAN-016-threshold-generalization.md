@@ -225,13 +225,13 @@ spot-check.
 
 ## 8. Definition of done
 
-- [ ] The protocol and the E11 amendment are frozen and committed before Part A scoring.
+- [x] The protocol and the E11 amendment are frozen and committed before Part A scoring.
 - [x] Part A's selection is recorded and implemented, with tests passing and the development
   bars reproduced.
 - [x] Both confirmatory datasets are built under the frozen settings and scored on T1–T4.
 - [ ] The owner's B1 review (Hades plus both new datasets) and the purity spot-check are
   recorded.
-- [ ] The record and its Opus review are in `docs/records/`, and the owner's decision on any
+- [x] The record and its Opus review are in `docs/records/`, and the owner's decision on any
   failed bar is recorded.
 
 ## 9. Execution log
@@ -256,3 +256,4 @@ spot-check.
 | 2026-10-23 | Step 5, E11 scoring (Astra, xhigh) | Protocol `c4c30344…` (successor of `b84086eb…`; every T1–T4 definition inherited unchanged, A1 daily only, no setting changed) frozen at 09:55:55Z, before the first confirmatory output was opened (09:56:19Z); like Deviation 4, its hash was not committed before scoring. Both `run.json` files carry `1a35c9c4…`. **Monster Hunter Wilds PASS:** T1 0/2,093, T2 not applicable to A1 (pass by the inherited rule), T3 ρ 0.883 (23 themes), T4 0/6 false blips with F1 0.1375 equal to EMA (11/0/138). **YouTube FAIL on T4:** T1 0/720, T3 ρ 0.950 (24 themes), T4 **1/6 = 16.7%** false blips against the 10% bar, F1 0.430 equal to EMA (26/4/65). Reported only: pooled seeds 2–21 give 1/120 and 3/120 false blips; Emerging fired 3 and 8 times, never on the latest day. B2 topic counts at τ_group 0.49–0.57: MHW 18–21, YouTube 19–22, Hades 17–24, with 0.53 reproducing the stored groups. B3: 23 and 24 top-level themes, about 50% block noise, 18 and 22 topics. Purity removed 10.4% (MHW), 12.3% (YouTube) and 8.3% (Hades). A logging-only crash after MHW was continued without rerunning it | `docs/records/2026-10-23-eval-e11-generalization.md`; `unwrap2-p016-e11-astra-1` |
 | 2026-10-23 | Step 6, independent review (Opus, high) | **ACCEPT WITH CORRECTIONS**; no verdict changes. Every deciding number was recomputed with the reviewer's own code and matches, as do the pooled seeds, the dispersion sensitivity, B2, B3, purity and Shifting. YouTube's false alarm is a chance high count the day before a blip that fired the EMA's two-day rule, not a measurement error. All 192 owner-pack quotes and 96 set-aside ledgers check out. Wording corrections applied to the record (what `freeze.py` read; the finalization-time qualifier). The 33,302-line owner pack was condensed to 1,297 lines by GPT 6.1 Sol: ledgers left in the run folder by hash, CRLF note added, spot-check headings demoted with current labels shown, two non-prose quote sets marked. All quotes, judgements and Shifting quotes carry over (Sol's validation and an orchestrator check) | `unwrap2-p016-e11-astra-1/review/`; `unwrap2-p016-b1pack-sol-1` |
 | 2026-10-23 | Waiting on the owner | B1 sign-off for Hades, MHW and YouTube, and the purity spot-check (`docs/records/2026-10-23-owner-review-e11-b1.md`); the decision on YouTube's failed T4, a fail on confirmatory data that this plan records and does not tune; acknowledgement of Deviation 4; and the SPEC-001 S6.2/E3 amendment. These go on the batched owner review page with PLAN-017's sign-offs | this file |
+| 2026-10-23 | Owner decisions (Hao Guo) | **E11 is recorded as failed on YouTube** (option a): T4's 1/6 false blips stand, the deployed EMA is kept, and no setting changes; no follow-up plan for now. Monster Hunter Wilds passes T1–T4. Deviation 4 is acknowledged, closing §8 box 1 (hash-checked local freezes before scoring, committed afterwards). The SPEC-001 S6.2/E3 amendment is approved. With the record, its Opus review and this decision in place, §8 box 5 closes. §8 box 4 (B1 and the purity spot-check) waits for the owner's pack | `docs/records/2026-10-23-owner-review.md` |
