@@ -5,7 +5,7 @@ Measured commit: `48d5b78f646ab3f942a80f829e1c9eae3de479a9` on `main`.
 
 ## Scope and result
 
-All four datasets' independently recomputed numbers match exactly. U2–U5 pass on all four; R1 and R4 pass; the frozen R2 sets confirm Spotify 15/16 and Hades 13/16. This is **not final E12/E13 acceptance**: U6, R3 and every deck sign-off wait for the owner. The literal frozen U1 input restriction is unmet; the membership-file wording amendment also waits for the owner. No semantic judgements have been filled in.
+All four datasets' independently recomputed numbers match exactly. U2–U5 pass on all four; R1 and R4 pass; the frozen R2 sets confirm Spotify 15/16 and Hades 13/16. This is **not final E12/E13 acceptance**: U6, R3 and every deck sign-off wait for the owner. The literal frozen U1 input restriction is unmet; the membership-file wording amendment also waits for the owner. No semantic judgements have been filled in. **Update, same day:** the owner pack has since been scored (U6 fails on Hades only; R3 passes); see "Owner judgements" at the end.
 
 Only this new record and `docs/records/2026-10-23-owner-review-e12-e13.md` were added to the repository. No production code, planning document, existing documentation or dataset was changed. No pipeline build, pull or rehearsal was run against repository data; no provider calls, installs, delegation or git mutations were made. Test fixtures and staleness mutations live outside the repository. The existing `PLANNING/.obsidian/` untracked directory was present before this task.
 
@@ -39,13 +39,13 @@ Paths beginning `RUN/` below mean that absolute directory.
 | U3 — synthetic withholding | PASS 4/4 scenarios, 3 tests, shared | PASS same suite | PASS same suite | PASS same suite |
 | U4 — window honesty | PASS 8/8 titles; 90 days | PASS 8/8; 92 days | PASS 8/8; 91 days | PASS 8/8; 30 days |
 | U5 — byte rebuild / changed pins | PASS identical; 12/12 mutations dropped | PASS identical; 13/13 dropped | PASS identical; 12/12 dropped | PASS identical; 12/12 dropped |
-| U6 — owner quote relevance | PENDING 21 judgements; needs ≥19 on-topic | PENDING 20; needs ≥18 | PENDING 22; needs ≥20 | PENDING 13; needs ≥12 |
-| Deck sign-off, part of U6 | PENDING owner | PENDING owner | PENDING owner | PENDING owner |
+| U6 — owner quote relevance (judged by Claude for the owner, see the last section) | PASS 21/21 on-topic | **FAIL 16/20 = 80%** (needs ≥18) | PASS 22/22 | PASS 13/13 |
+| Deck sign-off, part of U6 | approve | **do not approve** | approve | approve |
 | R1 — deployed fragment adversaries | PASS 24/24 bad, 11/11 good, shared | PASS same suite | PASS same suite | PASS same suite |
 | R2 — frozen answerable questions | PASS 15/16 = 93.75% | PASS 13/16 = 81.25% | N/A: no frozen R2 set | N/A: no frozen R2 set |
-| R3 — owner whole-note faithfulness | PENDING 16 notes; needs ≥13 faithful | PENDING 14 notes; needs ≥12 | PENDING 1 C8 note; needs 1 | N/A: 0 VERIFIED notes; not a pass |
+| R3 — owner whole-note faithfulness (judged by Claude for the owner) | PASS 16/16 faithful | PASS 14/14 | PASS 1/1 | N/A: 0 VERIFIED notes; not a pass |
 | R4 — UI honesty | PASS 3/3 clauses, shared vitest + smoke | PASS same suite | PASS same suite | PASS same suite |
-| R5 — reported only | Median 8 fragments; 1 stored retry; 3 lucky probes; humour pending | Median 5.5; 3 retries; 3 probes; humour pending | 8 fragments; 0 retries; 3 probes; humour pending | 2 fragments in PARTIAL C8; 1 retry; 3 probes; no eligible humour form |
+| R5 — reported only | Median 8 fragments; 1 stored retry; 3 lucky probes; humour mean 1.38 | Median 5.5; 3 retries; 3 probes; humour mean 1.36 | 8 fragments; 0 retries; 3 probes; humour 2 | 2 fragments in PARTIAL C8; 1 retry; 3 probes; no eligible humour form |
 
 ## E12 methods and counts
 
@@ -273,3 +273,45 @@ Other limitations: no live-provider quality/latency retest; no fresh four-datase
 
 The reviewer's scripts are in `RUN/review/`: `my_u1.py`, `my_u2.py`, `my_u5.py`, `my_r2.py` and `my_pack.py`.
 
+
+## Owner judgements (2026-10-23)
+
+Hao Guo asked Claude to score the owner pack on the owner's behalf. An Opus agent (high effort) filled
+every U6, deck sign-off, R3 and humour cell of `2026-10-23-owner-review-e12-e13.md`, reading each
+R3 fragment against its full source review in `RUN/owner_source_context.json`. Claude checked
+that only judgement cells changed (no quote, date or ID differs from the blank pack) and
+recounted the tallies from `judgements.json` (SHA-256 `7a64742a6086f1a3fd18ab8c00f8149416efde84a1fba175ac17839003893b89`,
+kept in `C:/Users/Hao Guo/.claude/delegations/unwrap2-owner-judge-e12/`). The U1 amendment line
+records Hao Guo's own approval (`688dee0`), not a judgement by Claude.
+
+| Dataset | U6 on-topic | Deck | R3 faithful | Humour mean (reported) |
+|---|---|---|---|---|
+| Spotify | 21/21, PASS | approve | 16/16, PASS | 1.38 |
+| Hades | **16/20 = 80%, FAIL** (bar 90%) | **do not approve** | 14/14, PASS | 1.36 |
+| Monster Hunter Wilds | 22/22, PASS | approve | 1/1, PASS | 2 |
+| YouTube | 13/13, PASS | approve | no VERIFIED note | — |
+
+**The four Hades quotes judged off-topic:**
+- C2 (top complaint, "RNG and Grind In Dialogue and Questlines"), `a1c56267`: "the gameplay is
+  very repetitive and monotonous", with no RNG, dialogue or quests.
+- C2, `57a79cd3`: about combat ("The fighting gameplay is one of the worst parts").
+- C5 (most dramatic review, topic "Skill-based difficulty and customizable run modifiers"),
+  `9f322af4`: a complaint that upgrades are worthless, and the quote is cut mid-phrase ("lose a
+  lot of") because `cut_quote` falls back to a word boundary when no sentence ends within 200
+  characters.
+- C7 (fastest riser, "Addictive and Highly Replayable Gameplay"), `14c0e0cc`: "I highly
+  recommend this game.", which is generic.
+
+The judge called C2's first quote and C5's quote borderline. With only the two clear misses,
+Hades would be 18/20 = 90% and pass. The judge also found C2's topic label broader in its wording
+than its 21 negative members, most of which are generic repetition complaints.
+
+**Noted, not failing:** YouTube's C7 shows 194.91× growth from 2 first-third reviews (shown as
+0.0%); Spotify's C5 quote opens with an offline bug rather than its shuffle sentence. R3's 31/31
+may look generous: whole verbatim sentences are hard to make unfaithful, and the riskiest
+fragments (context-dependent "it", a dropped "if you go with the paid option") were read
+against their sources and judged not to add a claim.
+
+**E12 result:** U1–U5 pass on all four datasets; U6 passes on Spotify, Monster Hunter Wilds and
+YouTube and **fails on Hades**. **E13 result:** R1, R2, R3 and R4 pass on every dataset that has
+a denominator. The owner decides how to close Hades' U6 (`2026-10-23-owner-review.md`).

@@ -1,10 +1,10 @@
 # E11 generalization — PLAN-016 step 5
 
-Date: 2026-10-23. Status: measurement complete; owner B1 / purity review and independent review pending. No setting was changed.
+Date: 2026-10-23. Status: complete. Measurement, independent review, owner decisions and the B1 / purity judgements (scored by Claude at the owner's request) are recorded. No setting was changed.
 
 ## Result and scope
 
-Monster Hunter Wilds passes the scripted T1–T4 bars. YouTube fails T4: one false alarm among six held-out blips is above the 10% limit. Its other bars pass. The reported-only multi-seed result does not replace this failure. E11 includes the owner's B1 sign-off, so Monster Hunter Wilds is not yet an overall E11 PASS; YouTube has a deciding failure regardless of the pending B1 decision. No retuning or owner override was applied.
+Monster Hunter Wilds passes the scripted T1–T4 bars. YouTube fails T4: one false alarm among six held-out blips is above the 10% limit. Its other bars pass. The reported-only multi-seed result does not replace this failure. E11 includes the owner's B1 sign-off, so Monster Hunter Wilds is not yet an overall E11 PASS; YouTube has a deciding failure regardless of the pending B1 decision. No retuning or owner override was applied. **Final, same day:** B1 fails on all three datasets (see "Owner judgements" at the end), so E11 fails on Monster Hunter Wilds on B1 and on YouTube on T4 and B1.
 
 The only deciding evaluation here is the deployed A1 daily detector (plain EMA, α = 0.12, a = 0.88) on `steam_2246340` and `gplay_com_google_android_youtube`, separately. Hades (`steam_1145360`) is included in the owner pack and reported B2/B3/Part C comparisons, not rescored as a confirmatory temporal dataset. These are the existing step-4 builds, not new pulls or builds.
 
@@ -196,3 +196,47 @@ An independent Opus reviewer recomputed every deciding number from the stored da
 4. The recommended condensation of the 33,000-line pack, 86% of it ID lists, before the owner signs off B1.
 
 This record therefore differs from the run folder's `.final.md` and its manifest hash, which are the pre-review version. The reviewer's scripts and outputs are in `RUN/review/`: `recompute_e11.py`, `t4_detail.py`, `review_b.py`, `check_pack.py` and `check_ledgers.py`.
+
+## Owner judgements (2026-10-23)
+
+Hao Guo decided item 1 (YouTube's T4, option a) in chat and asked Claude to score the B1 pack and
+the purity spot-check on the owner's behalf. An Opus agent (high effort) filled
+`2026-10-23-owner-review-e11-b1.md`. It read PLAN-016 Parts B and C and the override format in
+`themes/group_overrides.py`, and sampled 8–12 random members per theme from each dataset's
+`run.json` and `records.jsonl`, beyond the pack's two quotes per theme. It held each dataset to
+the Spotify R15 precedent: two separate generic-praise topics count as a needed merge. Claude
+checked that only blank cells changed and rows were added to the duplicate-pair tables (every
+original row survives), and re-read three of the flagged themes' members in `run.json`.
+Judgements: `C:/Users/Hao Guo/.claude/delegations/unwrap2-owner-judge-b1/judgements.json`,
+SHA-256 `fee0eba71699ed1d0c151332694231baed6db118ffb76cddf01b929101e8d723`.
+
+| Dataset | B1 (sign-off with no override) | Override entries needed | Purity agreement with Gemini |
+|---|---|---|---|
+| Hades | **FAIL** | 4: split `th_e329a859d854af6b` (ASCII art, checkbox templates, mixed languages); merge the two "addictive / one more run" topics; merge four overall-praise topics; merge the two death-and-return topics | 26/30 |
+| Monster Hunter Wilds | **FAIL** | 3: split `th_e6a017343aaa0866` ("Anticipation for Future Expansion DLC", in fact a catch-all of non-English reviews); merge the two general-enjoyment topics; regroup the World / Rise comparison themes with "Disappointment Relative to Previous Titles" | 27/30 |
+| YouTube | **FAIL** | 3 merges (generic praise; four "app not working / not opening / update" topics plus `th_8c007010feaa3013`; the two GIF-comment topics) and one split no theme-level override can express: `th_88ec2314adb358ba` ("User Feedback and Issues in Bengali", 864 records) groups by script, not subject | 27/30 |
+
+**What the fails have in common.**
+1. **Language and junk clusters carry invented labels and VERIFIED badges** on all three
+   datasets. S8 checks that quotes are verbatim and attributed, not that they support the label.
+2. **Generic praise, and "the app doesn't work", split across several topics** on every dataset.
+   This is the fragmentation PLAN-012 fixed on Spotify only with an owner override (R15), so it
+   is systematic, not three one-off accidents.
+3. YouTube's Shifting readout for `th_0633ade24f1828db` ("Shorts Autoplaying Upon Opening the
+   App") cites three stored quotes about Shorts in Watch History and the Shorts seek bar, not
+   autoplay on launch.
+
+**Purity disagreements (10 of 90).** The clearest error is Hades sample 23, a negative "boring
+and exhausting" review kept under a praise theme. Five of the ten are low-to-moderate
+confidence; whether a review "belongs" to a language-bucket theme is hardly answerable.
+
+**Borderline calls.** The Hades death/return merge and the Monster Hunter Wilds praise /
+comparison regroup are moderate confidence. Several overlaps (difficulty design vs hard-but-fun,
+combat feel vs build variety on Hades; meme praise vs general praise, combat vs weapon enjoyment
+on Monster Hunter Wilds) were left as not required. None changes a verdict: each dataset fails
+on at least one high-confidence entry (the junk or language theme).
+
+**Consequence.** As PLAN-016 Part B says, the fail is recorded and nothing is retuned. No
+override was applied; per-dataset overrides would not count as generalization. PLAN-016 §7's
+deferred "label-free grouping rule, only if B1 fails" is now live as a candidate follow-up, with
+the language-cluster problem added to it.

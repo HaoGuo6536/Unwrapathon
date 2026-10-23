@@ -15,8 +15,8 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-23 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
-| PLAN-016 | plan | Shipped thresholds hold on datasets they were not tuned on | LIVE | 2026-10-22 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-016-threshold-generalization.md |
 | PLAN-017 | plan | Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments | LIVE | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-017-unwrapped-and-ransom-note.md |
+| PLAN-018 | plan | The owner builds and opens a dataset for any Steam game or Google Play app from the UI | DRAFT | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-018-build-any-game-or-app-from-the-ui.md |
 
 ## Archived
 
@@ -36,3 +36,4 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | PLAN-012 | plan | Themes are distinct, mixed reviews count for each topic, and runs reproduce | COMPLETED | 2026-10-21 | 2026-10-22 | done: every §8 item checked; E7 signed off (R20); E8 closed as failed and the two-pass run as not deployed by owner decision R23 | `49fc2ba` (purity), `47ce6a1` (owner override); E7 PASS ([record](../docs/records/2026-10-22-eval-e7-owner-granularity.md)), E9 PASS | archive/plans/PLAN-012-theme-quality.md |
 | PLAN-014 | plan | A review-level multi-topic gate is tested as the last cheap splitter attempt | COMPLETED | 2026-10-22 | 2026-10-22 | done: every §8 item checked; early stop, a perfect gate reaches F1 0.7496 below the owner's 0.75; E8 stays failed (R23) | measurement only; EARLY STOP ([record](../docs/records/2026-10-22-eval-e8-v5-gated-student.md)) | archive/plans/PLAN-014-splitter-multi-topic-gate.md |
 | PLAN-015 | plan | A TRAIN-only pilot tests Gemini as the splitter against E8's metrics | COMPLETED | 2026-10-22 | 2026-10-23 | done: every §8 item checked; FAIL on false splits (20/281, limit 14); Gemini as the splitter closed, E8 stays failed (R23) | measurement only; FAIL ([record](../docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md)) | archive/plans/PLAN-015-gemini-splitter-pilot.md |
+| PLAN-016 | plan | Shipped thresholds hold on datasets they were not tuned on | COMPLETED | 2026-10-22 | 2026-10-23 | done: every §8 item checked; E11 fails (YouTube T4, accepted by the owner; B1 fails on all three datasets, judged by Claude at the owner's request); nothing retuned | `d66d39c` (A1 deployed); E11 FAIL ([record](../docs/records/2026-10-23-eval-e11-generalization.md)) | archive/plans/PLAN-016-threshold-generalization.md |

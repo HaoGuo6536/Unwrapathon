@@ -2,7 +2,7 @@
 
 Every scripted step of PLAN-016 (threshold generalization) and PLAN-017 (Unwrapped and the
 ransom-note bot) is done, independently reviewed and committed. The items below are the only ones
-that need Hao Guo's judgement. Status: **first batch answered 2026-10-23** (items 1, 4, 5, 8 and 9); the review packs (items 2, 3, 6 and 7) are open.
+that need Hao Guo's judgement. Status: **first batch answered 2026-10-23** (items 1, 4, 5, 8 and 9); **review packs judged by Claude at the owner's request, same day** (items 2, 3, 6 and 7). One decision is open: how to close Hades' U6 fail (below).
 
 **How to answer.** For the two review packs, either fill in their blank columns, or reply in chat
 with only the exceptions (for example "B1: merge X and Y; U6: quote 3 on Hades C2 is off-topic;
@@ -39,3 +39,30 @@ Hao Guo approved the recommendations in chat on 2026-10-23:
 - **Item 9: acknowledged.** PLAN-017's Deviations 1–4 and the SPEC-001 S10 note on C8 stand.
 
 Items 2, 3, 6 and 7 (the two review packs) are still open; the owner will answer them separately.
+
+## Judgements, second batch (2026-10-23)
+
+Hao Guo asked Claude to score the review packs. Two Opus agents (high effort) filled them; Claude
+checked that only judgement cells changed, recounted every tally and re-read the flagged themes'
+members. Each filled cell says "Judged by Claude (Opus) at the owner's request".
+
+- **Item 2, B1: FAIL on all three datasets.** Hades needs 4 override entries, Monster Hunter
+  Wilds 3, YouTube 3 merges plus one split no override can express. Language and junk clusters
+  carry invented labels with VERIFIED badges on every dataset, and generic praise splits across
+  several topics. PLAN-016 Part B says a B1 fail is recorded, not retuned: no override applied.
+- **Item 3, purity: 26/30, 27/30, 27/30** agreement with Gemini (reported only).
+- **Item 6, U6 and decks:** Spotify 21/21, Monster Hunter Wilds 22/22, YouTube 13/13, decks
+  approved. **Hades 16/20 = 80%, below the 90% bar; deck not approved.**
+- **Item 7, R3: 16/16, 14/14, 1/1 faithful, all pass.** Humour means 1.38, 1.36 and 2.
+
+Details: the "Owner judgements" sections of `2026-10-23-eval-e11-generalization.md` and
+`2026-10-23-eval-e12-e13-unwrapped-ransom.md`.
+
+**Done as a result:** PLAN-016 has every §8 box ticked and is archived as COMPLETED, with E11
+failed (YouTube T4; B1 on all three). PLAN-017 stays LIVE: §8 box 5 waits on the decision below.
+
+**Open decision: Hades U6.** (a) Record E12 as failed on Hades and keep the deck; or (b,
+recommended) fix the model-free quote choice first: rank card quotes by closeness to the topic's
+verified citations rather than its centre, skip short generic sentences, and show whole
+sentences on single-quote cards. Then rebuild the four decks, re-run U1–U5 by script and
+re-judge the changed quotes.

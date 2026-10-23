@@ -2,7 +2,7 @@
 id: PLAN-016
 type: plan
 title: Shipped thresholds hold on datasets they were not tuned on
-status: LIVE
+status: COMPLETED
 created: 2026-10-22
 updated: 2026-10-23
 owner: Hao Guo
@@ -11,12 +11,13 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: owner request 2026-10-22 ("It's important that the system is generalizable")
-evidence: none yet
+evidence: docs/records/2026-10-23-eval-e11-generalization.md (MHW passes T1–T4, YouTube fails T4; B1 fails on all three; Opus review ACCEPT WITH CORRECTIONS)
+archived: 2026-10-23
 ---
 
 # PLAN-016 — Shipped thresholds hold on datasets they were not tuned on
 
-> Status: LIVE from 2026-10-23 (approved by Hao Guo, as written, with the two titles in Part D). Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S5.2, S5.3, S5.4, S6 and E2, E3, E7. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-23 and archived (LIVE from 2026-10-23, approved by Hao Guo, as written, with the two titles in Part D). **E11 fails:** Monster Hunter Wilds passes T1–T4 and YouTube fails T4 (1/6 false blips), recorded as failed by the owner; B1 fails on Hades, Monster Hunter Wilds and YouTube (judged by Claude at the owner's request). The deployed detector is the plain EMA (α = 0.12); nothing was retuned. Relates to [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S5.2, S5.3, S5.4, S6 and E2, E3, E7. See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -229,7 +230,7 @@ spot-check.
 - [x] Part A's selection is recorded and implemented, with tests passing and the development
   bars reproduced.
 - [x] Both confirmatory datasets are built under the frozen settings and scored on T1–T4.
-- [ ] The owner's B1 review (Hades plus both new datasets) and the purity spot-check are
+- [x] The owner's B1 review (Hades plus both new datasets) and the purity spot-check are
   recorded.
 - [x] The record and its Opus review are in `docs/records/`, and the owner's decision on any
   failed bar is recorded.
@@ -257,3 +258,4 @@ spot-check.
 | 2026-10-23 | Step 6, independent review (Opus, high) | **ACCEPT WITH CORRECTIONS**; no verdict changes. Every deciding number was recomputed with the reviewer's own code and matches, as do the pooled seeds, the dispersion sensitivity, B2, B3, purity and Shifting. YouTube's false alarm is a chance high count the day before a blip that fired the EMA's two-day rule, not a measurement error. All 192 owner-pack quotes and 96 set-aside ledgers check out. Wording corrections applied to the record (what `freeze.py` read; the finalization-time qualifier). The 33,302-line owner pack was condensed to 1,297 lines by GPT 6.1 Sol: ledgers left in the run folder by hash, CRLF note added, spot-check headings demoted with current labels shown, two non-prose quote sets marked. All quotes, judgements and Shifting quotes carry over (Sol's validation and an orchestrator check) | `unwrap2-p016-e11-astra-1/review/`; `unwrap2-p016-b1pack-sol-1` |
 | 2026-10-23 | Waiting on the owner | B1 sign-off for Hades, MHW and YouTube, and the purity spot-check (`docs/records/2026-10-23-owner-review-e11-b1.md`); the decision on YouTube's failed T4, a fail on confirmatory data that this plan records and does not tune; acknowledgement of Deviation 4; and the SPEC-001 S6.2/E3 amendment. These go on the batched owner review page with PLAN-017's sign-offs | this file |
 | 2026-10-23 | Owner decisions (Hao Guo) | **E11 is recorded as failed on YouTube** (option a): T4's 1/6 false blips stand, the deployed EMA is kept, and no setting changes; no follow-up plan for now. Monster Hunter Wilds passes T1–T4. Deviation 4 is acknowledged, closing §8 box 1 (hash-checked local freezes before scoring, committed afterwards). The SPEC-001 S6.2/E3 amendment is approved. With the record, its Opus review and this decision in place, §8 box 5 closes. §8 box 4 (B1 and the purity spot-check) waits for the owner's pack | `docs/records/2026-10-23-owner-review.md` |
+| 2026-10-23 | B1 and purity judged (Claude, at the owner's request) | Hao Guo asked Claude to score the pack. An Opus judge (high) filled it after sampling 8–12 random members per theme beyond the pack's quotes; Claude checked that only blank cells changed and re-read three flagged themes. **B1 fails on all three datasets:** Hades needs 4 override entries, Monster Hunter Wilds 3, YouTube 3 merges plus a split no override can express. Common causes: language and junk clusters with invented labels and VERIFIED badges (`th_e329a859d854af6b`, `th_e6a017343aaa0866`, `th_88ec2314adb358ba`), and generic praise or "app not working" split across several topics. Purity agreement with Gemini: 26/30, 27/30, 27/30. As Part B says, the fail is recorded and nothing is retuned; no override applied. §8 box 4 closes, so every box is ticked and the plan is archived as COMPLETED. §7's label-free grouping rule is now a live candidate follow-up | `docs/records/2026-10-23-eval-e11-generalization.md` (Owner judgements), `docs/records/2026-10-23-owner-review-e11-b1.md`; `unwrap2-owner-judge-b1/judgements.json` (`fee0eba7…`) |
