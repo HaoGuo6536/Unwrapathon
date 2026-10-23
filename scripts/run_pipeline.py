@@ -1,7 +1,7 @@
 """Run cached-data stages; suffix 2 names the second pass (e.g. --from themes2).
 
 Unsuffixed embed/themes/label/group name pass 1. --from temporal runs the final
-temporal/label2/group2/report tail. --no-split uses the original single pass;
+temporal/label2/group2/report/unwrapped tail. --no-split uses the original single pass;
 suffix-2 names are aliases for their unsuffixed stage in that mode. Split params
 are hash-pinned; replacing them requires --split-params and --split-params-sha256.
 Purity follows the final label stage and rebuilds temporal + labels before groups.
@@ -17,9 +17,9 @@ from time import perf_counter
 
 from unwrapathon import config
 
-SINGLE_STAGES = ("ingest", "embed", "themes", "temporal", "label", "purity", "group", "report")
+SINGLE_STAGES = ("ingest", "embed", "themes", "temporal", "label", "purity", "group", "report", "unwrapped")
 STAGES = ("ingest", "embed", "themes", "label", "group", "split", "embed2", "themes2",
-          "temporal", "label2", "purity", "group2", "report")
+          "temporal", "label2", "purity", "group2", "report", "unwrapped")
 
 
 def stage_range(first: str, last: str, *, no_split: bool = False) -> tuple[str, ...]:
@@ -40,6 +40,9 @@ def setup_environment(offline: bool) -> None:
 
 def run_one(stage: str, args, settings, *, timings=None):
     # No embed/themes import may precede setup_environment().
+    if stage == "unwrapped":
+        module = importlib.import_module("unwrapathon.report.unwrapped_stage")
+        return module.run_stage(args.dataset, settings)
     if stage == "purity":
         if settings.theme_purity_rule == "off":
             return {"status": "off"}
@@ -96,7 +99,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--raw", action="append")
     parser.add_argument("--from", dest="first", choices=STAGES, default="ingest")
-    parser.add_argument("--until", choices=STAGES, default="report")
+    parser.add_argument("--until", choices=STAGES, default="unwrapped")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--no-split", action="store_true", help="original single pass, with a FALLBACK")
     parser.add_argument("--split-params", help="replacement params.json (requires its explicit SHA-256)")

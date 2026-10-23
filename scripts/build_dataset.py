@@ -21,7 +21,7 @@ from unwrapathon.paths import processed_dir, raw_path
 ROOT = Path(__file__).resolve().parents[1]
 PROTECTED = {"spotify_90d", "spotify_6w", "gplay_apps", "steam_games"}
 # Mirrors run_pipeline.py's SINGLE_STAGES; tests/test_build_dataset.py keeps the two in step.
-STAGES = "ingest -> embed -> themes -> temporal -> label -> purity -> group -> report"
+STAGES = "ingest -> embed -> themes -> temporal -> label -> purity -> group -> report -> unwrapped"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -40,6 +40,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "Re-run only the same apps: keep existing records, merge new raw files, and reuse "
         "window_days. Other cached artifacts remain; use a new --dataset for a fresh build."))
     parser.add_argument("--no-serve", action="store_true")
+    parser.add_argument("--no-unwrapped", action="store_true", help="Stop the pipeline at report; skip recap sidecars")
     parser.add_argument("--ui", choices=("react", "streamlit", "none"), default="react")
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args(argv)
@@ -334,7 +335,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Source: {source}; apps: {', '.join(apps)}; dataset: {dataset}")
         for app, path in zip(apps, files, strict=True):
             print(f"Raw {app}: {path} ({'cached' if path.is_file() else 'pull planned'})")
-        print(f"Stages: {'cached raw' if args.offline else 'pull/cache'} -> {STAGES} (--no-split)")
+        stages = STAGES.removesuffix(" -> unwrapped") if args.no_unwrapped else STAGES
+        print(f"Stages: {'cached raw' if args.offline else 'pull/cache'} -> {stages} (--no-split)")
         print("Labelling and purity checks: " + ("offline; no live calls" if args.offline
                                                  else "LIVE (cache misses); Gemini default"))
         print("Serve: " + ("disabled" if args.no_serve else f"API port {args.port}; UI {args.ui}"), flush=True)
@@ -362,6 +364,8 @@ def main(argv: list[str] | None = None) -> int:
         for path in files:
             command.extend(["--raw", str(path)])
         command.append("--no-split")
+        if args.no_unwrapped:
+            command.extend(["--until", "report"])
         if args.offline:
             command.append("--offline")
         subprocess.run(command, check=True, cwd=ROOT, env=env)

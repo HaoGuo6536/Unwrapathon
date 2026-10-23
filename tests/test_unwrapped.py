@@ -416,3 +416,28 @@ def test_build_detects_concurrent_input_change(tmp_path, monkeypatch):
     monkeypatch.setattr(unwrapped, "compute_cards", changing)
     with pytest.raises(ValueError, match="inputs changed during build"):
         build_unwrapped(directory)
+
+
+def test_old_artifact_without_note_still_loads(tmp_path):
+    directory, _, _ = make_dataset(tmp_path)
+    artifact = build_unwrapped(directory)
+    legacy = artifact.model_dump(mode="json")
+    for row in legacy["cards"]:
+        row.pop("note", None)
+    path = directory / "unwrapped.json"
+    write_json_atomic(path, legacy)
+    loaded, fallbacks = load_unwrapped(path, directory)
+    assert loaded == artifact and not fallbacks
+    assert all(c.note is None for c in loaded.cards)
+    assert all("note" not in c.model_dump() for c in loaded.cards)
+
+
+def test_card_note_validates_ransom_answer_lazily(tmp_path):
+    from pydantic import ValidationError
+
+    from unwrapathon.report.unwrapped import Card
+
+    directory, _, _ = make_dataset(tmp_path)
+    data = card(build_unwrapped(directory), "C8").model_dump()
+    with pytest.raises(ValidationError):
+        Card.model_validate({**data, "note": {"fragments": [{"quote": "not an answer"}]}})

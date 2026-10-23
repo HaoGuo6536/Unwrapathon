@@ -251,8 +251,15 @@ def test_old_run_keeps_frontend_themes_fallback(tmp_path):
 
 
 def test_unwrapped_200_snapshot_no_request_io(tmp_path, monkeypatch):
+    from unwrapathon.verify.fragments import verify_fragments
+
     directory, run, _, _ = make_ransom_dataset(tmp_path)
     expected = json.loads((directory / "unwrapped.json").read_text(encoding="utf-8"))
+    c8 = next(c for c in expected["cards"] if c["card_id"] == "C8")
+    c8["withheld"] = "No valid rehearsal for the fixed question (missing, or dropped at startup as stale)."
+    expected["fallbacks"] = [f for f in expected["fallbacks"] if not f.startswith("FALLBACK: unwrapped C8:")]
+    expected["fallbacks"].append("FALLBACK: unwrapped C8: withheld; No valid rehearsal for the fixed question (missing, or dropped at startup as stale).")
+    c8["verification"] = verify_fragments([], [], {}, {}).model_dump(mode="json")
     app = create_app(directory / "run.json")
     with TestClient(app) as client:
         assert client.get("/themes").json()["meta"]["fallbacks"] == run.meta.fallbacks
@@ -382,3 +389,60 @@ def test_ransom_centroid_fallback_survives_missing_matrix(tmp_path):
         fallbacks = client.get("/themes").json()["meta"]["fallbacks"]
         assert any("using theme centroids" in f for f in fallbacks)
         assert client.get("/unwrapped").status_code == 404
+
+
+@pytest.mark.parametrize("case", ["verified", "missing", "partial", "rejected", "no_fragments", "stale"])
+def test_c8_startup_uses_only_validated_fixed_question_cache(tmp_path, monkeypatch, case):
+    from unwrapathon.report.unwrapped import FIXED_QUESTION
+
+    directory, run, pool, matrix = make_ransom_dataset(tmp_path)
+    original = (directory / "unwrapped.json").read_bytes()
+    baseline = json.loads(original)
+    payload = good_payload(run, n=2 if case == "partial" else 3)
+    if case == "rejected":
+        for fragment in payload["fragments"]:
+            fragment["quote"] = "Never actually said this"
+    elif case == "no_fragments":
+        payload = {"fragments": []}
+    question = QUESTION if case == "missing" else "  " + FIXED_QUESTION.upper() + "  "
+    entry = ransom.rehearse_question(question, run, pool, matrix, FakeEmbedder(), FakeClient([payload]), Settings())
+    if case == "stale":
+        entry.answer.pool_ids.reverse()
+    target = directory / "fixture-rehearsals.json"
+    ransom.save_ransom_cache(target, {question: entry})
+    app = create_app(directory / "run.json", ransom_cache_path=target)
+    assert (directory / "unwrapped.json").read_bytes() == original
+    with TestClient(app) as client:
+        fallbacks = client.get("/themes").json()["meta"]["fallbacks"]
+        assert any("ransom cache: dropped" in f for f in fallbacks) is (case == "stale")
+        def forbidden(*args, **kwargs):
+            raise AssertionError("request-time I/O or model call")
+        monkeypatch.setattr(builtins, "open", forbidden)
+        monkeypatch.setattr(io, "open", forbidden)
+        monkeypatch.setattr(ransom, "answer_ransom", forbidden)
+        monkeypatch.setattr(ransom, "validated_cache", forbidden)
+        response = client.get("/unwrapped")
+        assert response.status_code == 200
+        cards = response.json()["cards"]
+        assert [c for c in cards if c["card_id"] != "C8"] == [c for c in baseline["cards"] if c["card_id"] != "C8"]
+        c8 = next(c for c in cards if c["card_id"] == "C8")
+        if case == "verified":
+            assert c8["withheld"] is None
+            assert c8["note"] == entry.answer.model_copy(update={"source": "cache"}).model_dump(mode="json")
+            assert c8["verification"] == c8["note"]["verification"]
+            assert c8["scope_record_ids"] == [f["record_id"] for f in c8["note"]["fragments"]]
+        else:
+            expected = {"missing": "No valid rehearsal for the fixed question (missing, or dropped at startup as stale).",
+                        "stale": "No valid rehearsal for the fixed question (missing, or dropped at startup as stale).",
+                        "partial": "The fixed-question rehearsal is PARTIAL, not VERIFIED.",
+                        "rejected": "The fixed-question rehearsal is REJECTED, not VERIFIED.",
+                        "no_fragments": "The reviews don't have the words for that (NO_FRAGMENTS)."}
+            assert c8["withheld"] == expected[case]
+            assert c8.get("note") is None and c8["scope_record_ids"] == [] and c8["quotes"] == []
+        c8_fallbacks = [f for f in response.json()["fallbacks"] if f.startswith("FALLBACK: unwrapped C8:")]
+        assert c8_fallbacks == ([] if case == "verified" else [f"FALLBACK: unwrapped C8: withheld; {expected[case]}"])
+        cached = client.post("/ransom", json={"question": FIXED_QUESTION})
+        if case in {"missing", "stale"}:
+            assert cached.status_code == 503
+        else:
+            assert cached.status_code == 200 and cached.json()["source"] == "cache"

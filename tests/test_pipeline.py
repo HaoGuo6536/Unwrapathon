@@ -108,7 +108,8 @@ def do_split(data):
 def test_pass_names_and_ranges():
     runner = load_script("run_pipeline")
     assert runner.STAGES == ("ingest", "embed", "themes", "label", "group", "split", "embed2", "themes2",
-                             "temporal", "label2", "purity", "group2", "report")
+                             "temporal", "label2", "purity", "group2", "report", "unwrapped")
+    assert runner.SINGLE_STAGES[-2:] == ("report", "unwrapped")
     assert runner.stage_range("group", "themes2") == ("group", "split", "embed2", "themes2")
     assert runner.stage_range("temporal", "report") == ("temporal", "label2", "purity", "group2", "report")
     assert runner.stage_range("themes2", "label2", no_split=True) == ("themes", "temporal", "label")
@@ -168,7 +169,7 @@ def test_runner_skips_second_clustering_after_group_fallback(split_data, monkeyp
     monkeypatch.setattr(runner, "run_one", run)
     assert runner.main(["--dataset", "split_test", "--from", "split", "--offline",
                         "--split-params", str(split_data.path), "--split-params-sha256", split_data.pin]) == 0
-    assert calls == ["split", "temporal", "label2", "purity", "group2", "report"]
+    assert calls == ["split", "temporal", "label2", "purity", "group2", "report", "unwrapped"]
 
 
 def test_snapshot_and_replay(split_data):
@@ -314,7 +315,7 @@ def test_pipeline_label_to_report_with_fake_client(split_data, monkeypatch):
     assert runner.main(["--dataset", "split_test", "--from", "label", "--embed-model", "toy", "--offline",
                         "--theme-purity-rule", "off",
                         "--split-params", str(split_data.path), "--split-params-sha256", split_data.pin]) == 0
-    assert seen == list(runner.stage_range("label", "report"))
+    assert seen == list(runner.stage_range("label", "unwrapped"))
     assert fake.calls  # Actual SDK parsing, label retries, group and report stages ran.
     run = RunArtifact.model_validate_json((split_data.directory / "run.json").read_text(encoding="utf-8"))
     assert run.topics and run.meta.embedding_sha256
@@ -406,7 +407,7 @@ def test_split_slice_without_params_runs_the_single_pass_tail(split_data, monkey
     monkeypatch.setattr(runner, "run_one", lambda stage, *a, **kw: calls.append(stage))
     missing = ["--split-params", str(tmp_path / "missing.json")]
     assert runner.main(["--dataset", "split_test", "--from", "split", *missing]) == 0
-    assert calls == ["temporal", "label", "purity", "group", "report"]
+    assert calls == ["temporal", "label", "purity", "group", "report", "unwrapped"]
     assert not json.loads((split_data.directory / "split_stats.json").read_text())["enabled"]
     calls.clear()
     assert runner.main(["--dataset", "split_test", "--from", "split", "--until", "split", *missing]) == 0
@@ -435,4 +436,80 @@ def test_split_refuses_params_trained_on_another_group_space(split_data):
         assert stats["enabled"] is enabled
         if not enabled:
             assert "different group space" in stats["fallbacks"][0]
+
+
+@pytest.mark.parametrize("no_split", [False, True])
+@pytest.mark.parametrize("first,last,expected", [
+    ("report", "report", ["report"]),
+    ("unwrapped", "unwrapped", ["unwrapped"]),
+    ("report", None, ["report", "unwrapped"]),
+])
+def test_unwrapped_runner_slices(tmp_path, monkeypatch, no_split, first, last, expected):
+    make_dataset(tmp_path, monkeypatch)
+    runner = load_script("run_pipeline")
+    monkeypatch.setattr(runner.config, "load_env", lambda: None)
+    calls = []
+    monkeypatch.setattr(runner, "run_one", lambda stage, *a, **kw: calls.append(stage))
+    options = ["--no-split"] if no_split else []
+    if last is not None:
+        options.extend(["--until", last])
+    assert runner.main(["--dataset", "fixture", "--from", first, "--offline", *options]) == 0
+    assert calls == expected
+    assert runner.stage_range(first, last or "unwrapped", no_split=no_split) == tuple(expected)
+
+
+def test_unwrapped_stage_writes_three_identical_sidecars_in_builder_order(tmp_path, monkeypatch):
+    import socket
+
+    from test_unwrapped import make_dataset as make_unwrapped_dataset
+
+    from unwrapathon.report import unwrapped_stage as stage
+
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    directory, _, _ = make_unwrapped_dataset(processed_dir("fixture"))
+    monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("network forbidden"))
+    expected = tmp_path / "expected"
+    names = ("review_meta.json", "unwrapped.json", "fragments.json")
+    builders = (stage.build_review_meta, stage.build_unwrapped, stage.build_fragment_pool)
+    writers = (stage.write_review_meta, stage.write_unwrapped, stage.write_fragment_pool)
+    for name, builder, writer in zip(names, builders, writers, strict=True):
+        writer(builder(directory), expected / name)
+    order = []
+    for name, builder in zip(names, builders, strict=True):
+        def tracked(path, builder=builder, name=name):
+            order.append(name)
+            return builder(path)
+        monkeypatch.setattr(stage, builder.__name__, tracked)
+    before = (directory / "run.json").read_bytes()
+    runner = load_script("run_pipeline")
+    monkeypatch.setattr(runner.config, "load_env", lambda: None)
+    for _ in range(2):
+        assert runner.main(["--dataset", "fixture", "--from", "unwrapped",
+                            "--until", "unwrapped", "--offline"]) == 0
+        assert all((directory / name).read_bytes() == (expected / name).read_bytes() for name in names)
+    assert order == list(names) * 2
+    assert (directory / "run.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("missing", ["block_embeddings.npy", "records.jsonl", "run.json", "raw.jsonl"])
+def test_unwrapped_stage_missing_inputs_are_visible_fallbacks(tmp_path, monkeypatch, caplog, missing):
+    from test_unwrapped import make_dataset as make_unwrapped_dataset
+
+    from unwrapathon.report.unwrapped import load_fragment_pool, load_unwrapped
+
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    directory, _, _ = make_unwrapped_dataset(processed_dir("fixture"))
+    (directory / missing).unlink()
+    runner = load_script("run_pipeline")
+    monkeypatch.setattr(runner.config, "load_env", lambda: None)
+    assert runner.main(["--dataset", "fixture", "--from", "unwrapped",
+                        "--until", "unwrapped", "--offline"]) == 0
+    assert "FALLBACK: unwrapped" in caplog.text
+    if missing == "block_embeddings.npy":
+        assert "missing matrix or row IDs" in caplog.text
+        assert load_unwrapped(directory / "unwrapped.json", directory)[0] is not None
+        assert load_fragment_pool(directory / "fragments.json", directory)[0] is not None
+    else:
+        assert not (directory / "unwrapped.json").exists()
+        assert not (directory / "fragments.json").exists()
 

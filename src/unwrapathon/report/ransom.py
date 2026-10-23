@@ -498,3 +498,41 @@ def load_local_embedder(model_name):
     model = SentenceTransformer(model_name, device="cpu", local_files_only=True)
     return SimpleNamespace(encode=lambda texts: model.encode(
         texts, batch_size=1, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False))
+
+
+def compose_c8(unwrapped, cache: dict[str, RansomAnswer]):
+    """Pure serve-time overlay; cache MUST be the output of validated_cache.
+
+    Never reuse a note already on the card: a missing/dropped rehearsal clears it.
+    Other cards, the build artifact and the validated cache are not mutated.
+    """
+    from unwrapathon.report.unwrapped import FIXED_QUESTION
+
+    if unwrapped is None:
+        return None
+    answer = cache.get(normalise_question(FIXED_QUESTION))
+    if answer is None:
+        reason = "No valid rehearsal for the fixed question (missing, or dropped at startup as stale)."
+    elif answer.error == NO_FRAGMENTS:
+        reason = "The reviews don't have the words for that (NO_FRAGMENTS)."
+    elif answer.verification.verdict != Verdict.VERIFIED:
+        reason = f"The fixed-question rehearsal is {answer.verification.verdict.value}, not VERIFIED."
+    else:
+        reason = None
+    note = answer.model_copy(deep=True, update={"source": "cache"}) if reason is None else None
+    cards = []
+    for card in unwrapped.cards:
+        if card.card_id != "C8":
+            cards.append(card)
+            continue
+        cards.append(card.model_copy(update={
+            "note": note, "withheld": reason,
+            "verification": note.verification if note else verify_fragments([], [], {}, {}),
+            "scope_record_ids": [f.record_id for f in note.fragments] if note else [],
+            "quotes": [], "quote_topic_ids": {},
+        }))
+    # The build-time C8 line only says the card is filled here; replace it with what happened.
+    fallbacks = [f for f in unwrapped.fallbacks if not f.startswith("FALLBACK: unwrapped C8:")]
+    if note is None:
+        fallbacks.append(f"FALLBACK: unwrapped C8: withheld; {reason}")
+    return unwrapped.model_copy(update={"cards": cards, "fallbacks": fallbacks})

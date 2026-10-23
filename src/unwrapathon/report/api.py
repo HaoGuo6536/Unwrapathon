@@ -59,6 +59,7 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     ransom_cache, cache_fallbacks = ransom.validated_cache(
         ransom_cache_path if ransom_cache_path is not None else directory / "ransom_cache.json",
         run, fragment_pool, matrix)
+    unwrapped = ransom.compose_c8(unwrapped, ransom_cache)
     meta["fallbacks"] = [*meta["fallbacks"], *unwrapped_fallbacks, *fragment_fallbacks,
                          *embedding_fallbacks, *cache_fallbacks]
     full = {theme["theme_id"]: theme for theme in payload["themes"]}

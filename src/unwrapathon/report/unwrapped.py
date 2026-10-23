@@ -10,7 +10,14 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializeAsAny,
+    field_validator,
+    model_serializer,
+)
 
 from unwrapathon.contracts import (
     Citation,
@@ -63,6 +70,25 @@ class Card(BaseModel):
     quote_topic_ids: dict[str, str] = Field(default_factory=dict)
     verification: VerificationResult
     withheld: str | None = None
+    # Validate lazily as RansomAnswer: ransom imports this module's FragmentPool.
+    note: SerializeAsAny[BaseModel] | None = None
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def validate_note(cls, value):
+        if value is None:
+            return None
+        from unwrapathon.report.ransom import RansomAnswer
+
+        return RansomAnswer.model_validate(value)
+
+    @model_serializer(mode="wrap")
+    def serialize_card(self, handler):
+        payload = handler(self)
+        # Preserve pre-note artifact bytes; only the serve-time C8 has this field.
+        if self.note is None:
+            payload.pop("note", None)
+        return payload
 
 
 class Unwrapped(BaseModel):
@@ -510,7 +536,7 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                                    "thirds": "equal calendar-day outer thirds; remainder in middle"}))
     cards.append(_card("C8", "A note from your users", "fixed_question_verified_rehearsal", window,
                        [], {}, records, parameters={"question": FIXED_QUESTION},
-                       withheld="Verified ransom rehearsal unavailable; Part B cache integration pending"))
+                       withheld="Filled at serve time from a VERIFIED rehearsal of the fixed question"))
     return cards
 
 
@@ -521,7 +547,7 @@ def build_unwrapped(directory: str | Path, *, review_meta_path: str | Path | Non
     records, metadata, _, topics, run, embeddings, _, fallbacks = _load(directory, review_meta_path)
     window = observed_window(records)
     cards = compute_cards(records, metadata, topics, embeddings, run["records"], window)
-    fallbacks.append("FALLBACK: unwrapped C8: verified ransom rehearsal not integrated")
+    fallbacks.append("FALLBACK: unwrapped C8: filled at serve time from a VERIFIED rehearsal of the fixed question")
     if pins != input_pins(directory, review_meta_path=review_meta_path):
         raise ValueError("Unwrapped inputs changed during build; discard and rebuild")
     return Unwrapped(dataset=run["dataset"], window=window, cards=cards,

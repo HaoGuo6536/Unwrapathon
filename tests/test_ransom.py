@@ -588,3 +588,34 @@ def test_prerun_keeps_a_servable_entry_when_a_rerun_fails(dataset, monkeypatch):
     assert load_ransom_cache(directory / "ransom_cache.json", strict=True) == kept
     audit = (directory / "ransom_rehearsals.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(audit) == 2 and json.loads(audit[1])["answer"]["error"] == "PROVIDER_FAILED"
+
+
+def test_c8_composition_is_pure_roundtrips_and_clears_previously_shown_note(dataset):
+    from unwrapathon.report.ask import normalise_question
+    from unwrapathon.report.unwrapped import FIXED_QUESTION, Unwrapped
+
+    directory, run, pool, matrix = dataset
+    artifact = build_unwrapped(directory)
+    entry = rehearse_question(FIXED_QUESTION, run, pool, matrix, FakeEmbedder(),
+                               FakeClient([good_payload(run)]), Settings())
+    target = directory / "fixture-rehearsals.json"
+    save_ransom_cache(target, {FIXED_QUESTION: entry})
+    cache, fallbacks = ransom.validated_cache(target, run, pool, matrix)
+    assert not fallbacks
+    before = artifact.model_dump_json(), cache[normalise_question(FIXED_QUESTION)].model_dump_json()
+    composed = ransom.compose_c8(artifact, cache)
+    shown = next(c for c in composed.cards if c.card_id == "C8")
+    assert isinstance(shown.note, ransom.RansomAnswer) and shown.note.source == "cache"
+    assert Unwrapped.model_validate_json(composed.model_dump_json()) == composed
+    assert (artifact.model_dump_json(), cache[normalise_question(FIXED_QUESTION)].model_dump_json()) == before
+    assert ransom.compose_c8(composed, cache) == composed
+    cleared = ransom.compose_c8(composed, {})
+    c8 = next(c for c in cleared.cards if c.card_id == "C8")
+    assert c8.note is None and c8.withheld == "No valid rehearsal for the fixed question (missing, or dropped at startup as stale)."
+    assert not [f for f in composed.fallbacks if f.startswith("FALLBACK: unwrapped C8:")]
+    assert [f for f in cleared.fallbacks if f.startswith("FALLBACK: unwrapped C8:")] == [
+        f"FALLBACK: unwrapped C8: withheld; {c8.withheld}"]
+    assert c8.verification.verdict == Verdict.REJECTED and c8.scope_record_ids == []
+    assert [c for c in cleared.cards if c.card_id != "C8"] == [c for c in artifact.cards if c.card_id != "C8"]
+    assert shown.note is not cache[normalise_question(FIXED_QUESTION)]
+    assert ransom.compose_c8(None, cache) is None

@@ -191,6 +191,22 @@ def test_printed_stages_match_the_single_pass_runner(cli):
     runner = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(runner)
     assert cli.STAGES == " -> ".join(runner.SINGLE_STAGES)
+    assert runner.SINGLE_STAGES[-2:] == ("report", "unwrapped")
+
+
+@pytest.mark.parametrize("skip", [False, True])
+def test_unwrapped_default_and_opt_out(cli, capsys, skip):
+    cache(app="1")
+    options = ["--no-unwrapped"] if skip else []
+    assert cli.parse_args(["--steam", "1", *options]).no_unwrapped is skip
+    assert cli.main(["--steam", "1", "--offline", "--no-serve", *options]) == 0
+    command = cli.calls[0][0]
+    if skip:
+        assert command[command.index("--until") + 1] == "report"
+    else:
+        assert "--until" not in command  # Runner's default is the entire pipeline.
+    stages = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("Stages:"))
+    assert (" -> unwrapped" in stages) is not skip
 
 
 def test_absent_passthroughs_keep_pull_defaults(cli):
