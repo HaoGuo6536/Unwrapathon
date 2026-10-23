@@ -17,7 +17,7 @@ archived: 2026-10-21
 
 # PLAN-010 — Judges browse verified insight cards and ask questions
 
-> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S10 frontend and `/ask`, the S8 UI (user interface) rule, the frontend row of §3.2, and the UI side of the §2.1 demo story. Amended 2026-10-21 by owner decision: both UIs are built now, topic groups are the main list, and the `/ask` pool follows the amended S10 (changes 5, 9, 11, 12). Direction linkage n/a. See [../index.md](../index.md).
+> Status: LIVE since 2026-10-20 (approved by Hao Guo). Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S10 frontend and `/ask`, the S8 UI (user interface) rule, the frontend row of §3.2, and the UI side of the §2.1 demo story. Amended 2026-10-21 by owner decision: both UIs are built now, topic groups are the main list, and the `/ask` pool follows the amended S10 (changes 5, 9, 11, 12). Direction linkage n/a. See [../../index.md](../../index.md).
 
 ## 1. Objective
 

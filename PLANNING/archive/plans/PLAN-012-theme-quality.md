@@ -2,22 +2,22 @@
 id: PLAN-012
 type: plan
 title: Themes are distinct, mixed reviews count for each topic, and runs reproduce
-status: LIVE
+status: COMPLETED
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-10-22
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 47ce6a1 (change 21), 49fc2ba (change 20); docs/records/2026-10-22-eval-e7-owner-granularity.md (E7, signed off R20); docs/records/2026-10-22-eval-e8-v4-encoder-probe.md (E8 failed, closed by owner decision R23)
+archived: 2026-10-22
 ---
 
 # PLAN-012 — Themes are distinct, mixed reviews count for each topic, and runs reproduce
 
-> Status: LIVE since 2026-10-21 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) amendments to S2 (segmentation), S3 (non-Latin near-duplicates, approved 2026-10-21), S5.3 (topic groups), S6.1 (group buckets), S8 (span-level attribution), S10 (`topics`) and D2. Proposes evaluation bars E7–E9 for §2.6. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-22 and archived (LIVE from 2026-10-21, approved by Hao Guo); shipped single-pass. E8 failed and was accepted as failed by owner decision R23. Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) amendments to S2 (segmentation), S3 (non-Latin near-duplicates, approved 2026-10-21), S5.3 (topic groups and the owner override), S5.4 (the purity pass), S6.1 (group buckets), S8 (span-level attribution), S10 (`topics`) and D2. Proposes evaluation bars E7–E9 for §2.6. Direction linkage n/a. See [../../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -176,9 +176,9 @@ All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless not
 ## 8. Definition of done
 
 - [x] E9 passes and its record exists. Single-pass, the shipped pipeline (R3 gate after R6; `docs/records/2026-10-21-eval-e9-reproducibility.md`). It is re-measured only if owner item 12 brings a splitter back.
-- [ ] E7 passes on the style-variant corpus, and the owner has signed off the `spotify_90d` group list.
-- [ ] E8 passes, and its record lists the named no-cut cases and their outcomes.
-- [ ] The two-pass `run.json` with `topics` validates, and `/topics` serves offline.
+- [x] E7 passes on the style-variant corpus, and the owner has signed off the `spotify_90d` group list. Style corpus 8/8; on purified `spotify_90d` after change 21, ads/Premium variants occupy 2 groups (the paid-podcast topic apart by R15) with no crash × shuffle or crash × widget merges. Signed off by the owner (R20, 2026-10-22; `docs/records/2026-10-22-eval-e7-owner-granularity.md`).
+- [x] E8 passes, and its record lists the named no-cut cases and their outcomes. **Closed as failed by owner decision R23 (2026-10-22):** four registered students reached TRAIN-CV boundary F1 0.39, 0.53, 0.49 and 0.40, change 22's learning curve improved gap ranking but not capped F1 (peak 0.52), and the `bge-base` probe found no material gain (best F1 with no false-split limit about 0.70), against 0.7 at ≤ 5% false splits. No splitter was promoted and the v2 TEST was never scored. The named cases and their outcomes are in `docs/records/2026-10-21-two-pass-pipeline.md` and `docs/records/2026-10-21-eval-e8-splitting.md` (named cases), summarised in SPEC-001 §2.6.
+- [x] The two-pass `run.json` with `topics` validates, and `/topics` serves offline. **Closed as not deployed by owner decision R23 (2026-10-22):** with no promoted splitter there is no two-pass run; the two-pass runner stays as tested infrastructure. The shipped single-pass `run.json` files with `topics` validate, and `/topics` served offline on both Spotify datasets after change 21 (11 topics each, all VERIFIED; `docs/records/2026-10-22-eval-e7-owner-granularity.md`, "Orchestrator review and live relabel").
 - [x] E1, E2, E4 and E5 still pass, and SPEC-001 carries the change 15 amendments. Regression at `2076661`; SPEC text in the change 15 row (§9).
 
 ## 9. Execution log
@@ -236,3 +236,4 @@ All figures are from `docs/records/2026-10-21-theme-overlap-probe.md` unless not
 | 2026-10-22 | Change 22 step 2, bge-base encoder probe (Astra) + Opus review | Pre-registered, TRAIN-only: change 19's recipe with only the encoder changed to `BAAI/bge-base-en-v1.5` (rev `a5beb1e3`, owner-approved download), at step 1's 100% folds. Protocol, fit and analysis scripts were hash-frozen before fold 1, and the tokenizer yields identical gaps. Result against MiniLM: capped F1 **0.536** vs 0.379 (Δ +0.157, 95% [−0.014, +0.274]); best uncapped F1 0.697 vs 0.671 (Δ +0.026, [+0.008, +0.046]); AP 0.637 vs 0.630. **Q1 NO MATERIAL GAIN; Q2 no TEST spend.** 7.0 CPU-h. Review **ACCEPT with minors**: every count and the bootstrap were reproduced. Post-hoc: an equal-weight ensemble reaches uncapped 0.707 / capped 0.463, and a finer threshold scan gives capped ≤ 0.55, so the optimistic ceiling of about 0.70 binds in every variant. Recurring-single audit: no label error established; 2 span-edge cases are a label-policy question. With R18's two planned steps done, the next splitter step is the owner's call | `docs/records/2026-10-22-eval-e8-v4-encoder-probe.md` |
 | 2026-10-22 | Change 20 live purity pass on Spotify (orchestrator) | Live `gemini-3.8-flash` after a quota check and backups. `spotify_6w`: 2,024 of 5,257 candidates judged off-topic, 1,342 blocks to noise, κ 0.79, 188 judge calls. `spotify_90d`: 4,029 of 9,904 off-topic, 3,095 to noise, κ 0.74, 303 calls. Relabels all VERIFIED (37/37, 28/28); topics 11 → 11 and 10 → 11. Sampled drops genuinely off-topic. **E9 PASS on both**: cold = cold = warm, identical to the live purified `themes.jsonl`, judge 100% from cache. Rehearsed /ask answers re-asked, 4/4 VERIFIED. Google Play and Steam deferred until a splitter path needs them. Owner items 15 (spot-check) and 16 (next splitter step) added | `docs/records/2026-10-22-theme-purity.md` ("Live results on Spotify") |
 | 2026-10-22 | Change 21, owner topic granularity (Astra) + Opus review + live relabel | Diagnosed on member reviews of the purified themes: member sets separate at about 0.996 even for merges the owner accepted, and synthetic same-topic styles separate perfectly, so a pre-registered general distinctness rule failed all 24 development configurations. The recorded fallback was taken: `themes/group_overrides.py` (R15, `spotify_90d` only, founding theme ids) splits the paid-podcast theme and merges the three appreciation themes after the unchanged v2 algorithm; `group_stats.json` records it. Override off, or another dataset, gives byte-identical groups. E7 numeric PASS: style corpus 8/8, 90d ads/Premium in 2 groups (podcast apart by R15), no crash × shuffle or crash × widget merges; 6w, Google Play and Steam memberships unchanged. Review **PASS with minors**: m2 (error now names the file and R15) and m3 (line-ending-dependent file hash dropped) fixed; M1, the podcast label overstates its members (about 33% are paid-podcast ads, about 90% podcast-related), goes to the owner. Full suite 1446 passed. Live relabel: 2 calls, 1 cache hit, **11/11 topic labels VERIFIED**. The new list is owner review item 2 | commit `47ce6a1`; `docs/records/2026-10-22-eval-e7-owner-granularity.md` ("Orchestrator review and live relabel") |
+| 2026-10-22 | Owner decisions R20, R22, R23; closed | The owner signed off the 11-topic `spotify_90d` list (R20) and approved the purity spot-check (R22), and accepted E8 as failed (R23). §8 item 2 ticked; items 3 and 4 closed as failed and as not deployed, as R4 did for E3. **Every §8 item is checked, so the plan is archived as COMPLETED.** Shipped single-pass; the splitter and the two-pass runner stay as tested, unpromoted infrastructure. Left open: Google Play and Steam are not purified (they have pass-1 artifacts only, no `run.json`); a theme-level split of the podcast theme was offered and not taken | `docs/records/2026-10-21-owner-decisions.md` (fifth batch) |

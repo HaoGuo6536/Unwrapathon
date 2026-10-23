@@ -2,22 +2,22 @@
 id: PLAN-013
 type: plan
 title: The gate is trained at real-data scale and an FGDN-style memory tracks theme drift
-status: LIVE
+status: COMPLETED
 created: 2026-10-21
-updated: 2026-10-21
+updated: 2026-10-22
 owner: Hao Guo
 specs: [SPEC-001]
 direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: none
-evidence: none
-archived: none
+evidence: commits 8eec262, 4caefef (Part A), 2d169ae (Part B gate and benchmark), 0b658c3 (Part C), 82e01a7 (change 14); docs/records/2026-10-21-eval-e10-drift.md and docs/records/2026-10-22-eval-e10-tightening.md (E10 PASS); docs/records/2026-10-22-shifting-after-purity.md (Shifting signed off, R21); E3 failed, closed by owner decision R4
+archived: 2026-10-22
 ---
 
 # PLAN-013 — The gate is trained at real-data scale and an FGDN-style memory tracks theme drift
 
-> Status: LIVE since 2026-10-21 (approved by Hao Guo). Implements [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S6.4: gate training, plus the optional real FGDN run, which the owner allowed on 2026-10-21. Also implements S6.2's optional centroid state and the E3 amendment approved on 2026-10-21. Builds on [PLAN-006](PLAN-006-temporal-gated-memory.md), whose E3 item this plan closes. Direction linkage n/a. See [../index.md](../index.md).
+> Status: COMPLETED 2026-10-22 and archived (LIVE from 2026-10-21, approved by Hao Guo); E3 failed and was accepted as failed by owner decision R4. Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S6.4: gate training, plus the optional real FGDN run, which the owner allowed on 2026-10-21. Also implements S6.2's optional centroid state (written up as S6.5, the Shifting readout) and the E3 amendment approved on 2026-10-21. Builds on [PLAN-006](PLAN-006-temporal-gated-memory.md), whose E3 item this plan closes. Direction linkage n/a. See [../../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -135,7 +135,7 @@ clone, under one AGENTS.md exception, and is compared with Part B.
 
 - [x] The profiled gate artifact exists, E3 passes under the amended bar, and its record has both readings. **Closed as failed by owner decision R4 (2026-10-21):** the artifact and both readings exist; E3 was not met.
 - [x] The change 5 real-data checks are recorded on `spotify_90d` and `spotify_6w`.
-- [ ] The E10 record has held-out numbers against both baselines, and the owner has signed off the shifting themes.
+- [x] The E10 record has held-out numbers against both baselines, and the owner has signed off the shifting themes. E10 attempt 2 held-out (seeds 8000–8063): full recall 638/640, blip FPR 17/640, bucket F1 0.552 against EMA 0.503 and no memory 0 (`docs/records/2026-10-21-eval-e10-drift.md`); still PASS under change 14's rule (`docs/records/2026-10-22-eval-e10-tightening.md`). The owner signed off the Shifting list after the purity pass (R21, 2026-10-22; `docs/records/2026-10-22-shifting-after-purity.md`). The one remaining flag per dataset reads as a false flag (reworded praise), and neither of the two cases judged real on 2026-10-21 still fires.
 - [x] The Part C record holds the comparison table, or "not applicable" with the reason.
 
 ## 9. Execution log
@@ -165,3 +165,4 @@ clone, under one AGENTS.md exception, and is compared with Part B.
 | 2026-10-21 | Owner report: off-topic Shifting quotes; quote floor | The owner found a lyrics insult quoted for an ads theme and DJ-artist requests for the AI DJ theme. Diagnosis: the quote rule picks a day's loosest members, because each pulls today's centre toward itself. A secondary cause is the round-0 borders moving under R3/R6: embeddings are identical and overall purity is 0.551 → 0.545. Fix: quotes only from members at or above the theme's 25th-percentile closeness, in the consolidation space, plus `day_blocks` / `loose_blocks` in the readout, API and both UIs. Flags, labels, groups and themes are byte-identical after an offline re-run of both Spotify datasets. All 11 flags still have quotes. The examples page was regenerated. Opus review: PASS with minors. The minors were fixed: a caution line when half or more of the day is loose, neutral wording, the space read from `themes_meta.json`, flags kept on a space failure, a `ThemeDrift` validator, and tests. GitNexus impact: `_quotes` and `build_readout` HIGH (temporal stage path; the only callers are `load_readout` → `run_stage`); `load_readout` and `ThemeDrift` LOW | `docs/records/2026-10-21-shifting-quote-regression.md`; `docs/records/2026-10-21-shifting-examples.md` |
 | 2026-10-22 | Change 14, tightened Shifting rule (Astra) + Opus review | `loo_support_n5_p2_s0.5`: a p ≥ 0.5 bucket counts only if at least half its blocks keep positive leave-one-out support (n ≥ 5, two consecutive qualifying buckets). Gate weights, θ, k and model SHA unchanged; `LEGACY_RULE` reproduces the old flags. Benchmark gains small-n contamination and small-n shift types; 24 candidates frozen before scoring, selected on validation seeds. **Held-out seed 2: E10 PASS** (full recall 10/10, blip FPR 0/10, F1 0.458 vs EMA 0.446; contamination 0/50, small-n shift 50/50), but partial-drift recall 0/10 and the validation margin over EMA is thin (0.0019). Real diagnostic on pre-purity themes: flagged theme-buckets 201 → 16 (90d) and 117 → 10 (6w); none of the 11 latest flags survive, including the two read as plausibly real, which are minority sub-issues. Review PASS with minors (duplicate default removed, deployed-default test added, limitations disclosed). Isolated suite 1400 passed | `docs/records/2026-10-22-eval-e10-tightening.md`; `unwrap2-p013c14-astra-1`; code `82e01a7` |
 | 2026-10-22 | Shifting readout after purity and change 14 (orchestrator) | The temporal stage re-ran inside the purity pass with `loo_support_n5_p2_s0.5`. Flagged theme-days: `spotify_90d` 201/1,100 → 9/1,050, `spotify_6w` 117/408 → 15/380; Shifting themes 5 → 1 and 6 → 1. The one remaining flag per dataset is the same praise theme on 2026-10-13, and reads as a false flag. The two flags judged real on 2026-10-21 no longer fire: the AI complaint was a 3-of-7 minority (the disclosed limit), and the podcast theme's p fell to 0.44. Owner item 4 is asked again with options (a) sign off, (b) a minority-cohesion change, (c) revert | `docs/records/2026-10-22-shifting-after-purity.md` |
+| 2026-10-22 | Owner decision R21; closed | The owner signed off the Shifting themes after the purity pass and change 14 (option a): one Shifting theme per dataset, which reads as a false flag (reworded praise), and neither of the two cases judged real on 2026-10-21 still fires; the minority-shift limit is recorded. §8 item 3 ticked. **Every §8 item is checked, so the plan is archived as COMPLETED.** Left open, as recorded: minority shifts and partial drift are not flagged; real data has no drift ground truth | `docs/records/2026-10-21-owner-decisions.md` (fifth batch) |

@@ -361,6 +361,14 @@ with the podcast topic outside it by R15. There are no crash × shuffle or crash
 widget merges, and the two crash themes (6 and 11) are apart. Owner sign-off on this
 list is pending (owner review item 2).
 
+**Offline serving check.** `report.api.create_app` was loaded on each Spotify `run.json` with
+outbound connections denied, through FastAPI's test client. `/topics` returned 200 with 11
+topics on both `spotify_90d` and `spotify_6w`, all VERIFIED. The first topic's detail
+returned 200, and no rehearsed `/ask` answer was dropped as stale. The rehearsed answers cite
+themes and records, which change 21 left unchanged, so `prerun_ask.py` did not need to re-run.
+
+**Owner sign-off:** 2026-10-22, R20 (option a, as listed above).
+
 <!-- Measured tables and complete lists follow. -->
 
 ## Diagnosis tables

@@ -13,14 +13,11 @@ superseded_by: none
 source: none
 evidence: commits 8eec262, 4caefef; docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md (E3 failed, closed by owner decision R4)
 archived: 2026-10-21
-source: none
-evidence: none
-archived: none
 ---
 
 # PLAN-006 — Per-theme gated memory flags emerging and fading themes
 
-> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo); E3 failed and was accepted as failed by owner decision R4. Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4, the optional real-FGDN run deferred), the temporal-gate row of §3.2, and populates D3 `bucket_counts` and `state`; evaluation bar E3. Direction linkage n/a. See [../index.md](../../index.md).
+> Status: COMPLETED 2026-10-21 and archived (LIVE from 2026-10-20, approved by Hao Guo); E3 failed and was accepted as failed by owner decision R4. Implements [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S6 (S6.1–S6.4, the optional real-FGDN run deferred), the temporal-gate row of §3.2, and populates D3 `bucket_counts` and `state`; evaluation bar E3. Direction linkage n/a. See [../../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -99,7 +96,7 @@ GitNexus impact check: not needed — new files only.
 
 ## 7. Deferred follow-ups
 
-- Vector state tracking centroid drift (optional in S6.2). Planned in [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part B (LIVE, 2026-10-21).
+- Vector state tracking centroid drift (optional in S6.2). Planned in [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part B (COMPLETED 2026-10-22).
 - The real FGDN layer experiment (S6.4): off by default; only if the event rules allow it, run
   from a separate checkout of the reference repo, never vendored here. Planned in
   [PLAN-013](PLAN-013-gate-training-and-fgdn.md) Part C, allowed by the owner on 2026-10-21.

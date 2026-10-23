@@ -13,10 +13,8 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 
 | ID | Type | Title | Status | Created | Updated | Direction | Specs | Supersedes | Path |
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
-| SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-21 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
+| SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-22 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
-| PLAN-012 | plan | Themes are distinct, mixed reviews count for each topic, and runs reproduce | LIVE | 2026-10-21 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-012-theme-quality.md |
-| PLAN-013 | plan | The gate is trained at real-data scale and an FGDN-style memory tracks theme drift | LIVE | 2026-10-21 | 2026-10-21 | n/a | SPEC-001 | none | plans/PLAN-013-gate-training-and-fgdn.md |
 
 ## Archived
 
@@ -32,3 +30,5 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | PLAN-009 | plan | One pipeline run writes run.json and FastAPI serves it offline | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked | `52dfb0e` (code), `ad17421`; E6 PASS, 36.7 s for 19,923 blocks ([record](../docs/records/2026-10-21-eval-e6-end-to-end.md)) | archive/plans/PLAN-009-trust-run-artifact-api.md |
 | PLAN-006 | plan | Per-theme gated memory flags emerging and fading themes | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked; item 2 closed as failed by owner decision R4 | `8eec262`, `4caefef`; E3 FAIL, accepted ([record](../docs/records/2026-10-21-eval-e3-temporal-gate-profiled.md)) | archive/plans/PLAN-006-temporal-gated-memory.md |
 | PLAN-010 | plan | Judges browse verified insight cards and ask questions | COMPLETED | 2026-10-20 | 2026-10-21 | done: every §8 item checked; walkthrough signed off by owner decision R10 | `a91ffb2` (UI overhaul), `5bd51d5` (one-command build); walkthrough ([record](../docs/records/2026-10-21-frontend-walkthrough.md)) | archive/plans/PLAN-010-insight-card-frontend.md |
+| PLAN-013 | plan | The gate is trained at real-data scale and an FGDN-style memory tracks theme drift | COMPLETED | 2026-10-21 | 2026-10-22 | done: every §8 item checked; item 1 (E3) closed as failed by owner decision R4; Shifting signed off by owner decision R21 | `8eec262`, `4caefef` (Part A), `2d169ae` (Part B), `0b658c3` (Part C), `82e01a7` (change 14); E10 PASS ([record](../docs/records/2026-10-21-eval-e10-drift.md)) | archive/plans/PLAN-013-gate-training-and-fgdn.md |
+| PLAN-012 | plan | Themes are distinct, mixed reviews count for each topic, and runs reproduce | COMPLETED | 2026-10-21 | 2026-10-22 | done: every §8 item checked; E7 signed off (R20); E8 closed as failed and the two-pass run as not deployed by owner decision R23 | `49fc2ba` (purity), `47ce6a1` (owner override); E7 PASS ([record](../docs/records/2026-10-22-eval-e7-owner-granularity.md)), E9 PASS | archive/plans/PLAN-012-theme-quality.md |

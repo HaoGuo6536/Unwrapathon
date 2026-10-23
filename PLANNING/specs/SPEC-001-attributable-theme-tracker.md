@@ -4,7 +4,7 @@ type: spec
 title: Attributable theme tracker prototype
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-21
+updated: 2026-10-22
 owner: Hao Guo
 supersedes: none
 superseded_by: none
@@ -162,7 +162,7 @@ nothing is imported.
 | `trust` | `TrustBreakdown` | S9 | `trust_breakdown` |
 | `blocks` | list[`Block`] | segment | — |
 
-**D2 `Block` and pipeline artifacts** (amended 2026-10-21, PLAN-012) — `block_id`,
+**D2 `Block` and pipeline artifacts** (amended 2026-10-21 and 2026-10-22, PLAN-012) — `block_id`,
 `record_id`, `ordinal`, `char_start`, `char_end`, `text`, `embedding`, `theme_id`
 (nullable; `None` = noise). `block_id = record_id:ordinal`; offsets are Python Unicode
 code points into `content`, with `content[char_start:char_end] == text`. A short record
@@ -175,11 +175,13 @@ PLAN-012 adds sidecars and optional report fields, not split/span fields on `Blo
 | Artifact / argument | Fields and meaning |
 |---|---|
 | `embed_stats.json`, `themes_meta.json`, `run.json` | `embedding_sha256` pins the rounded block matrix and ordered block IDs; optional `run.json` `meta.embedding_sha256` is null for legacy runs (S3). |
-| `groups.jsonl` | `group_id`, `theme_ids`, optional `label`, `verification`, `state`, plus `bucket_counts` and `label_attempts` (`themes/groups.py::ThemeGroup`). `group_stats.json` pins inputs, algorithm/version/parameters, `state_source` and `temporal_pin`. |
+| `groups.jsonl` | `group_id`, `theme_ids`, optional `label`, `verification`, `state`, plus `bucket_counts` and `label_attempts` (`themes/groups.py::ThemeGroup`). `group_stats.json` pins inputs, algorithm/version/parameters, `state_source` and `temporal_pin`, and records any `owner_override` (S5.3). |
 | `run.json` | Optional `topics` (defaults to `[]`): `{topic_id, label, verification, theme_ids, bucket_counts, state, trust}` (`report/run_artifact.py::RunTopic`). Labels, verification and state may be null; nonempty topics partition the top-level themes. Theme fields/endpoints remain compatible. |
 | `ratings.json` | Sidecar mapping retained record IDs to integer review stars 1–5 or null, joined by source and external ID, not text. Missing ratings use the student's TRAIN-derived fallback; the unpromoted v2 policy treats Steam as unrated, not `voted_up` converted to stars. |
 | `split_stats.json` | `enabled`, cut counts/share and `fallbacks`; enabled runs also record `params_sha256`, `group_space`, ratings/cache diagnostics and per-record cuts. |
 | `split_manifest.json`, `pass1/` | Optional learned-split generation: pending/complete `status`, `params_sha256`; complete manifests add `records_sha256`, `split_blocks` (block ID → record ID, content offsets, `text_sha256`) and `pass1` file hashes. `pass1/` holds the upstream snapshot and exact `split_params.json`. |
+| `purity.json`, `purity_input.json`, `purity_spotcheck.md` | S5.4's rule, parameters, model, per-theme judgements and removals, batches, re-ask agreement and fallbacks; the frozen pre-purity themes and labels the pass reads; 30 verbatim judgements for the owner's spot-check. |
+| `centroid_series.npz` | PLAN-013's per-bucket theme centroids (`raw`, centred `c`, `defined`, `centre`, `n`, `N`, theme IDs and grid) for S6.5. |
 | `pipeline_pass_timings.json` | Per-pass stage durations, including `split`; `pipeline_timings.json` retains aggregate stage timings. |
 | `verify(member_spans=…)` | Optional in-memory map of record ID → raw member-span strings, derived from block offsets by `ingest/spans.py`, not a new persisted record field (S8). |
 
@@ -248,7 +250,7 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   requires promotion and passing source-held-out gates; the trained v2 artifact failed
   those gates and cannot deploy. Split children retain exact D2 offsets and IDs.
 - `scripts/run_pipeline.py` supports ingest → embed → themes → label → group → `split`
-  → `embed2` (new texts only) → `themes2` → temporal → `label2` → `group2` → report.
+  → `embed2` (new texts only) → `themes2` → temporal → `label2` → purity → `group2` → report.
   Pass 2 includes `themes/polarity.py`: freeze theme majorities (≥ 60%) and centroids,
   move only split spans of a differing polarity to the best matching-polarity theme at
   τ_adopt in the consolidation space, otherwise to noise. Unsplit blocks never move.
@@ -257,9 +259,17 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   `FALLBACK: split: --no-split requested; single-pass` in `meta.fallbacks`. E8's 0.7 F1
   bar is unmet: registered TRAIN-CV F1 was 0.393 (change 9, 4.1% false splits), 0.534
   (change 16, R5, 6.7%) and 0.493 (change 18, R7, 5.0%); change 18 also failed its Steam
-  leave-one-source-out false-split gate (7.1% > 5%). TEST is unscored; the decision remains owner
-  review item 12, not an accepted failure or a relaxed bar. Two-pass infrastructure is
-  tested, not deployed (`docs/records/2026-10-21-eval-e8-v2.md`, registered v2 training).
+  leave-one-source-out false-split gate (7.1% > 5%). Two-pass infrastructure is tested, not
+  deployed (`docs/records/2026-10-21-eval-e8-v2.md`, registered v2 training).
+- **Closed 2026-10-22 (owner decision R23).** Change 19's fine-tuned token classifier
+  reached TRAIN-CV F1 0.400 with 5.3% false splits. In change 22, more teacher data
+  improved gap ranking but not capped F1 (peak 0.52), and the larger
+  `BAAI/bge-base-en-v1.5` encoder gave no material gain. Even with no false-split limit,
+  the best F1 is about 0.70 in every variant (`docs/records/2026-10-22-eval-e8-v4-learning-curve.md`;
+  `docs/records/2026-10-22-eval-e8-v4-encoder-probe.md`). The owner accepted E8 as failed.
+  The shipped pipeline is single-pass: ingest → embed → themes → temporal → label → purity
+  (S5.4) → group → report. The splitter and the two-pass runner stay as tested, unpromoted
+  infrastructure, and the v2 TEST was never scored.
 
 **S3 Embedding**
 
@@ -345,17 +355,46 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
     Multi-member labels use only members' passing citations, with their labels as context,
     follow S7's cached structured call and one retry, and are verified against union member
     records/spans. They never inherit members' badges; singletons reuse their theme result.
+  - **Owner granularity override** (amended 2026-10-22, PLAN-012 change 21, R15).
+    `themes/group_overrides.py` holds per-dataset `split` and `merge` sets of founding
+    theme IDs, each naming its owner decision. `group/stage.py` applies them after the
+    algorithm above and before counts, states and labels. Changed multi-member groups get
+    new labels; a missing or child theme ID fails the stage, naming the file and decision.
+    `group_stats.json` records `owner_override` (decision, parameters, `policy_sha256`,
+    added and removed group IDs). The only entry is `spotify_90d` (R15): the paid-podcast
+    theme is its own topic, and the three appreciation themes are one topic. A general
+    member-separability rule failed every pre-registered configuration: theme pairs the
+    algorithm had already merged were 99.6–99.8% separable too (median cross-validated
+    balanced accuracy).
   The cut and representation were selected in-sample; they are not a semantic guarantee.
-  The style corpus recovers 8/8 and both 90d labelings meet the numeric E7 bar without
-  forbidden merges, but true duplicates remain apart. Owner sign-off is pending. The
-  registered confirmatory check is the final two-pass relabel, which cannot run unless owner
-  review item 12 brings back a splitter, so the shipped single-pass groups have no
-  confirmatory result (`docs/records/2026-10-21-eval-e7-real-data.md`,
-  attempt 2; `docs/records/2026-10-21-owner-review.md`, item 2).
+  The style corpus recovers 8/8. On purified `spotify_90d` with the override, ads/Premium
+  variants occupy 2 groups (the podcast topic apart by R15), with no forbidden merges, and the
+  owner signed off the 11-topic list (R20). The registered two-pass confirmatory relabel
+  never ran, because no splitter was promoted (R23)
+  (`docs/records/2026-10-22-eval-e7-owner-granularity.md`;
+  `docs/records/2026-10-21-owner-review.md`, item 2).
 
 *Acceptance.* On a synthetic corpus of 8 planted topics × 200 paraphrased sentences + 20%
 random noise, round R recovers ≥ 7 of 8 topics with purity ≥ 0.9. Theme ids are stable
 across two runs on the same cache.
+
+- **S5.4 Membership purity pass** (amended 2026-10-22, PLAN-012 change 20, R14 and R19).
+  After labelling and before grouping, `themes/purity.py` takes each `VERIFIED` or
+  `PARTIAL` theme's least typical 25% of members by cosine to the theme centroid in the
+  consolidation space. Gemini judges each candidate against the theme's verified label in
+  cached batches of at most 40 (`label/purity_judge.py`). Mixed reviews that discuss the
+  topic belong, and the prompt says to answer true when unsure. Missing or duplicate IDs
+  keep their block; an unknown ID or a malformed answer keeps the whole batch. A block
+  judged off-topic for a top-level theme goes to noise; one judged off-topic for a child
+  stays in its parent. A theme left with fewer than `min_records` countable records
+  dissolves (a top-level theme's blocks go to noise). Theme IDs keep their founding
+  identity. Temporal and labels then re-run on the purified membership. The stage refuses
+  labels written for another `themes.jsonl` (`label_stats.json` `themes_sha256`). It writes
+  `purity.json`, a frozen `purity_input.json` and a 30-judgement `purity_spotcheck.md`, and
+  a seeded 10% re-ask measures agreement (κ). The verifier stays model-free. On Spotify,
+  1,342 (`spotify_6w`) and 3,095 (`spotify_90d`) blocks went to noise, with κ 0.79 and
+  0.74. E9 passed again on both, and the owner approved the spot-check (R22). Google Play
+  and Steam are not purified yet (`docs/records/2026-10-22-theme-purity.md`).
 
 **S6 Temporal gated memory (the FGDN-inspired part)**
 
@@ -422,6 +461,27 @@ all events (E3 record). Eligibility corrected the same day from expected to obse
 with expected counts even a label-aware detector that obeys the guard reaches only 0.86–0.89
 (pooled over 40 seeds), so the bar could not be met. On real data: the top-3 Emerging themes for a
 known week make sense to a human (e.g. finals week → "study spaces", move-in → "parking").
+
+- **S6.5 Shifting readout** (PLAN-013 Part B; amended 2026-10-22 by change 14, R17).
+  For each top-level theme, `c_t` is the re-normalised mean of the bucket's countable
+  member-block embeddings (undefined when n < 5), minus one panel-wide centre: the mean of
+  all themes' defined centroids over the first 14 buckets (`temporal/centroids.py`,
+  `centroid_series.npz`). A trained vector gate keeps a memory
+  `m_t = a ⊙ m_{t−1} + (1 − a) ⊙ c_t` and scores a drift probability `p`. At each top-level
+  theme's latest defined bucket, `temporal.json` writes `drift` (`delta`, `p`, `shifting`,
+  the rule, quotes, and that day's `day_blocks` / `loose_blocks`); child themes have none.
+  **Shifting** needs `p ≥ 0.5` on two consecutive defined buckets with n ≥ 5, where at least
+  half of each bucket's blocks keep positive leave-one-out support for the move (rule
+  `loo_support_n5_p2_s0.5`). Quotes come from blocks near `c_t` and far from `m_{t−1}`, from
+  the theme's tighter three quarters only. E10 (PLAN-013 §5's synthetic drift bar, not a
+  §2.6 bar) passed on held-out seeds, and again under change 14. Real data has no drift
+  ground truth, so the owner judged the list and signed it off (R21). It holds one Shifting
+  theme per Spotify dataset, which reads as a false flag (reworded praise), and neither of
+  the two cases judged real on 2026-10-21 still fires. The rule cannot flag a shift carried
+  by fewer than half of a day's reviews, and it flagged no partial drift on change 14's
+  held-out seeds (`docs/records/2026-10-21-eval-e10-drift.md`;
+  `docs/records/2026-10-22-eval-e10-tightening.md`;
+  `docs/records/2026-10-22-shifting-after-purity.md`).
 
 **S7 LLM labelling**
 
@@ -551,11 +611,11 @@ Results are recorded in `docs/records/` with the date and the commit hash.
 | E8 | Learned splitting | frozen TEST, synthetic joins and two-pass outputs | Bars `[assumed]`, fixed 2026-10-21; unchanged by R5/R7: TEST boundary F1 ≥ 0.7 (hit = cut within one word of a teacher boundary); false splits ≤ 5% on the random half's single-point reviews; synthetic-join recall ≥ 0.8; fewer themes with ≥ 30% of member blocks predicted opposite to the theme's polarity; zero final citations fail `OUTSIDE_MEMBER_SPAN`. Named no-cut/contrast cases and their outcomes are reported, not extra gates. |
 | E9 | Reproducibility | cold/warm on `spotify_6w` and `spotify_90d`; Gaussian noise σ = 3e-7 over 10 seeds | Same machine/thread settings, embedding cache cold and label cache warm: identical `themes.jsonl` SHA-256 across cold/warm runs on both datasets. Under noise, **every seed** must retain a final top-level theme count within ±25% of the unperturbed control and the largest final theme's block count ≤ 20% of distinct assigned blocks (excluding noise and children); empty theme sets fail. ARI and one-to-one theme matching at Jaccard ≥ 0.8 are reported, not gated (owner decision R3; S5.1's R6 guard leaves these measurements unchanged). |
 
-**PLAN-012 status, 2026-10-21.** E7's original synthetic run passed 8/8
-(`docs/records/2026-10-21-eval-e7-grouping.md`); change 17 attempt 2 meets the numeric
-development checks, not full owner sign-off (`docs/records/2026-10-21-eval-e7-real-data.md`).
-E8 remains blocked at owner review item 12: no promoted splitter, no TEST score or deployed
-two-pass run (`docs/records/2026-10-21-eval-e8-v2.md`, registered v2 training). The named
+**PLAN-012 status, 2026-10-22 (closed).** E7 passed: the style corpus recovers 8/8, and on
+purified `spotify_90d` with the owner override (S5.3) the numeric bar holds and the owner
+signed off the list (R20; `docs/records/2026-10-22-eval-e7-owner-granularity.md`). E8 failed
+and was accepted as failed (R23): no splitter was promoted, the v2 TEST was never scored, and
+no two-pass run was deployed (`docs/records/2026-10-22-eval-e8-v4-encoder-probe.md`). The named
 `thank you to the devs for the help. app is working once again` should not cut, but the
 legacy dry run cut after "thank you to the"; `nice songs but too much adds` should cut but
 stayed whole (`docs/records/2026-10-21-two-pass-pipeline.md`). Change 16's unpromoted
@@ -565,6 +625,8 @@ not held-out E8 results. Amended E9 passed **single-pass** on both datasets; per
 ARI was about 0.62–0.80, not ≥ 0.95. R6 rescued no node on those inputs, so the verdict
 stands; it is a single-pass, same-machine result, not a two-pass or cross-machine one
 (`docs/records/2026-10-21-eval-e9-reproducibility.md`, third attempt and R6 cap guard).
+E9 passed again on both datasets after the purity pass, with the judge served from its cache
+(`docs/records/2026-10-22-theme-purity.md`, "Live results on Spotify").
 
 ---
 
@@ -725,8 +787,8 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-009 — COMPLETED 2026-10-21 — [archive/plans/PLAN-009-trust-run-artifact-api.md](../archive/plans/PLAN-009-trust-run-artifact-api.md)
 - PLAN-010 — COMPLETED 2026-10-21 — [archive/plans/PLAN-010-insight-card-frontend.md](../archive/plans/PLAN-010-insight-card-frontend.md)
 - PLAN-011 — LIVE — [plans/PLAN-011-event-build-and-demo.md](../plans/PLAN-011-event-build-and-demo.md)
-- PLAN-012 — LIVE — [plans/PLAN-012-theme-quality.md](../plans/PLAN-012-theme-quality.md)
-- PLAN-013 — LIVE — [plans/PLAN-013-gate-training-and-fgdn.md](../plans/PLAN-013-gate-training-and-fgdn.md)
+- PLAN-012 — COMPLETED 2026-10-22 (E8 failed, accepted by the owner; single-pass) — [archive/plans/PLAN-012-theme-quality.md](../archive/plans/PLAN-012-theme-quality.md)
+- PLAN-013 — COMPLETED 2026-10-22 (E3 failed, accepted by the owner) — [archive/plans/PLAN-013-gate-training-and-fgdn.md](../archive/plans/PLAN-013-gate-training-and-fgdn.md)
 
 ## 7. History
 
@@ -757,3 +819,9 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-21 | §2.6 adds E7's style-variant and real-data grouping bars, including owner sign-off (PLAN-012 §5, R8); key and heading extended to E1–E9. Numeric development success is recorded without claiming full acceptance. | Claude |
 | 2026-10-21 | §2.6 adds E8's `[assumed]` bars fixed 2026-10-21, unchanged by owner decisions R5/R7, with named outcomes reported rather than extra gates. No TEST score, promotion or two-pass acceptance is claimed; owner review item 12 remains open. | Claude |
 | 2026-10-21 | §2.6 adds E9 as amended by owner decision R3: same-machine cold/warm identity plus every-seed final-theme collapse guard; ARI/Jaccard reported only. Records show single-pass PASS on both datasets, unchanged under R6, not two-pass or cross-machine reproducibility. Owner decision by Hao Guo. | Claude |
+| 2026-10-22 | S2 deployment status closed (owner decision R23): changes 19 and 22 missed E8 too, so E8 is accepted as failed. The shipped pipeline is single-pass, and both stage orders now include S5.4's purity stage; the splitter and two-pass runner stay as tested, unpromoted infrastructure, and the v2 TEST was never scored. Owner decision by Hao Guo. | Claude |
+| 2026-10-22 | S5.3 amended (PLAN-012 change 21, owner decision R15): a recorded per-dataset owner granularity override, applied after the grouping algorithm and recorded in `group_stats.json`, because no general member-separability rule worked. The owner signed off the resulting `spotify_90d` list (R20). Owner decision by Hao Guo. | Claude |
+| 2026-10-22 | S5.4 added (PLAN-012 change 20, owner decisions R14 and R19): a post-label purity pass in which Gemini judges each theme's least typical quarter against its verified label, and off-topic blocks go to noise. The verifier stays model-free. The spot-check was approved (R22). Owner decision by Hao Guo. | Claude |
+| 2026-10-22 | S6.5 added (PLAN-013 Part B, tightened by change 14, owner decision R17): the centroid drift memory and the Shifting rule `loo_support_n5_p2_s0.5`, with its disclosed limits. The owner signed off the real list (R21). Owner decision by Hao Guo. | Claude |
+| 2026-10-22 | §2.6 PLAN-012 status updated to its close: E7 signed off, E8 accepted as failed, E9 re-passed after the purity pass. | Claude |
+| 2026-10-22 | D2 amended (PLAN-012 changes 20 and 21, PLAN-013 Part B): the purity sidecars, `centroid_series.npz` and `group_stats.json`'s `owner_override`. | Claude |
