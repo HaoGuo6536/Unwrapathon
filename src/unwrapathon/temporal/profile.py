@@ -39,6 +39,8 @@ class GateProfile:
     poisson_floor_p95: float = 0.0
     # False when no theme was dense enough to estimate dispersion; it is then Poisson (0).
     dispersion_estimated: bool = True
+    # "pooled" when daily medians left a rank at zero share (sparse data); see fit_profile.
+    rank_statistic: str = "median"
 
     def __post_init__(self) -> None:
         values = (self.N_median, self.weekly_amplitude, self.jitter,
@@ -58,15 +60,19 @@ class GateProfile:
         if not self.dispersion_estimated and (self.dispersion or self.poisson_floor
                                               or self.poisson_floor_p95):
             raise ValueError("an unestimated dispersion must be Poisson")
+        if self.rank_statistic not in ("median", "pooled"):
+            raise ValueError("unknown rank statistic")
 
     def _fields(self) -> dict:
         fields = asdict(self)
         if self.version == 1:
             for key in ("rank_shares", "poisson_floor", "poisson_floor_p95"):
                 fields.pop(key)
+        # Omitted at their defaults so profiles written before the fields keep their hashes.
         if self.dispersion_estimated:
-            # Omitted at its default so profiles written before the field keep their hashes.
             fields.pop("dispersion_estimated")
+        if self.rank_statistic == "median":
+            fields.pop("rank_statistic")
         return fields
 
     @property
@@ -182,6 +188,12 @@ def fit_profile(
         raise ValueError("at least two themes need positive median share")
     exponent = max(0.0, -float(theilslopes(np.log(positive), np.log(np.arange(1, len(positive) + 1)))[0]))
     curve = np.median(np.sort(shares, axis=0)[::-1], axis=1)
+    rank_statistic = "median"
+    if np.any(curve == 0):
+        # PLAN-016: at ~14 records a day most themes are absent most days, so daily medians give
+        # zero-rate synthetic themes. Each theme's pooled share over full days keeps every rank live.
+        curve = np.sort(counts.sum(axis=1) / traffic.sum())[::-1]
+        rank_statistic = "pooled"
     try:
         dispersion = _dispersion(n, N, full)
     except SparseCountsError:
@@ -197,4 +209,4 @@ def fit_profile(
                        dispersion, source_dataset, source_hash, version=2,
                        rank_shares=tuple(curve), poisson_floor=float(np.median(floor)),
                        poisson_floor_p95=float(np.quantile(floor, .95)),
-                       dispersion_estimated=estimated)
+                       dispersion_estimated=estimated, rank_statistic=rank_statistic)

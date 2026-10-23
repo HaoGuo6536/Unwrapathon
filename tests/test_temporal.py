@@ -454,6 +454,20 @@ def test_sparse_profile_records_poisson_instead_of_failing() -> None:
     assert GateProfile.from_dict(fitted.to_dict()) == fitted
     with pytest.raises(ValueError, match="must be Poisson"):
         replace(fitted, dispersion=0.1)
+    # Daily medians would leave most ranks at zero; pooled shares keep every theme live.
+    assert fitted.rank_statistic == "pooled" and min(fitted.rank_shares) > 0
+    resampled = make_series(seed=2, profile=fitted)
+    assert resampled.base.min() > 0
+    assert resampled.labels[[e.theme for e in resampled.events if e.kind != "blip"]].any(axis=1).all()
+    dense = make_series(seed=1, profile=GateProfile(8, 140, 1000, 0.1, 0.05, 0.7, 0.3, 0.1, "dense", "fixture"))
+    assert fit_profile(n=dense.n, N=dense.N).rank_statistic == "median"
+
+
+def test_zero_rate_is_never_a_spike() -> None:
+    zero = np.zeros((1, 6))
+    assert not persistent_labels(zero, zero).any()
+    assert_array_equal(persistent_labels(np.array([[0, 2, 2, 0]]), np.zeros((1, 4))),
+                       [[False, True, True, False]])
 
 
 def test_estimated_dispersion_keeps_pre_field_hashes() -> None:

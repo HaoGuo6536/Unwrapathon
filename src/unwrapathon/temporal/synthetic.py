@@ -38,7 +38,8 @@ class SyntheticSet:
 
 def persistent_labels(rate: NDArray, base: NDArray) -> NDArray[np.bool_]:
     """Label EVERY bucket in a true >=2x-base run of length >=2, including onset."""
-    high = np.asarray(rate) >= 2 * np.asarray(base)
+    # A zero-rate theme is never a spike (0 >= 2*0 would label it everywhere).
+    high = (np.asarray(rate) >= 2 * np.asarray(base)) & (np.asarray(rate) > 0)
     adjacent = np.zeros_like(high)
     adjacent[:, 1:] |= high[:, :-1]
     adjacent[:, :-1] |= high[:, 1:]
