@@ -26,7 +26,18 @@ override is supported.
 
 ## Behaviour
 
-- Hash routes: #/topics (default), #/emerging, #/themes/:id.
+- Hash routes: #/unwrapped (default), #/topics, #/emerging, #/themes/:id,
+  #/topics/:id and #/records/:id. The nav is Unwrapped · Topics · Emerging.
+- /unwrapped is a direct artifact response. Only a 404 opens Topics and adds
+  "unwrapped unavailable: showing Topics" to the footer. Other errors offer retry.
+  Artifact fallbacks are also retained in the footer.
+- The story deck shows one full-width card at a time. Focus it to use arrow
+  keys, swipe horizontally, or use Back/Next and numbered progress dots. No
+  autoplay or animation completion is needed; reduced-motion disables animation.
+  Cards name the actual window, show their stored numbers and up to three quotes,
+  link to topic/theme evidence, and disclose rule/parameters. Withheld cards show
+  only the reason and computation, never a candidate claim; C4 reads
+  "Nothing broke this window". C8 uses the same ransom-note renderer as questions.
 - /topics 404 alone triggers the ranked /themes fallback, disclosed in the footer.
   Other failures remain visible with retry. The future Topic shape follows
   PLAN-012 change 7; all lists retain server order. Topic members mount only
@@ -49,6 +60,23 @@ override is supported.
   a model self-report. Optional drift.shifting shows a Shifting tag.
 - /ask uses the same InsightCard and S8 treatment, including failed or missing
   answers, cache/live source, HTTP 503 errors, and 422 validation messages.
+- The question box's Answer normally / Ransom note radio selects /ask or
+  /ransom. Lucky dip is a separate explicit action, sends mode=lucky_dip, and is
+  labelled "assembled without a model". Normal ransom requests send mode=live;
+  the API may answer from its validated rehearsal cache.
+- Ransom fragments form a semantic ordered list with visually hidden date/topic
+  labels. Tiles show only their quote; hover or keyboard focus reveals the source
+  host, human UTC date, topic label and pass status. Clicking or Enter opens the
+  local record view, whose Back link restores the originating view (and deck card).
+  Text-derived hashing fixes
+  font, paper colour and tilt, with AA-contrast dark text in both colour schemes.
+  Only an overall VERIFIED note earns checks; PARTIAL uses neutral passed marks.
+  All failed candidates and their reasons are separate from tiles. REJECTED is
+  greyed. NO_FRAGMENTS is an honest abstention: question, plain sentence and nearest
+  topic labels only, with no rejected badge, pass counts, source or disclaimer.
+  503 messages are plain text, never tiles. Every real note
+  says "Every fragment is a real review. The order is the bot's." Attribution
+  does not verify the assembled meaning.
 - Plain CSS (design tokens as custom properties at the top of src/styles.css) supports
   360px through desktop and system light/dark preference, with reduced-motion honoured.
   Inter is bundled from @fontsource-variable/inter; no chart/router libraries, analytics,
@@ -79,10 +107,27 @@ PIDs are stopped in finally, and closed listening ports are checked. Busy ports
 are replaced with free ports and printed. Run on Windows with Edge installed;
 BROWSER_CHANNEL=chrome can select an installed Chrome instead.
 
-Full curl response bodies, server logs, and six screenshots are written only
-to dist/verification/ (ignored). A rebuild clears them. npm run test:browser
+Full curl response bodies, server logs, and screenshots default to
+dist/verification/ (ignored). A rebuild clears them. Set VERIFICATION_DIR to an
+absolute directory to keep evidence elsewhere. npm run test:browser
 can also target already-running servers using UI_BASE_URL.
 
-The real /topics path and rehearsed /ask success remain integration checks for
-when PLAN-012 and a matching ask_cache.json are available. The current fixture
-intentionally supplies /topics 404 and /ask 503.
+The fixture serves real /topics, /unwrapped 404, and /ask and /ransom 503.
+browser-smoke.mjs checks these actual HTTP outcomes first, then explicitly mocks
+the new 200 UI contracts using fixture citations to exercise deck/C8/ransom
+rendering and local record routing. These mocks are not backend acceptance.
+
+For real, read-only integration on the two development datasets, from web/:
+
+    VERIFICATION_DIR="C:/path/to/RUN/real-data" PROTOCOL_PATH="C:/path/to/protocol.json" node tests/real-data-smoke.mjs
+
+That runner starts scripts/serve.py --offline --no-ask-model and Vite on free
+loopback ports for spotify_90d and steam_1145360. It uses no mocked responses,
+blocks outside browser hosts, asks the fixed C8 question and frozen O01, and
+explicitly exercises local model-free lucky dip. It captures C1/C4/C8, a focused
+rehearsed note, NO_FRAGMENTS and lucky dip at exactly 1440×900 and 375×812 in
+light and dark (24 screenshots per dataset). It checks overflow, hover/focus
+metadata, reachable phone navigation, source/back routes and reduced motion,
+compares artifact/cache hashes before
+and after, then stops its exact owned server PIDs and verifies closed ports.
+It never pulls, builds a dataset, rehearses, or constructs a live model client.

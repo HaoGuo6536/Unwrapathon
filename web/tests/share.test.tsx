@@ -13,7 +13,11 @@ const frozenState = (): TemporalState => ({
   ...structuredClone(run.themes[0].state!), origin: 1784851200, bucket_seconds: 86400,
   n: [0, 1, 2, 0, 1, 1, 0, 1, 0], x: [0, .1, .2, 0, .1, .1, 0, .1, 0], s: Array(9).fill(0),
 })
-beforeEach(() => { vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 }))) })
+beforeEach(() => {
+  window.location.hash = ''
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 404 })))
+})
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('share helpers', () => {
@@ -72,9 +76,11 @@ it.each([
   ['trained', null, 'Gate: trained'],
 ])('shows the deployment footer for %s (policy %j)', async (source, policy, text) => {
   const meta = { ...run.meta, dataset: run.dataset, gate_source: source, policy }
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
-    url === '/topics' ? { meta, topics: run.topics } : { meta, themes: run.themes },
-  ), { status: 200 })))
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/api/themes') return new Response(JSON.stringify({ meta, themes: run.themes }), { status: 200 })
+    if (url === '/api/topics') return new Response(JSON.stringify({ meta, topics: run.topics }), { status: 200 })
+    return new Response('{}', { status: 404 })
+  }))
   render(<Shell />)
   expect(await screen.findByText((_, element) => element?.tagName === 'P' && !!element.textContent?.includes(text))).toBeTruthy()
 })

@@ -2,7 +2,7 @@
 export type SourceType = 'reddit' | 'app_store' | 'youtube' | 'twitter_support' | 'steam'
 export type Verdict = 'VERIFIED' | 'PARTIAL' | 'REJECTED'
 export type FailureReason = 'ID_NOT_IN_THEME' | 'ID_UNKNOWN' | 'QUOTE_NOT_VERBATIM' | 'QUOTE_TOO_SHORT'
-  | 'OUTSIDE_MEMBER_SPAN'
+  | 'OUTSIDE_MEMBER_SPAN' | 'FRAGMENT_TOO_SHORT' | 'NOT_WORD_ALIGNED'
 export interface Citation { record_id: string; quote: string }
 export interface CitationFailure extends Citation { reason: FailureReason }
 export interface ThemeLabel { label: string; summary: string; citations: Citation[]; confidence: number }
@@ -86,4 +86,22 @@ export interface AskAnswer {
   question: string; theme_ids: string[]; window: Record<string, unknown> | null
   label: ThemeLabel | null; verification: VerificationResult | null
   source: 'cache' | 'live'; error: string | null; evidence_ids: string[]
+}
+
+// Hand-written mirrors of report/unwrapped.py and report/ransom.py.
+export interface RansomFragment extends Citation { theme_id: string; date: string; source_uri: string }
+export interface RansomAnswer {
+  question: string; theme_ids: string[]; topic_ids: string[]; window: Record<string, unknown> | null
+  fragments: RansomFragment[]; verification: VerificationResult
+  source: 'cache' | 'live' | 'lucky_dip'; error: string | null; pool_ids: string[]
+}
+export interface UnwrappedCardData {
+  card_id: string; title: string; rule: string; parameters: Record<string, unknown>
+  scope_record_ids: string[]; numbers: Record<string, unknown>; topic_id: string | null
+  topic_label: string | null; quotes: Citation[]; quote_topic_ids: Record<string, string>
+  verification: VerificationResult; withheld: string | null; note?: RansomAnswer | null
+}
+export interface UnwrappedData {
+  schema_version: 1; dataset: string; window: { start: string | null; end: string | null; days: number }
+  cards: UnwrappedCardData[]; inputs_sha256: Record<string, string | null>; fallbacks: string[]
 }

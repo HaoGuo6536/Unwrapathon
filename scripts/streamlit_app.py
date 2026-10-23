@@ -1,6 +1,7 @@
 """HTTP-only fallback: streamlit run scripts/streamlit_app.py -- --api URL."""
 
 import argparse
+import json
 import os
 import re
 from datetime import UTC, datetime
@@ -223,9 +224,7 @@ def render_quote(item: dict, api: ApiClient, key: str, muted: bool):
     if st.checkbox("Show record", key=key):
         plain(record.get("source_type", ""), muted)
         timestamp = record.get("timestamp_source")
-        date = (datetime.fromtimestamp(timestamp, UTC)
-                .isoformat(timespec="milliseconds").replace("+00:00", "Z")
-                if timestamp is not None else "unavailable")
+        date = human_date(timestamp)
         plain(f"Source timestamp: {date}", muted)
         plain(record.get("content_raw", ""), muted)
 
@@ -386,12 +385,230 @@ def render_detail(meta: dict, api: ApiClient):
         show_error(error)
 
 
+NOTE_DISCLAIMER = "Every fragment is a real review. The order is the bot's."
+NO_FRAGMENTS_TEXT = "The reviews don't have the words for that."
+UNWRAPPED_FALLBACK = "unwrapped unavailable: showing Topics"
+
+
+def human_date(value, year=True):
+    if value is None:
+        return "unavailable"
+    try:
+        date = (datetime.fromtimestamp(value, UTC) if isinstance(value, (int, float))
+                else datetime.fromisoformat(str(value)))
+        if date.tzinfo:
+            date = date.astimezone(UTC)
+        return f"{date:%b} {date.day}" + (f", {date.year}" if year else "")
+    except ValueError:
+        return str(value)
+
+
+def window_text(window):
+    same_year = str(window.get("start"))[:4] == str(window.get("end"))[:4]
+    return (f"{human_date(window.get('start'), not same_year)} – "
+            f"{human_date(window.get('end'))} · {window.get('days')} days")
+
+
+def unwrapped_title(card, window):
+    if card.get("withheld") and card["card_id"] == "C4":
+        return "Nothing broke this window"
+    if not card.get("withheld") and card["card_id"] == "C4":
+        numbers, parameters = card.get("numbers", {}), card.get("parameters", {})
+        start = numbers.get("period_start", parameters.get("period_start"))
+        kind = numbers.get("period_kind", parameters.get("period_kind"))
+        if start:
+            if kind == "month":
+                return datetime.fromisoformat(start).strftime("%B")
+            return ("Week of " if kind == "week" else "") + human_date(start, False)
+    title = card["title"]
+    for value in (window.get("start"), window.get("end")):
+        if value:
+            title = title.replace(value, human_date(value, False))
+    return title
+
+
+def evidence_labels(api):
+    labels = {}
+    for path, field, id_key in (("/themes", "themes", "theme_id"), ("/topics", "topics", "topic_id")):
+        try:
+            for item in api.request("GET", path).get(field, []):
+                label = (item.get("label") or {}).get("label")
+                if label:
+                    labels[item[id_key]] = label
+        except ApiError:
+            pass  # Optional labels; missing labels fall back to IDs.
+    return labels
+
+
+def short_label(label):
+    return label[:47].rstrip() + "…" if len(label) > 48 else label
+
+
+def answer_source(source):
+    return {"cache": "Rehearsed answer", "live": "Live answer",
+            "lucky_dip": "Lucky dip · assembled without a model"}.get(source, source)
+
+
+def fragment_failure(reason):
+    return {"FRAGMENT_TOO_SHORT": "fewer than 3 words",
+            "NOT_WORD_ALIGNED": "cut in the middle of a word"}.get(reason, reason)
+
+
+METRIC_LABELS = {
+    "C1": {"reviews": "Reviews", "negative": "Negative reviews", "positive": "Positive reviews",
+           "neutral": "Neutral reviews", "negative_share": "Negative", "positive_share": "Positive",
+           "busiest_day": "Busiest day", "busiest_day_reviews": "Reviews that day", "unrated": "Unrated reviews"},
+    "C2": {"members": "Negative reviews about this topic", "all_polarity_reviews": "Negative reviews overall",
+           "share_of_all_polarity": "Share of all negative reviews", "topic_negative_share": "Negative within this topic",
+           "topic_reviews": "Reviews about this topic"},
+    "C3": {"members": "Positive reviews about this topic", "all_polarity_reviews": "Positive reviews overall",
+           "share_of_all_polarity": "Share of all positive reviews", "topic_negative_share": "Negative within this topic",
+           "topic_reviews": "Reviews about this topic"},
+    "C4": {}, "C5": {"helpful_votes": "Helpful votes"}, "C6": {"playtime_hours": "Hours played before this review"},
+    "C7": {"growth_ratio": "Growth in review share", "first_share": "Share in the first third",
+           "last_share": "Share in the last third", "first_members": "Topic reviews in the first third",
+           "last_members": "Topic reviews in the last third"}, "C8": {},
+}
+
+
+def metric_text(name, value):
+    if name == "busiest_day":
+        return human_date(value)
+    if isinstance(value, (int, float)):
+        if "share" in name and "lift" not in name:
+            return percent(value)
+        return f"{value:.2f}×" if name == "growth_ratio" else f"{value:,.0f}"
+    return str(value)
+
+
+def render_ransom(answer: dict, api: ApiClient, key: str):
+    plain(answer.get("question", ""))
+    labels = evidence_labels(api)
+    if answer.get("error") == "NO_FRAGMENTS":
+        plain(NO_FRAGMENTS_TEXT)
+        render_related(answer, api, key, labels, nearest=True)
+        return
+    verification = answer.get("verification") or {}
+    verdict = verification.get("verdict", "UNCHECKED")
+    muted = verdict not in {"VERIFIED", "PARTIAL"}
+    if muted:
+        st.caption("Greyed · " + verdict)
+    plain(verdict, muted)
+    plain(NOTE_DISCLAIMER, muted)
+    plain(answer_source(answer.get("source", "unavailable")), muted)
+    if answer.get("window"):
+        plain("Window: " + str(answer["window"].get("label", "filtered")), muted)
+    if answer.get("error"):
+        plain(answer["error"], muted)
+    plain(f"{verification.get('passed', 0)}/{verification.get('checked', 0)} fragments passed", muted)
+    failures = verification.get("failures") or []
+    failed = {(item.get("record_id"), item.get("quote")) for item in failures}
+    if not muted and not answer.get("error"):
+        fragments = [item for item in answer.get("fragments", [])
+                     if (item.get("record_id"), item.get("quote")) not in failed]
+        for index, item in enumerate(fragments, 1):
+            plain(f"{index}. {item['quote']}")
+            label = labels.get(item["theme_id"], item["theme_id"])
+            caption = (f"{index} · {human_date(item['date'])} · {label} · "
+                       f"{'✓ verified' if verdict == 'VERIFIED' else 'passed'}")
+            uri = item["source_uri"]
+            parsed = urlsplit(uri)
+            safe_uri = quote(uri, safe=":/?#&=%@+;,~!$*-._")
+            link = (f" · [Source ↗]({safe_uri})" if parsed.scheme in {"http", "https"} and parsed.hostname else "")
+            st.caption(escape_markdown(caption) + link)
+            if st.checkbox("Show record", key=f"{key}:fragment:{index}"):
+                try:
+                    record = api.record(item["record_id"])
+                    plain("Record: " + item["record_id"])
+                    plain(record.get("content_raw", ""))
+                except ApiError as error:
+                    show_error(error)
+    if failures:
+        plain("Failed fragments — not included in the note", muted)
+        for item in failures:
+            plain(item.get("quote", ""), muted)
+            reason = item.get("reason", "")
+            plain(f"Record: {item.get('record_id', '')} · failed · {fragment_failure(reason)} ({reason})", muted)
+    render_related(answer, api, key, labels)
+
+
+def open_related(topic_id, is_theme):
+    st.session_state["selected_related"] = (topic_id, is_theme)
+    st.session_state["main_view"] = "Theme detail"
+
+
+def render_related(answer, api, key, labels, *, nearest=False):
+    if answer.get("topic_ids"):
+        plain("Nearest topics:" if nearest else "Related topics:")
+    for index, topic_id in enumerate(answer.get("topic_ids", [])):
+        label = labels.get(topic_id, topic_id)
+        if nearest:
+            st.button(escape_markdown(short_label(label)), help=label, key=f"{key}:nearest:{index}",
+                      on_click=open_related, args=(topic_id, topic_id in answer.get("theme_ids", [])))
+            continue
+        with st.expander("Related topic · " + escape_markdown(short_label(label))):
+            st.caption(escape_markdown(label), help=label)
+            try:
+                if topic_id in answer.get("theme_ids", []):
+                    render_card(api.theme(topic_id), {}, api, f"{key}:related:{index}")
+                else:
+                    topic = api.request("GET", "/topics/" + quote(topic_id, safe=""))
+                    render_card(topic, {}, api, f"{key}:related:{index}")
+            except ApiError as error:
+                show_error(error)
+
+
+def render_unwrapped(payload: dict, api: ApiClient):
+    window = payload.get("window") or {}
+    for index, card in enumerate(payload.get("cards", [])):
+        with st.container(border=True):
+            withheld = card.get("withheld")
+            title = unwrapped_title(card, window)
+            st.subheader(escape_markdown(title))
+            plain(window_text(window))
+            if withheld:
+                plain(withheld)
+            else:
+                numbers = card.get("numbers", {})
+                if card["card_id"] == "C4":
+                    plain(f"{numbers.get('reviews', 0):,.0f} reviews · "
+                          f"{numbers.get('negative_share', 0) * 100:.0f}% negative "
+                          f"({numbers.get('window_negative_share', 0) * 100:.0f}% usual)")
+                    if card.get("topic_label"):
+                        plain("Driver: " + card["topic_label"])
+                    if numbers.get("app_version"):
+                        plain("Version " + numbers["app_version"])
+                else:
+                    for name, label in METRIC_LABELS.get(card["card_id"], {}).items():
+                        if name in numbers and (name != "unrated" or numbers[name] > 0):
+                            plain(f"{label}: {metric_text(name, numbers[name])}")
+                    if card.get("topic_label"):
+                        plain(card["topic_label"])
+                if card["card_id"] == "C8" and card.get("note"):
+                    render_ransom(card["note"], api, f"unwrapped:{index}:note")
+                else:
+                    view = classify_card({"label": {"citations": card.get("quotes", [])[:3]},
+                                          "verification": card.get("verification")})
+                    if view["muted"]:
+                        st.caption("Greyed · " + view["verdict"])
+                    plain(view["verdict"])
+                    plain(f"Evidence · {len(card.get('quotes', [])[:3])} quotes · {view['reason']}")
+                    for quote_index, item in enumerate(view["quotes"]):
+                        render_quote(item, api, f"unwrapped:{index}:quote:{quote_index}", view["muted"])
+            with st.expander("How this was computed"):
+                plain(card["rule"])
+                plain(json.dumps(card.get("numbers", {}), ensure_ascii=False, indent=2))
+                plain(json.dumps(card.get("parameters", {}), ensure_ascii=False, indent=2))
+
+
 def render_ask(meta: dict, api: ApiClient):
     st.subheader("Ask the evidence")
     with st.form("ask"):
+        mode = st.radio("Answer style", ["Answer normally", "Ransom note"])
         question = st.text_input("Your question", max_chars=500)
         submitted = st.form_submit_button("Ask")
-    if submitted:
+        lucky = st.form_submit_button("Lucky dip · assembled without a model")
+    if submitted or lucky:
         st.session_state.pop("ask_answer", None)
         st.session_state.pop("ask_error", None)
         if not question.strip() or len(question) > 500:
@@ -399,14 +616,21 @@ def render_ask(meta: dict, api: ApiClient):
         else:
             try:
                 with st.spinner("Checking evidence…"):
-                    st.session_state["ask_answer"] = api.request("POST", "/ask", json={"question": question.strip()})
+                    ransom_mode = lucky or mode == "Ransom note"
+                    body = {"question": question.strip()}
+                    if ransom_mode:
+                        body["mode"] = "lucky_dip" if lucky else "live"
+                    st.session_state["ask_answer"] = api.request("POST", "/ransom" if ransom_mode else "/ask", json=body)
             except ApiError as error:
                 st.session_state["ask_error"] = ask_error(error)
     if st.session_state.get("ask_error"):
         st.error(escape_markdown(st.session_state["ask_error"]))
     answer = st.session_state.get("ask_answer")
     if answer:
-        plain("Source: " + answer.get("source", "unavailable"))
+        if "fragments" in answer:
+            render_ransom(answer, api, "ask:note")
+            return
+        plain(answer_source(answer.get("source", "unavailable")))
         plain(answer.get("question", ""))
         if answer.get("window"):
             plain("Window: " + str(answer["window"].get("label", "filtered")))
@@ -421,7 +645,7 @@ def main(argv=None):
     st.title("Attributable Theme Tracker")
     # Do not retain an answer or selection after changing API/dataset servers.
     if st.session_state.get("api_url") != base_url:
-        for key in ("ask_answer", "ask_error", "selected_theme"):
+        for key in ("ask_answer", "ask_error", "selected_theme", "selected_related", "main_view"):
             st.session_state.pop(key, None)
         st.session_state["api_url"] = base_url
     api = ApiClient(base_url)
@@ -433,7 +657,23 @@ def main(argv=None):
         payload = None
         show_error(error)
     plain("Dataset: " + str(meta.get("dataset") or base_url))
-    topics_tab, emerging_tab, detail_tab = st.tabs(["Topics", "Emerging", "Theme detail"])
+    deck = None
+    unwrapped_fallbacks = []
+    try:
+        deck = api.request("GET", "/unwrapped")
+        unwrapped_fallbacks = deck.get("fallbacks", [])
+    except ApiError as error:
+        if error.status == 404:
+            unwrapped_fallbacks = [UNWRAPPED_FALLBACK]
+        else:
+            show_error(error)
+    unwrapped_tab, topics_tab, emerging_tab, detail_tab = st.tabs(
+        ["Unwrapped", "Topics", "Emerging", "Theme detail"], key="main_view", on_change="rerun")
+    with unwrapped_tab:
+        if deck is not None:
+            render_unwrapped(deck, api)
+        else:
+            plain("Unwrapped unavailable. Browse the Topics tab.")
     with topics_tab:
         if payload is not None:
             render_topics(payload, fallback, meta, api)
@@ -447,14 +687,23 @@ def main(argv=None):
         except ApiError as error:
             show_error(error)
     with detail_tab:
-        render_detail(meta, api)
+        selected = st.session_state.get("selected_related")
+        if selected:
+            topic_id, is_theme = selected
+            try:
+                related = api.theme(topic_id) if is_theme else api.request("GET", "/topics/" + quote(topic_id, safe=""))
+                render_card(related, meta, api, "nearest:detail", detail=True)
+            except ApiError as error:
+                show_error(error)
+        else:
+            render_detail(meta, api)
     render_ask(meta, api)
     st.divider()
     plain("UI: Streamlit")
     plain("Embedding model: " + str(meta.get("embedding_model") or "unavailable"))
     plain("Label models: " + ", ".join(meta.get("label_models_served") or ["unavailable"]))
     plain("Fallbacks:")
-    fallbacks = fallback_list(meta, fallback)
+    fallbacks = list(dict.fromkeys([*fallback_list(meta, fallback), *unwrapped_fallbacks]))
     for message in fallbacks:
         plain(message)
     if not meta:

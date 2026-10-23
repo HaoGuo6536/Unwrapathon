@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 const web = fileURLToPath(new URL('../', import.meta.url))
 const root = path.dirname(web)
-const out = path.join(web, 'dist', 'verification')
+const out = process.env.VERIFICATION_DIR || path.join(web, 'dist', 'verification')
 await mkdir(out, { recursive: true })
 function available(port) {
   return new Promise((resolve) => {
@@ -27,6 +27,7 @@ const temp = path.join(web, 'node_modules', '.cache', 'smoke-temp')
 await mkdir(temp, { recursive: true })
 const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: '',
   HF_HUB_OFFLINE: '1',
+  TRANSFORMERS_OFFLINE: '1',
   API_TARGET: `http://127.0.0.1:${apiPort}`, UI_BASE_URL: `http://127.0.0.1:${uiPort}`,
   TMP: temp, TEMP: temp, TMPDIR: temp }
 const children = []

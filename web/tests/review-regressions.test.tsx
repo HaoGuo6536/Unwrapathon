@@ -91,7 +91,7 @@ describe('review regressions: attribution and accessibility', () => {
     fireEvent.submit(container.querySelector('form')!)
     await screen.findByText('no evidence')
     expect(container.querySelector('[aria-live="polite"]')).toBe(region)
-    expect(region?.textContent).toContain('cache')
+    expect(region?.textContent).toContain('Rehearsed answer')
   })
   it('uses the backend trust label in summary and panel, with a default when unavailable', () => {
     const { container, rerender } = render(<TrustHover trust={theme('verified').trust} meta={{ ...run.meta, trust_label: 'Server trust definition' }} />)

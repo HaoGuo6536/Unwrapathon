@@ -222,7 +222,13 @@ def ui(run, monkeypatch):
         path = httpx.URL(url).path
         calls.append((method, path, kwargs.get("json")))
         status = 200
-        if path == "/topics":
+        if path == "/unwrapped":
+            status, payload = (200, run["unwrapped"]) if "unwrapped" in run else (404, {})
+        elif path == "/ransom":
+            status, payload = run.get("ransom_response", (503, {"error": app.OFFLINE_ASK}))
+        elif path.startswith("/topics/"):
+            payload = run["topics"][0]
+        elif path == "/topics":
             if "topics" in run:
                 payload = {"meta": run["meta"], "topics": run["topics"]}
             else:
@@ -282,14 +288,14 @@ def test_render_walkthrough_and_ask(ui, run):
     page.text_input[0].input("why")
     next(item for item in page.button if item.label == "Ask").click().run()
     assert not page.exception
-    assert any(item.value == "Source: cache" for item in page.text)
+    assert any(item.value == "Rehearsed answer" for item in page.text)
     assert ("POST", "/ask", {"question": "why"}) in calls
     for question, expected in [("offline", "server says offline"), ("invalid", "Question validation failed")]:
         page.text_input[0].input(question)
         next(item for item in page.button if item.label == "Ask").click().run()
         assert not page.exception
         assert any(expected in item.value for item in page.error)
-        assert not any(item.value == "Source: cache" for item in page.text)
+        assert not any(item.value == "Rehearsed answer" for item in page.text)
 
 
 def test_topics_members_and_metadata(ui, run):
@@ -535,7 +541,7 @@ def test_greyed_quotes_and_records_are_verbatim(ui, run, verdict):
     next(item for item in page.checkbox if item.key == "topics:theme:2:quote:0").check().run()
     assert not page.exception
     assert any(item.value == record["content_raw"] for item in page.text)
-    assert any(item.value == "Source timestamp: 1970-01-01T00:00:00.000Z" for item in page.text)
+    assert any(item.value == "Source timestamp: Jan 1, 1970" for item in page.text)
 
 
 def test_clicks_do_not_refetch_lists_or_records(ui):
@@ -632,3 +638,167 @@ def test_outside_member_span_is_rendered_as_failure(ui, run):
     failure = next(q for q in view["quotes"] if q.get("reason") == "OUTSIDE_MEMBER_SPAN")
     assert failure["mark"] == "failed"
     assert all(q["mark"] != "✓ verified" for q in view["quotes"])
+
+
+def presentation_note(run, verdict="VERIFIED"):
+    theme = next(item for item in run["themes"] if item["theme_id"] == "verified")
+    verification = copy.deepcopy(theme["verification"])
+    verification["verdict"] = verdict
+    return {"question": "why", "source": "cache", "error": None, "theme_ids": ["verified"],
+            "topic_ids": [], "window": None, "verification": verification,
+            "fragments": [dict(item, date="2026-10-20", theme_id="verified",
+                               source_uri=run["records"][item["record_id"]]["source_uri"])
+                          for item in theme["label"]["citations"]]}
+
+
+@pytest.mark.parametrize("verdict", ["VERIFIED", "PARTIAL", "REJECTED"])
+def test_ransom_ui_s8_failures_and_numbered_sources(ui, run, verdict):
+    page, calls = ui
+    answer = presentation_note(run, verdict)
+    answer["verification"]["failures"] = [dict(answer["fragments"][1], reason="NOT_WORD_ALIGNED")]
+    run["ransom_response"] = (200, answer)
+    page.run()
+    page.radio[0].set_value("Ransom note")
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert not page.exception
+    assert ("POST", "/ransom", {"question": "why", "mode": "live"}) in calls
+    texts = [item.value for item in page.text]
+    assert app.NOTE_DISCLAIMER in texts
+    assert any("failed · cut in the middle of a word (NOT_WORD_ALIGNED)" in text for text in texts)
+    assert ("1. " + answer["fragments"][0]["quote"] in texts) is (verdict != "REJECTED")
+    assert not any(text.startswith("2. " + answer["fragments"][1]["quote"]) for text in texts)
+    note_texts = [visible_markdown(item.value) for item in page.caption if "Oct 20, 2026" in visible_markdown(item.value)]
+    assert all("✓" not in text for text in note_texts) if verdict != "VERIFIED" else note_texts
+    if verdict == "REJECTED":
+        assert any(item.value == "Greyed · REJECTED" for item in page.caption)
+
+
+def test_ransom_lucky_fallback_and_offline(ui, run):
+    page, calls = ui
+    answer = presentation_note(run)
+    topic = run["topics"][0]
+    answer.update(source="lucky_dip", error="NO_FRAGMENTS", topic_ids=[topic["topic_id"]])
+    run["ransom_response"] = (200, answer)
+    page.run()
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label.startswith("Lucky dip")).click().run()
+    assert not page.exception
+    assert ("POST", "/ransom", {"question": "why", "mode": "lucky_dip"}) in calls
+    texts = [item.value for item in page.text]
+    assert app.NO_FRAGMENTS_TEXT in texts
+    assert app.NOTE_DISCLAIMER not in texts
+    assert "Lucky dip · assembled without a model" not in texts
+    assert not any(text.startswith("1. ") for text in texts)
+    assert "Nearest topics:" in texts
+    assert any(item.label == app.escape_markdown(app.short_label(topic["label"]["label"])) for item in page.button)
+    next(item for item in page.button if item.key == "ask:note:nearest:0").click().run()
+    assert not page.exception
+    assert page.session_state["main_view"] == "Theme detail"
+    assert page.session_state["selected_related"] == (topic["topic_id"], False)
+    run["ransom_response"] = (503, {"error": app.OFFLINE_ASK})
+    page.radio[0].set_value("Ransom note")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert not page.exception
+    assert visible_markdown(page.error[-1].value) == app.OFFLINE_ASK
+
+
+def test_unwrapped_tab_withheld_c4_c8_and_s8(ui, run):
+    page, _ = ui
+    note = presentation_note(run, "PARTIAL")
+    run["unwrapped"] = {"window": {"start": "2026-10-01", "end": "2026-10-20", "days": 20},
+                        "fallbacks": ["deck diagnostic"], "cards": []}
+    for card_id in ("C1", "C4", "C8"):
+        run["unwrapped"]["cards"].append({
+            "card_id": card_id, "title": card_id, "rule": "countable_feedback", "parameters": {},
+            "numbers": {"reviews": 123}, "topic_label": "Candidate driver" if card_id == "C4" else None,
+            "topic_id": "grp_withheld_candidate" if card_id == "C4" else None,
+            "quotes": note["fragments"], "verification": note["verification"],
+            "note": note if card_id == "C8" else None,
+            "withheld": "Excess below 20" if card_id == "C4" else None})
+    page.run()
+    assert not page.exception
+    assert page.tabs[0].label == "Unwrapped"
+    texts = [item.value for item in page.text]
+    assert "Reviews: 123" in texts
+    withheld = run["unwrapped"]["cards"][1]
+    rendered = "\n".join(str(getattr(item, "value", "")) + str(getattr(item, "label", ""))
+                         for item in page.tabs[0])
+    assert withheld["topic_label"] not in rendered
+    assert withheld["topic_id"] not in rendered
+    assert "Excess below 20" in texts
+    assert app.NOTE_DISCLAIMER in texts
+    assert "deck diagnostic" in texts
+    assert any(item.value == "Nothing broke this window" for item in page.subheader)
+    run["unwrapped"]["cards"][-1]["withheld"] = "No valid rehearsal"
+    app.st.cache_data.clear()
+    page.run()
+    assert not page.exception
+    texts = [item.value for item in page.text]
+    assert "No valid rehearsal" in texts
+    assert app.NOTE_DISCLAIMER not in texts
+
+
+@pytest.mark.parametrize("kind,title", [("day", "Sep 29"), ("week", "Week of Sep 29"), ("month", "September")])
+def test_unwrapped_period_and_human_metrics(ui, run, kind, title):
+    page, _ = ui
+    note = presentation_note(run)
+    card = {"card_id": "C4", "title": "Old headline", "withheld": None,
+            "topic_label": "Playback failures", "rule": "period_excess", "parameters": {},
+            "numbers": {"period_kind": kind, "period_start": "2026-09-29", "reviews": 1445,
+                        "negative_share": .7045, "window_negative_share": .3435,
+                        "app_version": "9.1.86.2432", "excess_negative": 521.659},
+            "quotes": [], "verification": note["verification"]}
+    run["unwrapped"] = {"window": {"start": "2026-07-23", "end": "2026-10-20", "days": 90}, "cards": [card]}
+    page.run()
+    assert not page.exception
+    assert any(visible_markdown(item.value) == title for item in page.subheader)
+    texts = [item.value for item in page.tabs[0].get("text")]
+    assert "Jul 23 – Oct 20, 2026 · 90 days" in texts
+    assert "1,445 reviews · 70% negative (34% usual)" in texts
+    assert "Driver: Playback failures" in texts
+    assert "Version 9.1.86.2432" in texts
+    assert any('"excess_negative": 521.659' in text for text in texts)
+
+
+def test_human_dates_and_metric_labels():
+    assert app.human_date("2026-10-11T23:30:00-07:00") == "Oct 12, 2026"
+    assert app.window_text({"start": "2025-12-23", "end": "2026-01-20", "days": 29}) == "Dec 23, 2025 – Jan 20, 2026 · 29 days"
+    assert app.metric_text("members", 521.659) == "522"
+    assert app.metric_text("busiest_day", "2026-10-11") == "Oct 11, 2026"
+    assert app.METRIC_LABELS["C2"]["members"] == "Negative reviews about this topic"
+    assert "window_days" not in app.METRIC_LABELS["C1"]
+    assert app.fragment_failure("FRAGMENT_TOO_SHORT") == "fewer than 3 words"
+
+
+def test_ransom_compact_captions_and_abstention_are_not_rejected_notes(run, monkeypatch):
+    texts, captions, buttons = [], [], []
+    monkeypatch.setattr(app, "plain", lambda text, muted=False: texts.append(str(text)))
+    monkeypatch.setattr(app.st, "caption", captions.append)
+    monkeypatch.setattr(app.st, "checkbox", lambda *args, **kwargs: False)
+    monkeypatch.setattr(app.st, "button", lambda label, **kwargs: buttons.append((label, kwargs)))
+
+    def respond(request):
+        return httpx.Response(200, json=run)
+
+    api = app.ApiClient("http://test", httpx.MockTransport(respond))
+    answer = presentation_note(run)
+    app.render_ransom(answer, api, "isolated")
+    for index, fragment in enumerate(answer["fragments"], 1):
+        assert texts.count(f"{index}. {fragment['quote']}") == 1
+        assert fragment["quote"] not in texts  # No second render_quote copy.
+        caption = visible_markdown(captions[index - 1])
+        assert "Oct 20, 2026" in caption
+        assert "Verified downloads" in caption
+        assert "Source ↗" in caption
+        assert fragment["record_id"] not in caption
+        assert fragment["source_uri"] not in caption
+    texts.clear()
+    captions.clear()
+    answer["error"] = "NO_FRAGMENTS"
+    answer["verification"]["verdict"] = "REJECTED"
+    answer["topic_ids"] = [run["topics"][0]["topic_id"]]
+    app.render_ransom(answer, api, "empty")
+    assert texts == [answer["question"], app.NO_FRAGMENTS_TEXT, "Nearest topics:"]
+    assert not captions
+    assert buttons[0][1]["help"] == run["topics"][0]["label"]["label"]

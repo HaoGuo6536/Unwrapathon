@@ -1,4 +1,4 @@
-import type { AskAnswer, RecordDetail, ThemeDetail, ThemeListResponse, TopicListResponse } from './types'
+import type { AskAnswer, RansomAnswer, RecordDetail, ThemeDetail, ThemeListResponse, Topic, TopicListResponse, UnwrappedData } from './types'
 
 function bodyMessage(body: unknown): string | undefined {
   if (!body || typeof body !== 'object') return typeof body === 'string' ? body : undefined
@@ -35,6 +35,11 @@ export const getThemes = (signal?: AbortSignal) => request<ThemeListResponse>('/
 export const getTheme = (id: string, signal?: AbortSignal) => request<ThemeDetail>(`/themes/${encodeURIComponent(id)}`, { signal })
 export const getEmerging = (all = false, signal?: AbortSignal) => request<ThemeListResponse>(`/emerging${all ? '?all=true' : ''}`, { signal })
 export const getTopics = (signal?: AbortSignal) => request<TopicListResponse>('/topics', { signal })
+export const getTopic = (id: string, signal?: AbortSignal) => request<Topic>(`/topics/${encodeURIComponent(id)}`, { signal })
+export const getUnwrapped = (signal?: AbortSignal) => request<UnwrappedData>('/unwrapped', { signal })
+export const ransom = (question: string, mode: 'live' | 'lucky_dip', signal?: AbortSignal) => request<RansomAnswer>('/ransom', {
+  method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, mode }), signal,
+})
 export const ask = (question: string, signal?: AbortSignal) => request<AskAnswer>('/ask', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question }), signal,
 })

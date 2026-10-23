@@ -200,7 +200,7 @@ describe('HTTP errors and questions', () => {
     render(<AskBox meta={run.meta} />)
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question?' } })
     fireEvent.submit(document.querySelector('form')!)
-    expect(await screen.findByText(source)).toBeTruthy()
+    expect(await screen.findByText(source === 'cache' ? 'Rehearsed answer' : 'Live answer')).toBeTruthy()
     expect(screen.getByText('passed')).toBeTruthy()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(2)
     expect(screen.queryByText(/✓/)).toBeNull()

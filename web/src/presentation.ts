@@ -1,0 +1,57 @@
+import type { CSSProperties } from 'react'
+import type { UnwrappedCardData, UnwrappedData } from './api/types'
+
+export const NOTE_DISCLAIMER = "Every fragment is a real review. The order is the bot's."
+export const NO_FRAGMENTS_TEXT = "The reviews don't have the words for that."
+
+// Stable FNV-style text hash; no randomness, remote fonts, or dataset-specific styling.
+export function fragmentStyle(text: string): CSSProperties {
+  let hash = 2166136261
+  for (const character of text) hash = Math.imul(hash ^ character.codePointAt(0)!, 16777619) >>> 0
+  return {
+    '--tile-tilt': `${hash % 5 - 2}deg`,
+    backgroundColor: ['#fff0b5', '#f7dce5', '#dcece8', '#e0e8ff'][hash % 4],
+    color: '#141c24',
+    fontFamily: ['Georgia, serif', 'var(--font-mono)', 'var(--font-sans)'][hash % 3],
+  } as CSSProperties
+}
+
+export function evidenceHref(id: string, themeIds: string[] = []) {
+  return `#/${themeIds.includes(id) ? 'themes' : 'topics'}/${encodeURIComponent(id)}`
+}
+
+export function humanDate(value: string | number | null, year = true): string {
+  if (value === null) return 'unavailable'
+  const date = new Date(typeof value === 'number' ? value * 1000 : /^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value)
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}) })
+}
+export function windowText(window: UnwrappedData['window']): string {
+  const sameYear = window.start?.slice(0, 4) === window.end?.slice(0, 4)
+  return `${humanDate(window.start, !sameYear)} – ${humanDate(window.end)} · ${window.days} days`
+}
+export function cardTitle(card: UnwrappedCardData, window: UnwrappedData['window']): string {
+  if (card.withheld && card.card_id === 'C4') return 'Nothing broke this window'
+  if (!card.withheld && card.card_id === 'C4') {
+    const start = String(card.numbers.period_start ?? card.parameters.period_start ?? '')
+    const kind = card.numbers.period_kind ?? card.parameters.period_kind
+    if (start) {
+      if (kind === 'week') return `Week of ${humanDate(start, false)}`
+      if (kind === 'month') return new Date(`${start}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' })
+      return humanDate(start, false)
+    }
+  }
+  let title = card.title
+  for (const value of [window.start, window.end]) if (value) title = title.replaceAll(value, humanDate(value, false))
+  return title
+}
+export const shortLabel = (label: string) => label.length > 48 ? `${label.slice(0, 47).trimEnd()}…` : label
+export const answerSource = (source: string) => source === 'cache' ? 'Rehearsed answer' : source === 'live' ? 'Live answer' : source === 'lucky_dip' ? 'Lucky dip · assembled without a model' : source
+export const fragmentFailure = (reason: string) => ({ FRAGMENT_TOO_SHORT: 'fewer than 3 words', NOT_WORD_ALIGNED: 'cut in the middle of a word' })[reason] ?? reason
+
+export const metricLabels: Record<string, Record<string, string>> = {
+  C1: { reviews: 'reviews', negative: 'Negative reviews', positive: 'Positive reviews', neutral: 'Neutral reviews', negative_share: 'Negative', positive_share: 'Positive', busiest_day: 'Busiest day', busiest_day_reviews: 'Reviews that day', unrated: 'Unrated reviews' },
+  C2: { members: 'negative reviews about this topic', all_polarity_reviews: 'Negative reviews overall', share_of_all_polarity: 'Share of all negative reviews', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
+  C3: { members: 'positive reviews about this topic', all_polarity_reviews: 'Positive reviews overall', share_of_all_polarity: 'Share of all positive reviews', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
+  C4: {}, C5: { helpful_votes: 'helpful votes' }, C6: { playtime_hours: 'hours played before this review' },
+  C7: { growth_ratio: 'growth in review share', first_share: 'Share in the first third', last_share: 'Share in the last third', first_members: 'Topic reviews in the first third', last_members: 'Topic reviews in the last third' }, C8: {},
+}

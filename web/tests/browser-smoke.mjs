@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import path from 'node:path'
 import { chromium } from 'playwright-core'
 
 const base = process.env.UI_BASE_URL || 'http://127.0.0.1:5173'
-const out = new URL('../dist/verification/', import.meta.url)
+const out = process.env.VERIFICATION_DIR ? new URL(`file:///${process.env.VERIFICATION_DIR.replaceAll('\\', '/').replace(/\/$/, '')}/`) : new URL('../dist/verification/', import.meta.url)
 await mkdir(out, { recursive: true })
 // Use an installed browser only: this test never downloads a browser or calls a CDN.
 const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || 'msedge', headless: true })
@@ -21,6 +22,9 @@ try {
   await page.locator('.dataset strong').filter({ hasText: 'fixture' }).waitFor()
   assert.equal(await page.locator('.dataset strong').textContent(), 'fixture')
   await page.getByText('2 member themes · open cards', { exact: true }).waitFor()
+  assert.equal(await page.getByText('unwrapped unavailable: showing Topics', { exact: true }).count(), 1)
+  assert.equal(new URL(page.url()).hash, '#/topics')
+  console.log('PASS real fixture /unwrapped 404 opens Topics with footer fallback')
   const cards = page.locator('.topic-card > article')
   // Cards follow the served ranking (each topic's own state.rank_score since PLAN-012 change 6).
   const served = await (await page.request.get(`${base}/api/topics`)).json()
@@ -98,6 +102,65 @@ try {
   await page.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.getByRole('alert').filter({ hasText: 'live questions need the network; try a rehearsed question' }).waitFor()
   console.log('PASS Emerging and real POST /ask 503 message')
+  await page.getByRole('radio', { name: 'Ransom note', exact: true }).click()
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: 'try a rehearsed question' }).waitFor()
+  assert.equal(await page.locator('.ransom-tile').count(), 0)
+  console.log('PASS real fixture POST /ransom 503 is plain text, never tiles')
+
+  // Explicit UI-contract mocks over REAL fixture citations. The fixture intentionally
+  // has no recap/cache; real-dataset smoke separately covers actual 200 responses.
+  const fixtureThemes = await (await page.request.get(`${base}/api/themes`)).json()
+  const verified = fixtureThemes.themes.find((theme) => theme.theme_id === 'verified')
+  const fragments = await Promise.all(verified.label.citations.map(async (citation) => {
+    const record = await (await page.request.get(`${base}/api/records/${citation.record_id}`)).json()
+    return { ...citation, theme_id: 'verified', date: new Date(record.timestamp_source * 1000).toISOString().slice(0, 10), source_uri: record.source_uri }
+  }))
+  const note = { question: 'Fixture question', theme_ids: ['verified'], topic_ids: [], window: null, fragments, verification: verified.verification, source: 'cache', error: null, pool_ids: fragments.map((item) => item.record_id) }
+  const recap = { schema_version: 1, dataset: 'fixture', window: { start: '1970-01-01', end: '1970-01-02', days: 2 }, inputs_sha256: {}, fallbacks: [],
+    cards: ['C1', 'C4', 'C8'].map((id) => ({ card_id: id, title: `${id} fixture recap`, rule: 'fixture_ui_contract', parameters: {}, scope_record_ids: [], numbers: { reviews: 3 }, topic_id: null, topic_label: 'Hidden candidate', quotes: verified.label.citations, quote_topic_ids: {}, verification: verified.verification, withheld: id === 'C4' ? 'Excess below floor' : null, ...(id === 'C8' ? { note } : {}) })) }
+  await page.route('**/api/unwrapped', (route) => route.fulfill({ json: recap }))
+  await page.route('**/api/ransom', (route) => route.fulfill({ json: note }))
+  await page.getByRole('link', { name: 'Unwrapped', exact: true }).click()
+  await page.locator('[data-card-id="C1"]').waitFor()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  assert.equal(await page.locator('.deck-stage').evaluate((el) => getComputedStyle(el).animationName), 'none')
+  await page.locator('.unwrapped-deck').focus()
+  await page.keyboard.press('ArrowRight')
+  await page.getByRole('heading', { name: 'Nothing broke this window' }).waitFor()
+  assert.equal(await page.locator('.unwrapped-card .deck-number, .unwrapped-card .quote').count(), 0)
+  assert.equal(await page.locator('.unwrapped-card').getByText('Hidden candidate').count(), 0)
+  await page.getByRole('button', { name: /^Card 3:/ }).click()
+  await page.locator('.unwrapped-card .ransom-tile').first().waitFor()
+  assert.equal(await page.getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 1)
+  for (const width of [360, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1000 })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+    await page.screenshot({ path: path.join(fileURLToPath(out), `unwrapped-${width}.png`), fullPage: true })
+  }
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.locator('.ask-answer .ransom-tile').first().waitFor()
+  await page.keyboard.press('Tab')
+  await page.locator('.ask-answer .ransom-tile').first().focus()
+  assert.equal(await page.locator('.ask-answer .ransom-tile').first().locator('.fragment-provenance').isVisible(), true)
+  assert.doesNotMatch(await page.locator('.ask-answer .ransom-tile').first().textContent(), /Record:|https?:/)
+  await page.locator('.ask-answer .ransom-tile').first().click()
+  await page.getByRole('heading', { name: 'Original review' }).waitFor()
+  console.log('PASS mocked UI contract: Unwrapped deck, withheld C4, C8 note, reduced motion, 3 viewport widths, ransom mode and record route')
+  const failed = { ...fragments[1], reason: 'NOT_WORD_ALIGNED' }
+  note.verification = { verdict: 'PARTIAL', checked: 3, passed: 2, explanation: '2/3 passed', failures: [failed] }
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.locator('.ask-answer .ransom-failures').getByText('NOT_WORD_ALIGNED', { exact: true }).waitFor()
+  assert.equal(await page.locator('.ask-answer .ransom-tile').count(), 2)
+  assert.equal(await page.locator('.ask-answer .ransom-tile').filter({ hasText: failed.quote }).count(), 0)
+  assert.equal(await page.locator('.ask-answer .ransom-tile').filter({ hasText: '✓' }).count(), 0)
+  note.error = 'NO_FRAGMENTS'
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.locator('.ask-answer').getByText("The reviews don't have the words for that.", { exact: true }).waitFor()
+  assert.equal(await page.locator('.ask-answer .ransom-tile').count(), 0)
+  assert.equal(await page.locator('.ask-answer').getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 0)
+  assert.equal(await page.locator('.ask-answer .verdict, .ask-answer .verification-note, .ask-answer .is-muted').count(), 0)
+  console.log('PASS mocked R4 attacks: failed candidates never tiled/checked; NO_FRAGMENTS is a plain abstention')
   assert.deepEqual(errors, [])
   console.log('PASS browser console: no uncaught page errors; no external requests allowed')
   await context.close()

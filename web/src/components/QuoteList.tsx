@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { errorMessage, getRecord, isAbortError } from '../api/client'
 import type { Citation, RecordDetail, ThemeLabel, VerificationResult } from '../api/types'
 import { Icon } from './Icon'
+import { humanDate } from '../presentation'
 
 // Plain-language glosses for the verifier's failure codes (SPEC-001 S8). The code itself
 // is always shown; unknown codes are shown without a gloss, never dropped.
@@ -11,6 +12,8 @@ const glosses: Record<string, string> = {
   ID_UNKNOWN: 'No record has this ID',
   QUOTE_TOO_SHORT: 'Shorter than the minimum quote length',
   OUTSIDE_MEMBER_SPAN: 'Outside the span of the record that belongs to this theme',
+  FRAGMENT_TOO_SHORT: 'fewer than 3 words',
+  NOT_WORD_ALIGNED: 'cut in the middle of a word',
 }
 function safeSource(uri: string): string | undefined {
   try {
@@ -42,12 +45,12 @@ function Quote({ citation, mark, reason }: { citation: Citation; mark: string; r
     {shown && <div className="record-panel">
       <p className="record-id">Record: <code>{citation.record_id}</code></p>
       {error ? <><p role="alert" className="error">{error}</p><button className="btn-sm" onClick={() => setRetry(retry + 1)}>Retry record</button></> :
-        record ? <><p className="record-meta"><span className="chip">{record.source_type}</span><span>{new Date(record.timestamp_source * 1000).toISOString()}</span></p>
+        record ? <><p className="record-meta"><span className="chip">{record.source_type}</span><span>{humanDate(record.timestamp_source)}</span></p>
           <p className="raw-text">{record.content_raw}</p></> : <p role="status">Loading record…</p>}
     </div>}
   </li>
 }
-export function QuoteList({ label, verification }: { label: ThemeLabel | null; verification: VerificationResult | null }) {
+export function QuoteList({ label, verification, explanation }: { label: ThemeLabel | null; verification: VerificationResult | null; explanation?: string }) {
   if (!label) return null
   const failures = verification?.failures ?? []
   const isFailed = (citation: Citation) => failures.some((failure) => failure.record_id === citation.record_id && failure.quote === citation.quote)
@@ -55,7 +58,7 @@ export function QuoteList({ label, verification }: { label: ThemeLabel | null; v
   const remaining = label.citations.filter((citation) => !isFailed(citation))
   const mark = verification?.verdict === 'VERIFIED' ? '✓ verified' : verification?.verdict === 'PARTIAL' ? 'passed' : 'not verified'
   return <section className="evidence" aria-label="Citation evidence">
-    <h3>Evidence · {label.citations.length} quotes</h3>
+    <h3>Evidence · {label.citations.length} quotes{explanation ? ` · ${explanation}` : ''}</h3>
     <ol className="quotes">
       {remaining.map((citation, i) => <Quote key={`citation-${i}`} citation={citation} mark={mark} />)}
       {failures.map((failure, i) => <Quote key={`failure-${i}`} citation={failure} mark="failed" reason={failure.reason} />)}
