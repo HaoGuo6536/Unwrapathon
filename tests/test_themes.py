@@ -230,7 +230,7 @@ def test_weak_clusters_not_written():
 def test_children_point_to_parent():
     emb = directions([0] * 10 + [10] * 10 + [20] * 3 + [5])
     labels = np.array([0] * 10 + [1] * 10 + [2] * 3 + [-1])
-    themes = themes_for(emb, labels, consolidate(emb, labels, RAW))
+    themes = themes_for(emb, labels, consolidate(emb, labels, RAW), RAW)
     parent, *children = themes
     assert len(children) == 2  # third founding cluster is weak
     assert parent.parent_theme_id is None

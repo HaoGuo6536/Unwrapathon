@@ -1,6 +1,7 @@
 """Offline acceptance for both providers, correction, cache, and CLI persistence."""
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -336,6 +337,8 @@ def test_both_attempts_stored(dataset):
     assert stats["api_calls"] == 2 and stats["token_totals"]["input_tokens"] == 200
     assert json.loads((root / "label_stats.json").read_text()) == stats
     assert stats["provider"] == "gemini" and stats["wall_time_s"] >= 0 and stats["fallbacks"] == []
+    # The purity pass refuses labels written for a different themes build.
+    assert stats["themes_sha256"] == hashlib.sha256((root / "themes.jsonl").read_bytes()).hexdigest()
 
 
 @pytest.mark.parametrize("provider", ["gemini", "anthropic"])

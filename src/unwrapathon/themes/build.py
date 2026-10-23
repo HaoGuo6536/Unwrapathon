@@ -36,6 +36,7 @@ def build_themes(
 
     Children contain only their round-0 membership. Adopted rows belong exclusively
     to their top-level theme. A zero-mean cluster has a zero (not NaN) centroid.
+    Semantic purity runs separately, after verified labels exist.
     """
     emb = unit_embeddings(emb)
     labels0 = checked_labels(labels0, len(emb))

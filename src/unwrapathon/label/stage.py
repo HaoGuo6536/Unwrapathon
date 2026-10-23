@@ -1,6 +1,7 @@
 """Persist every attempt and honest run-level accounting."""
 
 import asyncio
+import hashlib
 from collections import Counter
 from time import perf_counter
 
@@ -17,6 +18,8 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     provider = kwargs.get("provider") or settings.label_provider
     model = resolve_model(settings, provider, model)
     started = perf_counter()
+    # Ties labels to the membership they describe; the purity pass refuses stale labels.
+    themes_sha256 = hashlib.sha256((processed_dir(dataset) / "themes.jsonl").read_bytes()).hexdigest()
     attempts = asyncio.run(label_themes(dataset, settings, model, **kwargs))
     first = {attempt.theme_id: attempt for attempt in attempts if attempt.attempt == 1}
     final = {attempt.theme_id: attempt for attempt in attempts}
@@ -31,7 +34,7 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     counts = lambda values: {verdict.value: sum(a.verification.verdict is verdict for a in values)
                              for verdict in Verdict}
     stats = {
-        "provider": provider, "model_requested": model,
+        "provider": provider, "model_requested": model, "themes_sha256": themes_sha256,
         "after_attempt_1": counts(first.values()), "final_verdict_counts": counts(final.values()),
         "e5_rate": (sum(a.verification.verdict is Verdict.VERIFIED for a in evaluated) / len(evaluated)
                     if evaluated else 0.0),

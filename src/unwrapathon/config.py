@@ -47,6 +47,13 @@ class Settings:
     max_rounds: int = 5
     churn_stop: float = 0.01
     min_records: int = 10
+    # R19: judge the least typical quarter after labelling; uncertainty keeps evidence.
+    theme_purity_rule: str = "llm_judge"
+    theme_purity_percent: float = 25.0  # [assumed] candidate share, not a removal quota
+    theme_purity_batch_size: int = 40
+    theme_purity_reask_percent: float = 10.0
+    theme_purity_seed: int = 42
+    theme_purity_min_interval: float = 6.0  # Existing free-tier request-start pacing.
     # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
     # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {

@@ -279,8 +279,11 @@ def perturbations(dataset: str, data: Path, output: Path, *, variant: str = "pro
     np.testing.assert_array_equal(round_embeddings(unrounded, settings.embedding_grid),
                                   np.load(directory / "block_embeddings.npy", allow_pickle=False)[order])
     np.save(output / "unrounded_block_embeddings.npy", unrounded)
-    pipeline_labels, pipeline_groups = theme_assignments(
-        read_jsonl(directory / "themes.jsonl", Theme), ids)
+    # Replays cluster only, so compare with the membership before the post-label purity pass.
+    snapshot = directory / "purity_input.json"
+    baseline = ([Theme.model_validate(t) for t in json.loads(snapshot.read_text(encoding="utf-8"))["themes"]]
+                if snapshot.exists() else read_jsonl(directory / "themes.jsonl", Theme))
+    pipeline_labels, pipeline_groups = theme_assignments(baseline, ids)
     reference_labels, reference_groups = None, None
     rows = []
     # Also repeat unperturbed clustering independently of the file stage.

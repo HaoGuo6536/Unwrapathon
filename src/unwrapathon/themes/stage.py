@@ -70,12 +70,17 @@ def run_stage(dataset: str, settings: Settings, round0: str = "umap_hdbscan", *,
         predictions, split_ids, polarity_meta = run_postpass(directory, themes, emb, ids, records)
         themes, correction = enforce_polarity(themes, emb, ids, records, predictions, split_ids, settings)
         meta["polarity"] = {**polarity_meta, **correction}
+    meta["purity"] = {"rule": settings.theme_purity_rule,
+                      "status": "off" if settings.theme_purity_rule == "off" else "awaiting_labels"}
     parents = [theme for theme in themes if theme.parent_theme_id is None]
     assigned = {block for theme in parents for block in theme.member_block_ids}
     meta.update(seed=SEED, n_blocks=len(ids), rounds=result.history,
                 noise_frac=1 - len(assigned) / len(ids) if ids else 0.0,
                 n_themes=len(parents), n_children=len(themes) - len(parents))
     write_jsonl_atomic(directory / "themes.jsonl", themes)
+    # A rebuild starts a new frozen purity generation, even if founding IDs recur.
+    for name in ("purity_input.json", "purity.json", "purity_spotcheck.md"):
+        (directory / name).unlink(missing_ok=True)
     # [assumed] total includes input/output except the metadata write itself.
     meta["total_seconds"] = perf_counter() - started
     meta["fallbacks"] = drain_fallbacks()

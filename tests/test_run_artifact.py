@@ -381,6 +381,7 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
     monkeypatch.setattr(runner, "importlib", SimpleNamespace(import_module=imported))
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
     assert runner.main(["--dataset", "fixture", "--until", "group", "--offline", "--no-split", "--embed-model", "embed-x",
+                        "--theme-purity-rule", "off",
                         "--label-model", "label-x", "--round0", "labelprop", "--bucket", "week",
                         "--provider", "anthropic"]) == 0
     assert calls[0][2] == {"raw_globs": ["fixture_raw.jsonl"], "window_days": 90}
@@ -390,7 +391,7 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
     assert calls[4][2] == {"model": "label-x", "provider": "anthropic", "offline": True}
     assert calls[5][0] == "unwrapathon.group.stage" and calls[5][2] == calls[4][2]
     timings = json.loads((dataset / "pipeline_timings.json").read_text(encoding="utf-8"))
-    assert timings["report"] is None and all(timings[s] >= 0 for s in runner.SINGLE_STAGES[:-1])
+    assert timings["report"] is None and all(timings[s] >= 0 for s in timings if s != "report")
 
 
 def test_report_runner_subprocess(dataset):
@@ -406,7 +407,7 @@ def test_partial_runner_preserves_timings_and_writes_report_once(dataset, monkey
     from unwrapathon.report import stage as report_stage
     runner = load_script("run_pipeline")
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
-    previous = {stage: float(i) for i, stage in enumerate(runner.SINGLE_STAGES, 1)}
+    previous = {stage: float(i) for i, stage in enumerate(artifact.Timings.model_fields, 1)}
     write_json_atomic(dataset / "pipeline_timings.json", previous)
     build = Mock(wraps=report_stage.build_run)
     write = Mock(wraps=report_stage.write_run)
@@ -436,7 +437,7 @@ def test_runner_ignores_invalid_prior_timings(dataset, monkeypatch, contents):
     assert runner.main(["--dataset", "fixture", "--from", "report", "--until", "report", "--offline"]) == 0
     timings = json.loads((dataset / "pipeline_timings.json").read_text(encoding="utf-8"))
     assert timings["report"] >= 0
-    assert all(timings[s] is None for s in runner.SINGLE_STAGES[:-1])
+    assert all(timings[s] is None for s in timings if s != "report")
 
 
 def test_serve_uses_loopback_and_explicit_run(monkeypatch):

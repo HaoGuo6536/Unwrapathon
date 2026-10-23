@@ -4,19 +4,22 @@ Unsuffixed embed/themes/label/group name pass 1. --from temporal runs the final
 temporal/label2/group2/report tail. --no-split uses the original single pass;
 suffix-2 names are aliases for their unsuffixed stage in that mode. Split params
 are hash-pinned; replacing them requires --split-params and --split-params-sha256.
+Purity follows the final label stage and rebuilds temporal + labels before groups.
+Use --from purity to resume a quota stop; unchanged label prompts reuse their cache.
 """
 
 import argparse
 import importlib
 import json
 import os
+from dataclasses import replace
 from time import perf_counter
 
 from unwrapathon import config
 
-SINGLE_STAGES = ("ingest", "embed", "themes", "temporal", "label", "group", "report")
+SINGLE_STAGES = ("ingest", "embed", "themes", "temporal", "label", "purity", "group", "report")
 STAGES = ("ingest", "embed", "themes", "label", "group", "split", "embed2", "themes2",
-          "temporal", "label2", "group2", "report")
+          "temporal", "label2", "purity", "group2", "report")
 
 
 def stage_range(first: str, last: str, *, no_split: bool = False) -> tuple[str, ...]:
@@ -32,10 +35,31 @@ def stage_range(first: str, last: str, *, no_split: bool = False) -> tuple[str, 
 def setup_environment(offline: bool) -> None:
     if offline:
         os.environ["HF_HUB_OFFLINE"] = "1"
+        os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 
 def run_one(stage: str, args, settings, *, timings=None):
     # No embed/themes import may precede setup_environment().
+    if stage == "purity":
+        if settings.theme_purity_rule == "off":
+            return {"status": "off"}
+        module = importlib.import_module("unwrapathon.themes.purity")
+        result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline)
+        if result["status"] == "quota_stop":
+            return result
+        # The ordinary stages own their contracts: recompute drift and counts, then
+        # reselect/reverify citations, using the existing content-addressed cache.
+        for name, kwargs in (("temporal", {"bucket": args.bucket}),
+                             ("label", {"model": args.label_model, "provider": args.provider,
+                                        "offline": args.offline})):
+            started = perf_counter()
+            if name == "temporal" and result.get("themes") and all(
+                    row.get("after") == 0 for row in result["themes"].values()):
+                module.empty_temporal(args.dataset, settings, args.bucket)
+            else:
+                importlib.import_module(f"unwrapathon.{name}.stage").run_stage(args.dataset, settings, **kwargs)
+            result.setdefault("downstream_seconds", {})[name] = perf_counter() - started
+        return result
     if stage == "split":
         from unwrapathon.ingest.split_stage import run_stage
         return run_stage(args.dataset, settings, params_path=args.split_params,
@@ -79,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split-params-sha256")
     parser.add_argument("--window-days", type=float)
     parser.add_argument("--label-model")
+    parser.add_argument("--purity-model", help="Gemini judge model (independent of --provider)")
+    parser.add_argument("--theme-purity-rule", choices=("off", "llm_judge"), default="llm_judge")
     parser.add_argument("--embed-model")
     parser.add_argument("--round0", choices=("umap_hdbscan", "labelprop"), default="umap_hdbscan")
     parser.add_argument("--bucket", choices=("day", "week"))
@@ -93,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     from unwrapathon.paths import processed_dir
     from unwrapathon.report.run_artifact import Timings
     directory = processed_dir(args.dataset)
-    settings = config.Settings()
+    settings = replace(config.Settings(), theme_purity_rule=args.theme_purity_rule)
     two_pass = not args.no_split
     restart = selected[0] in {"ingest", "embed"}
     # A pending manifest also means records.jsonl may already hold split rows.
@@ -143,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
         timings = Timings.model_validate_json(
             (directory / "pipeline_timings.json").read_text(encoding="utf-8")).model_dump()
     except (OSError, ValueError):
-        timings = dict.fromkeys(SINGLE_STAGES)
+        timings = dict.fromkeys(Timings.model_fields)
     pass_timings = {}
     split_enabled = True
     for stage in selected:
@@ -156,13 +182,20 @@ def main(argv: list[str] | None = None) -> int:
                 continue
         started = perf_counter()
         result = run_one(stage, args, settings, timings=timings.copy())
+        if stage == "purity" and result and result.get("status") == "quota_stop":
+            print("purity: quota stop; resume --from purity (membership not published)", flush=True)
+            return 2
         if stage == "split":
             split_enabled = result["enabled"]
         duration = perf_counter() - started
         pass_timings[stage] = duration
         base = stage.removesuffix("2")
-        if base in SINGLE_STAGES:
+        if base in Timings.model_fields:
             timings[base] = sum(t for s, t in pass_timings.items() if s.removesuffix("2") == base)
+        if stage == "purity" and result:
+            for name, seconds in result.get("downstream_seconds", {}).items():
+                pass_timings[f"purity_{name}"] = seconds
+                timings[name] = (timings.get(name) or 0) + seconds
         write_json_atomic(directory / "pipeline_timings.json", timings)
         write_json_atomic(directory / "pipeline_pass_timings.json", pass_timings)
         # Report's single build/write cannot include its own completed duration.

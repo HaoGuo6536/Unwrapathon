@@ -108,9 +108,9 @@ def do_split(data):
 def test_pass_names_and_ranges():
     runner = load_script("run_pipeline")
     assert runner.STAGES == ("ingest", "embed", "themes", "label", "group", "split", "embed2", "themes2",
-                             "temporal", "label2", "group2", "report")
+                             "temporal", "label2", "purity", "group2", "report")
     assert runner.stage_range("group", "themes2") == ("group", "split", "embed2", "themes2")
-    assert runner.stage_range("temporal", "report") == ("temporal", "label2", "group2", "report")
+    assert runner.stage_range("temporal", "report") == ("temporal", "label2", "purity", "group2", "report")
     assert runner.stage_range("themes2", "label2", no_split=True) == ("themes", "temporal", "label")
     with pytest.raises(ValueError):
         runner.stage_range("themes2", "themes")
@@ -153,7 +153,7 @@ def test_runner_default_sequence_and_cross_pass_resume(split_data, monkeypatch):
     calls.clear()
     write_json_atomic(split_data.directory / "split_stats.json", {"enabled": True})
     assert runner.main([*options, "--from", "themes2", "--until", "group2"]) == 0
-    assert calls == ["themes2", "temporal", "label2", "group2"]
+    assert calls == ["themes2", "temporal", "label2", "purity", "group2"]
 
 
 def test_runner_skips_second_clustering_after_group_fallback(split_data, monkeypatch):
@@ -168,7 +168,7 @@ def test_runner_skips_second_clustering_after_group_fallback(split_data, monkeyp
     monkeypatch.setattr(runner, "run_one", run)
     assert runner.main(["--dataset", "split_test", "--from", "split", "--offline",
                         "--split-params", str(split_data.path), "--split-params-sha256", split_data.pin]) == 0
-    assert calls == ["split", "temporal", "label2", "group2", "report"]
+    assert calls == ["split", "temporal", "label2", "purity", "group2", "report"]
 
 
 def test_snapshot_and_replay(split_data):
@@ -290,7 +290,7 @@ def test_pipeline_label_to_report_with_fake_client(split_data, monkeypatch):
 
     fake = Client()
     runner = load_script("run_pipeline")
-    settings = replace(Settings(), min_records=1)
+    settings = replace(Settings(), min_records=1, theme_purity_rule="off")
     monkeypatch.setattr(runner.config, "load_env", lambda: None)
     monkeypatch.setattr(embed, "Embedder", lambda **_: split_data.encoder)
     monkeypatch.setattr(themes, "cluster_round0", lambda emb, *a, **kw: (emb[:, 0] < emb[:, 1]).astype(int))
@@ -311,7 +311,8 @@ def test_pipeline_label_to_report_with_fake_client(split_data, monkeypatch):
             return do_split(split_data)
         return original(stage, args, settings, **kwargs)
     monkeypatch.setattr(runner, "run_one", with_fake)
-    assert runner.main(["--dataset", "split_test", "--from", "label", "--embed-model", "toy",
+    assert runner.main(["--dataset", "split_test", "--from", "label", "--embed-model", "toy", "--offline",
+                        "--theme-purity-rule", "off",
                         "--split-params", str(split_data.path), "--split-params-sha256", split_data.pin]) == 0
     assert seen == list(runner.stage_range("label", "report"))
     assert fake.calls  # Actual SDK parsing, label retries, group and report stages ran.
@@ -388,7 +389,7 @@ def test_split_dataset_refuses_pass1_and_no_split_resumes(split_data, monkeypatc
     assert (split_data.directory / "split_stats.json").read_bytes() == stats
     # Final-pass names still work on the split dataset.
     assert runner.main(["--dataset", "split_test", "--from", "label2", "--until", "report", *pinned]) == 0
-    assert calls == ["label2", "group2", "report"] and temporal.exists()
+    assert calls == ["label2", "purity", "group2", "report"] and temporal.exists()
     # An explicit restart is the way back to a single pass, and drops the old snapshot.
     calls.clear()
     assert runner.main(["--dataset", "split_test", "--no-split", "--from", "embed", "--until", "themes"]) == 0
@@ -405,7 +406,7 @@ def test_split_slice_without_params_runs_the_single_pass_tail(split_data, monkey
     monkeypatch.setattr(runner, "run_one", lambda stage, *a, **kw: calls.append(stage))
     missing = ["--split-params", str(tmp_path / "missing.json")]
     assert runner.main(["--dataset", "split_test", "--from", "split", *missing]) == 0
-    assert calls == ["temporal", "label", "group", "report"]
+    assert calls == ["temporal", "label", "purity", "group", "report"]
     assert not json.loads((split_data.directory / "split_stats.json").read_text())["enabled"]
     calls.clear()
     assert runner.main(["--dataset", "split_test", "--from", "split", "--until", "split", *missing]) == 0
