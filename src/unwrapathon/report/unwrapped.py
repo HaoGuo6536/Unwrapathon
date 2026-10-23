@@ -259,6 +259,12 @@ def cut_quote(text: str) -> str | None:
         if endings:
             text = text[:endings[-1]]
         else:
+            start = 0
+            for ending in re.finditer(r"[.!?](?=\s|$)", text):
+                sentence = text[start:ending.end()].strip()
+                if 25 <= len(sentence) <= 200 and len(match_normalise(sentence)) >= 25:
+                    return sentence
+                start = ending.end()
             boundaries = [i for i in range(25, min(len(text), 201))
                           if text[i].isspace() or (not text[i - 1].isalnum() and not text[i].isalnum())]
             if not boundaries:
@@ -271,6 +277,10 @@ def _label(citations):
     return ThemeLabel(label="Stored review evidence", summary="", citations=citations, confidence=0.0)
 
 
+def _substantive(quote):
+    return sum(any(char.isalpha() for char in word) for word in quote.split()) >= 6
+
+
 def _passing(topic, records, scope, spans):
     failed = {(f.record_id, f.quote) for f in topic.verification.failures}
     for citation in topic.label.citations:
@@ -279,25 +289,48 @@ def _passing(topic, records, scope, spans):
                 or (rid, citation.quote) in failed):
             continue
         quote = cut_quote(citation.quote)
-        if quote:
+        if quote and _substantive(quote):
             candidate = Citation(record_id=rid, quote=quote)
             if verify(_label([candidate]), scope, {rid: records[rid].content_raw}, member_spans=spans).passed:
                 yield candidate
 
 
+def _claim_centroid(topic, records, embeddings, spans):
+    """One vote per cited member block, independent of card scope and vector length."""
+    centroid = np.asarray(topic.centroid, dtype=float)
+    failed = {(f.record_id, f.quote) for f in topic.verification.failures}
+    members = set(topic.member_block_ids)
+    vectors = {}
+    for citation in topic.label.citations:
+        rid = citation.record_id
+        if rid not in records or (rid, citation.quote) in failed:
+            continue
+        if not verify(_label([citation]), topic.member_record_ids,
+                      {rid: records[rid].content_raw}, member_spans=spans).passed:
+            continue
+        for block in records[rid].blocks:
+            vector = embeddings.get(block.block_id)
+            span = block_raw_span(records[rid], block) if block.block_id in members else None
+            if (span is None or match_normalise(citation.quote).strip() not in match_normalise(span)
+                    or vector is None or vector.shape != centroid.shape
+                    or not np.isfinite(vector).all() or not np.linalg.norm(vector)):
+                continue
+            vectors[block.block_id] = vector / np.linalg.norm(vector)
+    if len(vectors) >= 2:
+        claim = np.mean([vectors[bid] for bid in sorted(vectors)], axis=0)
+        if np.linalg.norm(claim):
+            return claim, "citation_centroid"
+    return centroid, "topic_centroid"
+
+
 def _quotes(topic, records, scope, embeddings, *, longest=False):
     spans = build_member_spans(topic, records)
-    if longest:
-        candidates = [Citation(record_id=rid, quote=quote) for rid in sorted(scope)
-                      for span in sorted(spans.get(rid, []), key=lambda s: (-len(s), s))
-                      if (quote := cut_quote(span))]
-        return candidates[:1], spans
-    selected = list(_passing(topic, records, scope, spans))
+    centroid, rank = _claim_centroid(topic, records, embeddings, spans)
+    selected = [] if longest else list(_passing(topic, records, scope, spans))
     selected = list({c.record_id: c for c in reversed(selected)}.values())[::-1][:3]
     seen = {c.record_id for c in selected}
     if len(selected) == 3:
-        return selected, spans
-    centroid = np.asarray(topic.centroid, dtype=float)
+        return selected, spans, rank
     norm = np.linalg.norm(centroid)
     members = set(topic.member_block_ids)
     ranked = []
@@ -307,30 +340,40 @@ def _quotes(topic, records, scope, embeddings, *, longest=False):
         record = records[rid]
         for block in record.blocks:
             vector = embeddings.get(block.block_id)
-            if (block.block_id not in members or vector is None or not norm
-                    or vector.shape != centroid.shape or not np.linalg.norm(vector)):
+            if block.block_id not in members:
+                continue
+            can_rank = (vector is not None and norm and vector.shape == centroid.shape
+                        and np.isfinite(vector).all() and np.linalg.norm(vector))
+            if not can_rank and not longest:
                 continue
             span = block_raw_span(record, block)
             quote = cut_quote(span) if span else None
-            if quote:
-                score = float(vector @ centroid / (np.linalg.norm(vector) * norm))
+            if quote and _substantive(quote):
+                score = float(vector @ centroid / (np.linalg.norm(vector) * norm)) if can_rank else -2.0
                 ranked.append((-score, block.block_id, Citation(record_id=rid, quote=quote)))
     for _, _, citation in sorted(ranked, key=lambda row: (row[0], row[1])):
         if citation.record_id not in seen:
             selected.append(citation)
             seen.add(citation.record_id)
-        if len(selected) == 3:
+        if len(selected) == (1 if longest else 3):
             break
-    return selected, spans
+    return selected, spans, rank
 
 
 def _card(cid, title, rule, window, scope, numbers, records, *, parameters=None,
           topic=None, embeddings=None, withheld=None, longest=False, quotes=None, spans=None,
           quote_topics=None):
     scope = set(scope)
+    parameters = dict(parameters or {})
     if quotes is None:
-        quotes, spans = (_quotes(topic, records, scope, embeddings or {}, longest=longest)
-                         if topic and not withheld else ([], {}))
+        if topic and not withheld:
+            quotes, spans, parameters["quote_rank"] = _quotes(
+                topic, records, scope, embeddings or {}, longest=longest)
+        else:
+            quotes, spans = [], {}
+    if cid != "C8":
+        parameters["quote_min_words"] = 6
+        quotes = [c for c in quotes if _substantive(c.quote)]
     result = verify(_label(quotes), scope, {rid: r.content_raw for rid, r in records.items()},
                     member_spans=spans or {})
     if not withheld and result.passed == 0 and cid != "C1":

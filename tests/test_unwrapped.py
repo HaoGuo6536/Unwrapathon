@@ -441,3 +441,223 @@ def test_card_note_validates_ransom_answer_lazily(tmp_path):
     data = card(build_unwrapped(directory), "C8").model_dump()
     with pytest.raises(ValidationError):
         Card.model_validate({**data, "note": {"fragments": [{"quote": "not an answer"}]}})
+
+
+def test_quote_cut_skips_overlong_first_sentence_instead_of_lose_a_lot_of():
+    first = "All the upgrades feel worthless and you lose a lot of " * 5 + "progress."
+    later = "The difficulty modifiers make every attempt feel much harder."
+    text = first + " Too short. " + later + " Another complete sentence fits here too."
+    assert len(first) > 200
+    assert cut_quote(text) == later
+    assert cut_quote(text) in text
+
+
+def test_quote_cut_keeps_last_prefix_sentence_before_later_sentences():
+    prefix = "The combat feels repetitive after a while. The quests take too many attempts."
+    assert cut_quote(prefix + " " + "word " * 60 + ". A later sentence also fits here.") == prefix
+
+
+def quote_fixture(tmp_path):
+    _, records, theme = make_dataset(tmp_path, count=8)
+    by_id = {r.record_id: r for r in records}
+    theme.label = ThemeLabel(label="Playback", summary="", confidence=0, citations=[
+        Citation(record_id=r.record_id, quote=r.content_raw) for r in records[:2]])
+    theme.verification = verify(theme.label, theme.member_record_ids,
+                                {rid: r.content_raw for rid, r in by_id.items()})
+    embeddings = {r.blocks[0].block_id: np.array([0., 1.]) for r in records}
+    embeddings[records[0].blocks[0].block_id] = np.array([10., 0.])
+    embeddings[records[1].blocks[0].block_id] = np.array([0., 2.])
+    return records, by_id, theme, embeddings
+
+
+def test_claim_centroid_uses_unique_normalised_cited_member_blocks(tmp_path):
+    from unwrapathon.report.unwrapped import _claim_centroid
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    # Duplicate citations do not give a block more votes; noncited blocks do not vote.
+    theme.label.citations.append(theme.label.citations[0])
+    centroid, rank = _claim_centroid(theme, by_id, embeddings, build_member_spans(theme, by_id))
+    assert rank == "citation_centroid"
+    np.testing.assert_allclose(centroid, [0.5, 0.5])
+    # Quote matching uses the verifier's whitespace/curly-quote normalisation.
+    theme.label.citations[1].quote = theme.label.citations[1].quote.replace(" ", "\n")
+    again, _ = _claim_centroid(theme, by_id, embeddings, build_member_spans(theme, by_id))
+    np.testing.assert_array_equal(centroid, again)
+    theme.member_block_ids.remove(records[1].blocks[0].block_id)
+    centroid, rank = _claim_centroid(theme, by_id, embeddings, build_member_spans(theme, by_id))
+    assert rank == "topic_centroid"
+    np.testing.assert_array_equal(centroid, theme.centroid)
+
+
+@pytest.mark.parametrize("bad", [None, np.array([0., 0.]), np.array([1., 0., 0.])])
+def test_claim_centroid_falls_back_with_fewer_than_two_embedded_blocks(tmp_path, bad):
+    from unwrapathon.report.unwrapped import _claim_centroid
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    embeddings[records[1].blocks[0].block_id] = bad
+    centroid, rank = _claim_centroid(theme, by_id, embeddings, build_member_spans(theme, by_id))
+    assert rank == "topic_centroid"
+    np.testing.assert_array_equal(centroid, theme.centroid)
+
+
+def test_fill_quotes_follow_claim_not_topic_and_keep_citations_first(tmp_path):
+    from unwrapathon.report.unwrapped import _card
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    # Cited blocks point north, but the topic centre and an unrelated filler point east.
+    for r in records[:2]:
+        embeddings[r.blocks[0].block_id] = np.array([0., 3.])
+    embeddings[records[2].blocks[0].block_id] = np.array([1., 0.])
+    c = _card("C2", "Claim", "fixture", observed_window(by_id), set(by_id), {}, by_id,
+              topic=theme, embeddings=embeddings)
+    assert c.parameters["quote_rank"] == "citation_centroid"
+    assert [q.record_id for q in c.quotes] == [r.record_id for r in records[:2]] + [records[3].record_id]
+    assert c.verification.verdict == Verdict.VERIFIED
+    # Stable ties and input iteration order; no repeated records or padding.
+    again = _card("C2", "Claim", "fixture", observed_window(by_id), set(by_id), {},
+                  dict(reversed(list(by_id.items()))), topic=theme,
+                  embeddings=dict(reversed(list(embeddings.items()))))
+    assert c.model_dump_json() == again.model_dump_json()
+    embeddings.pop(records[1].blocks[0].block_id)
+    fallback = _card("C2", "Claim", "fixture", observed_window(by_id), set(by_id), {}, by_id,
+                     topic=theme, embeddings=embeddings)
+    assert fallback.parameters["quote_rank"] == "topic_centroid"
+    assert fallback.quotes[-1].record_id == records[2].record_id
+
+
+@pytest.mark.parametrize("cid", ["C1", "C2", "C3", "C4", "C5", "C6", "C7"])
+def test_all_ordinary_cards_require_six_letter_containing_words(tmp_path, cid):
+    from unwrapathon.report.unwrapped import _card
+
+    _, records, theme = make_dataset(tmp_path, count=8)
+    texts = ["I highly recommend this game.", "one two three four five 123 456 !!!",
+             "one two three four five six."]
+    for record, text in zip(records, texts):
+        record.content = record.content_raw = text
+        record.blocks[0].text = text
+        record.blocks[0].char_end = len(text)
+    by_id = {r.record_id: r for r in records}
+    quotes = [Citation(record_id=r.record_id, quote=r.content_raw) for r in records[:3]]
+    c = _card(cid, "Claim", "fixture", observed_window(by_id), set(by_id), {}, by_id,
+              quotes=quotes, spans=build_member_spans(theme, by_id),
+              quote_topics={q.record_id: theme.theme_id for q in quotes})
+    assert c.quotes == quotes[2:]
+    assert c.verification.verdict == Verdict.PARTIAL
+    assert c.parameters["quote_min_words"] == 6
+
+
+def test_generic_citations_and_fill_quotes_are_both_skipped(tmp_path):
+    from unwrapathon.report.unwrapped import _quotes
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    for r in records[:3]:
+        r.content = r.content_raw = "I highly recommend this game."
+        r.blocks[0].text = r.content
+        r.blocks[0].char_end = len(r.content)
+    theme.label.citations = [Citation(record_id=r.record_id, quote=r.content_raw) for r in records[:2]]
+    quotes, _, _ = _quotes(theme, by_id, set(by_id), embeddings)
+    assert len(quotes) == 3
+    assert not {r.record_id for r in records[:3]} & {q.record_id for q in quotes}
+    # A single usable record stays PARTIAL rather than duplicating/padding.
+    quotes, spans, _ = _quotes(theme, by_id, {records[0].record_id, records[3].record_id}, embeddings)
+    assert len(quotes) == 1
+    assert verify(ThemeLabel(label="Claim", summary="", confidence=0, citations=quotes),
+                  by_id, {rid: r.content_raw for rid, r in by_id.items()}, member_spans=spans).verdict == Verdict.PARTIAL
+
+
+@pytest.mark.parametrize("cid", ["C5", "C6"])
+def test_single_review_uses_claim_nearest_member_block_not_longest(tmp_path, cid):
+    from unwrapathon.report.unwrapped import _card
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    target = records[4]
+    long = "Unrelated combat details take a very long time to explain. " * 3
+    short = "Playback keeps stopping whenever I try another screen."
+    target.content = target.content_raw = long + short
+    target.blocks = [Block(block_id=f"{target.record_id}:{i}", record_id=target.record_id,
+                           ordinal=i, char_start=start, char_end=end, text=text)
+                     for i, start, end, text in [(0, 0, len(long), long),
+                                                  (1, len(long), len(target.content), short)]]
+    theme.member_block_ids.append(target.blocks[1].block_id)
+    for r in records[:2]:
+        embeddings[r.blocks[0].block_id] = np.array([0., 1.])
+    embeddings[target.blocks[0].block_id] = np.array([1., 0.])
+    embeddings[target.blocks[1].block_id] = np.array([0., 1.])
+    c = _card(cid, "Claim", "fixture", observed_window(by_id), {target.record_id}, {}, by_id,
+              topic=theme, embeddings=embeddings, longest=True)
+    assert c.quotes == [Citation(record_id=target.record_id, quote=short)]
+    assert c.parameters["quote_rank"] == "citation_centroid"
+    assert c.verification.verdict == Verdict.PARTIAL
+
+
+def split_blocks(record, parts):
+    record.content = record.content_raw = "".join(parts)
+    starts = [sum(len(p) for p in parts[:i]) for i in range(len(parts))]
+    record.blocks = [Block(block_id=f"{record.record_id}:{i}", record_id=record.record_id, ordinal=i,
+                           char_start=s, char_end=s + len(p), text=p)
+                     for i, (s, p) in enumerate(zip(starts, parts))]
+
+
+def test_quote_cut_skips_a_sentence_that_shrinks_below_the_floor():
+    text = "x" * 205 + ". Good   game   and   fun   ok. This later sentence is long enough to count here."
+    assert cut_quote(text) == "This later sentence is long enough to count here."
+
+
+def test_claim_centroid_votes_only_cited_member_blocks_of_verifiable_citations(tmp_path):
+    from unwrapathon.report.unwrapped import _claim_centroid
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    cited = records[0]
+    quote = "Playback keeps stopping on every single song."
+    # Block 1 repeats the quote but is not a member; block 2 is a member without the quote.
+    split_blocks(cited, [quote, " " + quote, " Ads interrupt me between my tracks."])
+    theme.member_block_ids += [cited.blocks[2].block_id]
+    theme.label = ThemeLabel(label="Playback", summary="", confidence=0, citations=[
+        Citation(record_id=cited.record_id, quote=quote),
+        Citation(record_id=records[1].record_id, quote=records[1].content_raw)])
+    raw = {rid: r.content_raw for rid, r in by_id.items()}
+    spans = build_member_spans(theme, by_id)
+    theme.verification = verify(theme.label, theme.member_record_ids, raw, member_spans=spans)
+    assert theme.verification.verdict != Verdict.REJECTED and not theme.verification.failures
+    # A citation that no longer verifies (under 25 characters) but is not in the stored failures.
+    theme.label.citations.append(Citation(record_id=records[2].record_id, quote="Review 2: playback"))
+    embeddings[cited.blocks[0].block_id] = np.array([0., 1.])
+    for block_id in (cited.blocks[1].block_id, cited.blocks[2].block_id, records[2].blocks[0].block_id):
+        embeddings[block_id] = np.array([1., 0.])
+    centroid, rank = _claim_centroid(theme, by_id, embeddings, spans)
+    assert rank == "citation_centroid"
+    np.testing.assert_allclose(centroid, [0., 1.])
+
+
+@pytest.mark.parametrize("cid", ["C5", "C6"])
+def test_single_review_cards_skip_citations_and_rank_unembedded_blocks_last(tmp_path, cid):
+    from unwrapathon.report.unwrapped import _card
+
+    records, by_id, theme, embeddings = quote_fixture(tmp_path)
+    target = records[0]
+    first = "Playback keeps stopping whenever I open another screen."
+    second = "The queue forgets my songs every time I restart it."
+    split_blocks(target, [first + " ", second])
+    theme.member_block_ids.append(target.blocks[1].block_id)
+    theme.label.citations[0] = Citation(record_id=target.record_id, quote=first)
+    theme.verification = verify(theme.label, theme.member_record_ids,
+                                {rid: r.content_raw for rid, r in by_id.items()},
+                                member_spans=build_member_spans(theme, by_id))
+    # The cited first block has no embedding: it must rank after every rankable block.
+    embeddings.pop(target.blocks[0].block_id)
+    embeddings[target.blocks[1].block_id] = np.array([0., 1.])
+    c = _card(cid, "Claim", "fixture", observed_window(by_id), {target.record_id}, {}, by_id,
+              topic=theme, embeddings=embeddings, longest=True)
+    assert c.quotes == [Citation(record_id=target.record_id, quote=second)]
+
+
+def test_note_card_has_no_word_minimum(tmp_path):
+    from unwrapathon.report.unwrapped import _card
+
+    _, records, _ = make_dataset(tmp_path, count=8)
+    by_id = {r.record_id: r for r in records}
+    c = _card("C8", "A note from your users", "fixture", observed_window(by_id), [], {}, by_id,
+              parameters={"question": "q"}, withheld="Filled at serve time")
+    assert "quote_min_words" not in c.parameters
+    assert "quote_min_words" in _card("C1", "Numbers", "fixture", observed_window(by_id), set(by_id),
+                                      {}, by_id).parameters
