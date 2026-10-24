@@ -27,7 +27,7 @@ function readRoute() {
   }
   return { path: '/not-found' }
 }
-const brand = <a href="#/unwrapped" className="brand"><BrandMark /><span>Unwrapathon</span></a>
+const brand = <a href="#/unwrapped" className="brand"><BrandMark /><span>Unspooled</span></a>
 export default function Shell() {
   const mode = useResource(detectHub)
   useEffect(() => () => configureDataset(null), [])
