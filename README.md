@@ -60,7 +60,7 @@ Commands below are for Git Bash on Windows, from the repository root.
    error at start without it (`--offline` runs, which replay cached data, are exempt), and
    embedding never falls back to a local model.
 4. **Embedding model.** New builds use OpenAI `text-embedding-3-small`, 384 dimensions,
-   with up to four requests of 256 texts in flight. Cached vectors replay locally;
+   with up to sixteen requests of 256 texts in flight. Cached vectors replay locally;
    `--offline` refuses uncached API embeddings. Model changes require rebuilding
    derived themes; old BGE snapshots keep using their recorded model for questions.
    To explicitly run the local encoder, pass `--embed-model BAAI/bge-small-en-v1.5`

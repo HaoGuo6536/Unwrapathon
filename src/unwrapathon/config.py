@@ -58,6 +58,9 @@ class Settings:
     theme_purity_reask_percent: float = 0.0
     theme_purity_seed: int = 42
     theme_purity_min_interval: float = 0.0  # Shared request-start spacing; 0 adds no delay.
+    # Judge batches are independent: a typical build (about 50) sends them in one round. Still
+    # bounded, so the hub's answer cap overshoot and the request burst stay limited.
+    theme_purity_concurrency: int | None = 64
     # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
     # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {
