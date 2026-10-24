@@ -36,6 +36,39 @@ Full design: [`PLANNING/specs/SPEC-001-attributable-theme-tracker.md`](PLANNING/
 Implementation plans: [`PLANNING/index.md`](PLANNING/index.md).
 Agent and contributor rules: [`AGENTS.md`](AGENTS.md).
 
+## Set up
+
+Commands below are for Git Bash on Windows, from the repository root.
+
+1. **Python 3.13** (pinned in `.python-version`). Some tests pin `ast.dump` output and the
+   verifier's import set, which only match 3.13.
+
+       py -3.13 -m venv .venv
+       .venv/Scripts/python -m pip install -e ".[dev]"
+
+   Add `,ui-fallback` inside the brackets for the Streamlit fallback.
+2. **Node 20.19+ or 22.12+** (tested with 24.14.1; `web/.nvmrc` says 24). Vite, rolldown and
+   oxlint need it. On older Node, npm only warns and skips their native binaries, so tests,
+   lint and build then crash on startup.
+
+       npm ci --prefix web
+
+3. **Secrets.** Copy `.env.example` to `.env` (the dot matters: only `.env` is gitignored) and
+   fill in `GEMINI_API_KEY` and `AUTHOR_HASH_SALT`. Fresh live builds need both.
+4. **Embedding model.** Download `BAAI/bge-small-en-v1.5` (about 400 MB) into the Hugging
+   Face cache once. Tests marked `slow` run offline and fail without it; after this, set
+   `HF_HUB_OFFLINE=1` in `.env` for offline demos.
+
+       .venv/Scripts/python -c "from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-small-en-v1.5')"
+
+5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. A fresh clone skips
+   tests that need local datasets, trained gate artifacts, Streamlit or `RUN_LIVE_TESTS=1`.
+   `tests/test_knn.py` (chunk 37) and the panel pin in `tests/test_drift_rule.py` compare
+   exact float32 values from the owner's CPU and can fail by about 1 ulp on other CPUs.
+
+There is no processed data in a fresh clone: build a dataset (below) before the UI has
+anything to show, or use the fixture run in [`web/README.md`](web/README.md).
+
 ## Run any game or app
 
     .venv/Scripts/python scripts/hub.py
