@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import type { UnwrappedCardData, UnwrappedData } from '../api/types'
-import { CardVisual, ClockBackdrop } from './CardVisual'
+import { CardVisual } from './CardVisual'
 import type { LegendItem } from './CardVisual'
 import { CountUp } from './CountUp'
 import { QuoteList } from './QuoteList'
@@ -62,7 +62,6 @@ export const UnwrappedCard = memo(function UnwrappedCard({ card, window, flip = 
   const headline = key && key in card.numbers && names[key] ? card.numbers[key] : undefined
   const times = card.card_id === 'C4' ? lift(card) : null
   return <article className={`unwrapped-card${muted ? ' is-muted' : ''}${flip ? ' is-flipped' : ''}`} data-card-id={card.card_id} data-verdict={card.verification.verdict}>
-    {card.card_id === 'C6' && !muted && <ClockBackdrop play={play} />}
     {!card.withheld && <div className="card-heading"><VerdictBadge verdict={card.verification.verdict} /></div>}
     <h2>{cardTitle(card, window)}</h2>
     {card.withheld ? <p className="withheld-reason">{withheldText(card)}</p> : <>
@@ -79,7 +78,7 @@ export const UnwrappedCard = memo(function UnwrappedCard({ card, window, flip = 
         </>}
       </div>
       {!muted && <CardVisual card={card} window={window} legend={legendFor(card)} play={play} active={active} />}
-      {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} showTopics={false} />
+      {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} showTopics={false} presentation="box" play={play} active={active} />
         : <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 1) }} verification={card.verification} />}
       {card.topic_id && <p className="related"><a className="related-link" title={card.topic_label ?? card.topic_id} href={evidenceHref(card.topic_id, card.topic_id.startsWith('grp_') ? [] : [card.topic_id])}>
         See the evidence<span className="sr-only">: {shortLabel(card.topic_label ?? card.topic_id)}</span></a></p>}
