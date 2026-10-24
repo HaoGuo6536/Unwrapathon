@@ -274,6 +274,30 @@ def test_group_label_retry_cache_and_union_verification(group_inputs, monkeypatc
     assert all(a.cache_hit and a.api_calls == 0 for a in second.label_attempts)
 
 
+@pytest.mark.parametrize("concurrency", [None, 1, 3])
+def test_group_labels_overlap_within_limit_and_preserve_order(group_inputs, concurrency):
+    _, themes, records = group_inputs
+    groups = [ThemeGroup(group_id=f"parallel-{i}", theme_ids=[themes[0].theme_id, themes[1].theme_id])
+              for i in range(7)]
+    active = peak = 0
+
+    class Concurrent(Fake):
+        async def generate(self, **kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            await asyncio.sleep(0.001)
+            active -= 1
+            return gemini(themes[0].label.model_dump())
+
+    result = asyncio.run(label_run.label_groups(
+        groups, themes, records, Settings(label_concurrency=concurrency),
+        client=Concurrent(), no_label_cache=True))
+    assert peak == (concurrency or len(groups))
+    assert [group.group_id for group in result] == [group.group_id for group in groups]
+    assert all(group.verification.verdict is Verdict.VERIFIED for group in result)
+
+
 def test_group_prompt_excludes_failed_unchecked_and_uncited_text(group_inputs):
     _, themes, records = group_inputs
     prompt = build_group_prompt("group", themes[:2], records)

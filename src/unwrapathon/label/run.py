@@ -47,7 +47,7 @@ async def label_themes(
     model = resolve_model(settings, provider, model)
     if limit is not None and limit < 0:
         raise ValueError("limit must be nonnegative")
-    if settings.label_concurrency < 1:
+    if settings.label_concurrency is not None and settings.label_concurrency < 1:
         raise ValueError("label_concurrency must be positive")
     root = processed_dir(dataset)
     themes = read_jsonl(root / "themes.jsonl", Theme)
@@ -76,7 +76,7 @@ async def label_themes(
     parent_ids = {theme.theme_id for theme in parents}
     children = sorted((theme for theme in themes if theme.parent_theme_id in parent_ids),
                       key=lambda theme: theme.theme_id)
-    semaphore = asyncio.Semaphore(settings.label_concurrency)
+    semaphore = asyncio.Semaphore(settings.label_concurrency or max(1, len(parents), len(children)))
     finals: dict[str, ThemeLabel | None] = {}
     owned_client = False
 
@@ -164,8 +164,7 @@ async def label_themes(
         for phase in (parents, children):
             if not phase:
                 continue
-            output.extend(await one_theme(phase[0]))  # Warm the provider's static prefix before fan-out.
-            groups = await asyncio.gather(*(one_theme(theme) for theme in phase[1:]))
+            groups = await asyncio.gather(*(one_theme(theme) for theme in phase))
             for group in groups:
                 output.extend(group)
     finally:
@@ -184,7 +183,7 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
     """Label multi-member groups; singleton labels/verdicts are reused without a call.
 
     LabelAttempt.theme_id holds the group ID in this stage's separate history.
-    Requests are sequential to avoid multiplying the free-tier concurrency budget.
+    Requests share the theme-label concurrency limit.
     """
     from unwrapathon.themes.groups import union_theme
 
@@ -192,15 +191,19 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
     model = resolve_model(settings, provider, model)
     by_id = {theme.theme_id: theme for theme in themes}
     raw = {rid: record.content_raw for rid, record in records.items()}
-    output, owned = [], False
-    try:
-        for group in groups:
+    if settings.label_concurrency is not None and settings.label_concurrency < 1:
+        raise ValueError("label_concurrency must be positive")
+    semaphore = asyncio.Semaphore(settings.label_concurrency or max(1, len(groups)))
+    owned = False
+
+    async def one_group(group):
+        nonlocal client, owned
+        async with semaphore:
             group = group.model_copy(deep=True)
             if len(group.theme_ids) == 1:
                 member = by_id[group.theme_ids[0]]
                 group.label, group.verification = member.label, member.verification
-                output.append(group)
-                continue
+                return group
             union = union_theme(group, by_id)
             member_spans = build_member_spans(union, records)
             original = build_group_prompt(group.group_id, [by_id[tid] for tid in group.theme_ids], records)
@@ -255,7 +258,10 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
                               "copied exactly from distinct listed records.")
                 prompt = (original + "\nVerification failures:\n" + json.dumps(failures, ensure_ascii=False)
                           + "\n" + verification.explanation + "\n" + correction)
-            output.append(group)
+            return group
+
+    try:
+        return await asyncio.gather(*(one_group(group) for group in groups))
     finally:
         if owned:
             if provider == "gemini":
@@ -263,4 +269,3 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
                 client.close()
             else:
                 await client.close()
-    return output
