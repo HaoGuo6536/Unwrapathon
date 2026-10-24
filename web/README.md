@@ -116,8 +116,9 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   fetched from theme detail when list endpoints omit attempts. No evidence is
   truncated or filtered out of the display.
 - Quotes resolve original source_uri through /records/:id. HTTP(S) links open
-  in a new tab with noopener noreferrer. The original review text and date are expanded
-  by default and can be collapsed with Hide record. Retrieval errors remain visible and
+  in a new tab with noopener noreferrer. The original review text and date start collapsed
+  under each quote (Show record) on Topics, Emerging and theme pages; the Unwrapped deck
+  shows them open. Retrieval errors remain visible and
   failed requests can be retried.
   In the deck, the divider and excerpt sit directly below the headline content; the
   original review scrolls in its own bounded panel. Long text never expands the card
