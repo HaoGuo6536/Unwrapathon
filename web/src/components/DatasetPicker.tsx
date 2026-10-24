@@ -8,6 +8,6 @@ export function DatasetPicker({ datasets, selected }: { datasets: Dataset[]; sel
       {!selected && <option value="" disabled>{datasets.length ? 'Choose a dataset' : 'No built datasets'}</option>}
       {datasets.map((row) => <option key={row.slug} value={row.slug}>{row.title} · {row.source_type === 'steam' ? 'Steam' : row.source_type === 'app_store' ? 'Google Play' : row.source_type} · {row.records?.toLocaleString('en-US') ?? 'unknown'} records</option>)}
     </select>
-    <a href="#/build">Add a game or app</a>
+    <a className="add-link" href="#/build">Add a game or app</a>
   </div>
 }

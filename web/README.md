@@ -22,7 +22,7 @@ API_TARGET=http://127.0.0.1:8001 npm run dev; override the UI port with
 npm run dev -- --port 5174. The server is loopback-only and strict about its port.
 
 In single-dataset mode the header uses only meta.dataset from the served run. Older APIs
-without that field show "dataset unknown" and disclose it in the footer.
+without that field show "dataset unknown" in the header.
 
 ## Hub mode
 
@@ -60,42 +60,64 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
 
 - Hash routes: #/unwrapped (default), #/topics, #/emerging, #/themes/:id,
   #/topics/:id and #/records/:id. The nav is Unwrapped · Topics · Emerging.
-- /unwrapped is a direct artifact response. Only a 404 opens Topics and adds
-  "unwrapped unavailable: showing Topics" to the footer. Other errors offer retry.
-  Artifact fallbacks are also retained in the footer.
-- The story deck shows one full-width card at a time. Focus it to use arrow
-  keys, swipe horizontally, or use Back/Next and numbered progress dots. No
-  autoplay or animation completion is needed; reduced-motion disables animation.
-  Cards name the actual window, show their stored numbers and up to three quotes,
-  link to topic/theme evidence, and disclose rule/parameters. Withheld cards show
-  only the reason and computation, never a candidate claim; C4 reads
-  "Nothing broke this window". C8 uses the same ransom-note renderer as questions.
-- /topics 404 alone triggers the ranked /themes fallback, disclosed in the footer.
+- /unwrapped is a direct artifact response. Only a 404 opens Topics, which then says
+  "No Unwrapped recap for this dataset, so here are its topics." Other errors offer retry.
+  Pipeline fallbacks (meta.fallbacks, unwrapped.json fallbacks) are not displayed.
+- The story deck shows one card at a time as a full-bleed colour band under a
+  segmented progress bar, with the data's real window named once above it (so card
+  titles drop their repeated "from … to …"). Focus the deck to use arrow keys, swipe
+  horizontally, or use Back/Next and the progress segments; Back/Next stick to the
+  bottom of the screen while the deck is in view. No autoplay, and no animation has to
+  finish before content is usable. Each card shows its headline number, a legend that
+  labels its visual (for example "83.8% positive"), two quotes and one link to its
+  topic's evidence. Rule, parameters and raw numbers are not shown. Withheld cards make
+  no claim and show one plain line ("Not enough evidence for this card in this
+  window."); C4 reads "Nothing broke this window". C8 uses the same ransom-note renderer
+  as questions, in the card's right half.
+- Each card acts out its number (src/components/CardVisual.tsx): C1's reviews rain
+  into a grid sorted positive → neutral → negative; C2 and C3 grow the polarity as two
+  blocks and light up the one about the topic; C5's helpful votes drop onto one tower;
+  C4's bad period slams past the usual negative share; C6 fills one square per day
+  (or week) of play; C7 draws the topic's rise; C8's fragments stamp in. The tile
+  cards use one instanced three.js mesh (src/three/tiles.ts, cardLayouts.ts), loaded
+  on demand, playing once in view and rendering nothing after they settle. Headline
+  numbers count up once in view. Reduced motion, test DOMs and browsers without
+  WebGL get the final state: the card's text carries every number either way.
+- A scroll-flight divider sits above the question box (src/three/logoFlight.ts): the
+  3D Unwrapathon mark (an original speech-bubble ring peeling into a ribbon,
+  src/brand/markShape.ts) flies along the strip as the page scrolls, rolling and
+  leaving wireframe copies built from the model's real edges that draw in tail to tip.
+  The picture depends only on scroll progress and renders only when that changes;
+  reduced motion shows the finished trail; without WebGL the strip is blank spacing.
+  Rebuilt from the Hedron³ site's loadLogoFlight() as its author described it.
+- /topics 404 alone triggers the ranked /themes fallback, with an inline notice.
   Other failures remain visible with retry. The future Topic shape follows
   PLAN-012 change 7; all lists retain server order. Topic members mount only
   after their disclosure has been opened.
 - VERIFIED quotes get the checkmark. PARTIAL quotes are matched to failures on
-  both record_id and quote, with neutral passed marks followed by every failure.
+  both record_id and quote, with neutral passed marks followed by every failure,
+  each with its verifier code (no plain-language gloss).
   REJECTED, unchecked and unlabelled cards stay greyed, including last-attempt errors
   fetched from theme detail when list endpoints omit attempts. No evidence is
   truncated or filtered out of the display.
 - Quotes resolve original source_uri through /records/:id. HTTP(S) links open
-  in a new tab with noopener noreferrer. Show record exposes the original text,
-  timestamp, ID, and retrieval errors; failed requests can be retried.
-- Emerging reports (e + 1) times baseline; strength is a zero-based inline SVG
-  of state.s, with the latest value shown beside it ("latest strength") and in its
-  accessible title. Stateless topics chart records per bucket with the "latest bucket"
-  count. A pass/fail meter beside the verifier's explanation repeats its n/m passed
-  counts; only VERIFIED cards draw the passed part green.
-- Trust formulas and label are server-provided (default: heuristic and hand-set), visible
-  on hover, keyboard focus, or disclosure activation. Confidence is explicitly
-  a model self-report. Optional drift.shifting shows a Shifting tag.
+  in a new tab with noopener noreferrer. Show record exposes the original text and
+  date, or the retrieval error; failed requests can be retried.
+- Emerging reports (e + 1) times baseline. The share chart is a zero-based inline SVG:
+  bars are the daily share (the last 7, which the headline averages, in coral) and the
+  line is the smoothed share (EMA); bars grow and the line draws in on first view.
+  Stateless topics chart records per bucket with the "latest bucket" count. Optional
+  drift.shifting shows a Shifting tag.
+- Removed, not hidden (2026-10-24): trust breakdowns and formulas, model confidence,
+  verifier explanations and pass/fail meters, card computations and withholding rules,
+  chart legends and axis scales (the chart's accessible title keeps them), "Rehearsed
+  answer" / "Live answer" labels, and the footer with its model and fallback metadata.
 - /ask uses the same InsightCard and S8 treatment, including failed or missing
-  answers, cache/live source, HTTP 503 errors, and 422 validation messages.
+  answers, HTTP 503 errors, and 422 validation messages.
 - The question box's Answer normally / Ransom note radio selects /ask or
-  /ransom. Lucky dip is a separate explicit action, sends mode=lucky_dip, and is
-  labelled "assembled without a model". Normal ransom requests send mode=live;
-  the API may answer from its validated rehearsal cache.
+  /ransom. Lucky dip is a separate explicit action and sends mode=lucky_dip (it is
+  assembled without a model). Normal ransom requests send mode=live; the API may
+  answer from its validated rehearsal cache.
 - Ransom fragments form a semantic ordered list with visually hidden date/topic
   labels. Tiles show only their quote; hover or keyboard focus reveals the source
   host, human UTC date, topic label and pass status. Clicking or Enter opens the
@@ -105,14 +127,20 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   Only an overall VERIFIED note earns checks; PARTIAL uses neutral passed marks.
   All failed candidates and their reasons are separate from tiles. REJECTED is
   greyed. NO_FRAGMENTS is an honest abstention: question, plain sentence and nearest
-  topic labels only, with no rejected badge, pass counts, source or disclaimer.
+  topic labels only, with no rejected badge, source or disclaimer. Notes show no
+  pass counts.
   503 messages are plain text, never tiles. Every real note
   says "Every fragment is a real review. The order is the bot's." Attribution
   does not verify the assembled meaning.
-- Plain CSS (design tokens as custom properties at the top of src/styles.css) supports
-  360px through desktop and system light/dark preference, with reduced-motion honoured.
-  Inter is bundled from @fontsource-variable/inter; no chart/router libraries, analytics,
-  or runtime CDN requests.
+- Plain CSS (semantic tokens as custom properties at the top of src/styles.css) supports
+  360px through desktop in one committed world: an Unwrap-navy shell, drenched story
+  cards and a cream question box. It does not follow the system colour scheme. Square
+  corners throughout, and no blur or shadow anywhere (performance brief); reduced
+  motion is honoured. Typefaces follow hedron3.com's homepage: Barlow Condensed (display,
+  @fontsource/barlow-condensed 600/700/800), Jost (UI) and Manrope (body), both
+  @fontsource-variable. three is the only rendering dependency and loads lazily; no
+  chart/router libraries, analytics, or runtime CDN requests. Design context for the
+  impeccable skill: PRODUCT.md, DESIGN.md and .impeccable/ in this folder.
 
 ## Verification
 
@@ -132,9 +160,10 @@ Those mocks are test-only, not substitutes for live proxy smoke results.
 The smoke runner starts the offline fixture API and Vite as child processes,
 uses curl.exe through /api for all five requested routes, then drives the
 installed Microsoft Edge via playwright-core (no browser download). It checks
-all four fixture states, source/record actions, child navigation, trust hover
-and focus, Emerging, the real /ask 503, and horizontal overflow at 360/768/1440px
-in both colour schemes. It blocks non-local browser requests. Both owned server
+all four fixture states, source/record actions, child navigation, that secondary
+detail is removed (no trust breakdown, confidence or computation), Emerging, the real /ask
+503, and horizontal overflow at 360/768/1440px with the navy shell in both emulated
+colour schemes. It blocks non-local browser requests. Both owned server
 PIDs are stopped in finally, and closed listening ports are checked. Busy ports
 are replaced with free ports and printed. Run on Windows with Edge installed;
 BROWSER_CHANNEL=chrome can select an installed Chrome instead.

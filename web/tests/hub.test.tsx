@@ -38,7 +38,6 @@ it('a hub error other than 404 keeps the page frame and never falls back to sing
   render(<Shell />)
   expect((await screen.findByRole('alert')).textContent).toBeTruthy()
   expect(screen.getByRole('banner').textContent).toContain('Unwrapathon')
-  expect(screen.getByText(/Mechanical citation checks/)).toBeTruthy()
   expect(fetchMock.mock.calls.every(([url]) => url === '/api/hub')).toBe(true)
 })
 it('a listed hub with a missing default dataset asks for a choice, not for a build', async () => {

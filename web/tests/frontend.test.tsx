@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { AskAnswer, RunArtifact, Theme, Topic } from '../src/api/types'
 import { ApiError, request } from '../src/api/client'
 import { InsightCard } from '../src/components/InsightCard'
@@ -44,39 +44,42 @@ describe('S8 fixture states', () => {
     expect(container.querySelectorAll('.quote')).toHaveLength(3)
     expect(screen.queryByText(/✓/)).toBeNull()
   })
-  it('VERIFIED shows exactly three checked quotes, original sources and raw records', async () => {
-    render(<InsightCard insight={theme('verified')} meta={run.meta} />)
-    expect(screen.getAllByText('✓ verified')).toHaveLength(3)
-    expect(screen.getByText(/model self-report/)).toBeTruthy()
+  it('VERIFIED shows exactly three quotes with no stamp or marks, original sources and raw records', async () => {
+    const { container } = render(<InsightCard insight={theme('verified')} meta={run.meta} />)
+    // Verified carries no check mark (2026-10-24); only exceptions are flagged.
+    expect(container.querySelectorAll('.quote')).toHaveLength(3)
+    expect(container.querySelector('.verdict, .quote-mark')).toBeNull()
+    expect(screen.queryByText(/model self-report/)).toBeNull()
     const sources = await screen.findAllByRole('link', { name: 'Source ↗' })
     expect(sources).toHaveLength(3)
     expect(sources[0].getAttribute('href')).toBe(run.records[theme('verified').label!.citations[0].record_id].source_uri)
     expect(sources[0].getAttribute('target')).toBe('_blank')
     expect(sources[0].getAttribute('rel')).toBe('noopener noreferrer')
     fireEvent.click(screen.getAllByRole('button', { name: 'Show record' })[0])
-    expect(screen.getByText(/^Record:/)).toBeTruthy()
+    expect(screen.queryByText(/^Record:/)).toBeNull()
     expect(document.querySelector('.raw-text')?.textContent).toBe(theme('verified').label!.citations[0].quote)
   })
-  it('PARTIAL has neutral passed, then every failure, and no checkmark', () => {
+  it('PARTIAL is stamped Partial, lists the passed quote unmarked, then every failure', () => {
     const { container } = render(<InsightCard insight={theme('partial')} meta={run.meta} />)
-    expect(screen.getByText('passed')).toBeTruthy()
+    expect(container.querySelector('.verdict-partial')?.textContent).toBe('Partial')
+    expect(screen.queryByText('passed')).toBeNull()
     expect(screen.queryByText(/✓/)).toBeNull()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(2)
     expect(container.querySelectorAll('.quote')).toHaveLength(3)
-    expect(container.querySelector('.quote')?.textContent).toContain('passed')
+    expect(container.querySelector('.quote:not(.quote-failed) .quote-mark')).toBeNull()
   })
   it('failure matching uses record_id AND quote, preserving another quote from the same record', () => {
     const value = theme('partial')
     value.label!.citations[1].record_id = value.label!.citations[0].record_id
     value.verification!.failures[0].record_id = value.label!.citations[0].record_id
-    render(<InsightCard insight={value} meta={run.meta} />)
-    expect(screen.getByText('passed')).toBeTruthy()
+    const { container } = render(<InsightCard insight={value} meta={run.meta} />)
+    expect(container.querySelectorAll('.quote:not(.quote-failed)')).toHaveLength(1)
     expect(screen.getAllByText('failed')).toHaveLength(2)
   })
-  it('REJECTED is greyed, with its explanation and all failures', () => {
+  it('REJECTED is greyed with all failures and no verifier explanation', () => {
     const { container } = render(<InsightCard insight={theme('rejected')} meta={run.meta} />)
     expect(container.querySelector('.is-muted')).toBeTruthy()
-    expect(screen.getByText(theme('rejected').verification!.explanation)).toBeTruthy()
+    expect(screen.queryByText(theme('rejected').verification!.explanation)).toBeNull()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(3)
     expect(screen.queryByText(/✓/)).toBeNull()
   })
@@ -97,8 +100,8 @@ describe('S8 fixture states', () => {
   it('never truncates supplied evidence to five items or hides unknown failure reasons', () => {
     const value = theme('verified')
     value.label!.citations = [...value.label!.citations, ...value.label!.citations]
-    render(<InsightCard insight={value} meta={run.meta} />)
-    expect(screen.getAllByText('✓ verified')).toHaveLength(6)
+    const { container } = render(<InsightCard insight={value} meta={run.meta} />)
+    expect(container.querySelectorAll('.quote')).toHaveLength(6)
   })
 })
 
@@ -113,25 +116,23 @@ describe('time series and trust', () => {
     expect(screen.getByText('Shifting')).toBeTruthy()
     expect(screen.getByRole('img', { name: /^Share of reviews per day over 2 buckets/ })).toBeTruthy()
   })
-  it('trust contains all six exact server formulas, dimensions and total', () => {
-    render(<InsightCard insight={theme('verified')} meta={run.meta} />)
-    const disclosure = document.querySelector('.trust')!
-    expect(disclosure.querySelector('summary')!.textContent).toContain('heuristic trust (hand-set weights)')
-    expect(disclosure.querySelectorAll('dt')).toHaveLength(6)
-    for (const formula of Object.values(run.meta.trust_formulas)) expect(within(disclosure as HTMLElement).getByText(formula, { exact: false })).toBeTruthy()
-    expect(disclosure.textContent).toContain('Total: 0.766')
+  it('cards carry no trust breakdown or formulas', () => {
+    const { container } = render(<InsightCard insight={theme('verified')} meta={run.meta} />)
+    expect(container.querySelector('.trust')).toBeNull()
+    expect(container.textContent).not.toContain('heuristic trust')
+    for (const formula of Object.values(run.meta.trust_formulas)) expect(container.textContent).not.toContain(formula)
   })
 })
 
 describe('pages and forward-compatible topics', () => {
-  it('404 alone falls back to all ranked themes and reports the footer fallback', async () => {
+  it('404 alone falls back to all ranked themes and says so, with no model metadata in the footer', async () => {
     render(<Shell />)
-    expect(await screen.findByText('topics unavailable: showing themes')).toBeTruthy()
+    expect(await screen.findByText('No topics for this dataset, so here are its themes.')).toBeTruthy()
     const cards = [...document.querySelectorAll('article h2')]
     expect(cards.map((card) => card.textContent)).toEqual(['Partial downloads', 'Verified downloads', 'Rejected downloads'])
-    expect(screen.getByText('UI: React')).toBeTruthy()
-    expect(screen.getByText(/actual-embed/)).toBeTruthy()
-    expect(screen.getByText('shared')).toBeTruthy()
+    expect(document.querySelector('footer')).toBeNull()
+    expect(screen.queryByText(/actual-embed/)).toBeNull()
+    expect(screen.queryByText('shared')).toBeNull()
   })
   it('dataset is read from meta.dataset when provided', async () => {
     fetchMock.mockImplementation(async (url) => String(url) === '/api/themes' ? json({ meta: { ...run.meta, dataset: 'reported-dataset' }, themes: [] }) : json({ detail: 'Not Found' }, 404))
@@ -140,17 +141,15 @@ describe('pages and forward-compatible topics', () => {
   })
   it('500 does not silently fall back to themes', async () => {
     fetchMock.mockResolvedValue(json({ error: 'topic service failed' }, 500))
-    const fallback = vi.fn()
-    render(<Themes themes={run.themes} meta={run.meta} onFallback={fallback} />)
+    render(<Themes themes={run.themes} meta={run.meta} />)
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'HTTP 500: topic service failed')
-    expect(fallback).not.toHaveBeenCalled()
     expect(screen.queryByText('Verified downloads')).toBeNull()
   })
   it('prospective topic label uses S8 and opens members in server order', async () => {
     const value = theme('partial')
     const topic: Topic = { topic_id: 'topic', label: value.label, verification: value.verification, theme_ids: ['verified', 'partial'], bucket_counts: value.bucket_counts, state: value.state, trust: value.trust }
     fetchMock.mockResolvedValue(json({ meta: run.meta, topics: [topic] }))
-    render(<Themes themes={run.themes} meta={run.meta} onFallback={vi.fn()} />)
+    render(<Themes themes={run.themes} meta={run.meta} />)
     const summary = await screen.findByText('2 member themes · open cards')
     fireEvent.click(summary)
     await waitFor(() => expect(document.querySelector('.topic-members')).toBeTruthy())
@@ -200,8 +199,9 @@ describe('HTTP errors and questions', () => {
     render(<AskBox meta={run.meta} />)
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question?' } })
     fireEvent.submit(document.querySelector('form')!)
-    expect(await screen.findByText(source === 'cache' ? 'Rehearsed answer' : 'Live answer')).toBeTruthy()
-    expect(screen.getByText('passed')).toBeTruthy()
+    expect(await screen.findByText('Partial')).toBeTruthy()
+    expect(screen.queryByText(/Rehearsed answer|Live answer/)).toBeNull()
+    expect(screen.queryByText('passed')).toBeNull()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(2)
     expect(screen.queryByText(/✓/)).toBeNull()
   })

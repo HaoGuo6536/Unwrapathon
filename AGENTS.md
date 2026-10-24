@@ -140,8 +140,12 @@ delete one: `CANCELLED` + archive is the strongest action. Index of `docs/`: `do
 
 - **Pipeline:** Python 3.11+ — `sentence-transformers`, `hdbscan` / `umap-learn` or
   scikit-learn, `networkx`, `anthropic` SDK, FastAPI. Dependencies in `pyproject.toml`.
-- **Frontend:** TBD. React + TypeScript preferred (matches Unwrap's stack); Streamlit as a
-  fallback.
+- **Frontend:** React + TypeScript (Vite) in `web/`, with `three` for the WebGL card visuals
+  and scroll-flight divider (lazy-loaded); Streamlit as a fallback. The visual world is the
+  "Unwrapped" redesign of 2026-10-24: square corners, no blur, Barlow Condensed / Jost /
+  Manrope. Its design context lives in `web/PRODUCT.md`, `web/DESIGN.md` and
+  `web/.impeccable/` (the impeccable skill's files), kept in `web/` so the repo root stays
+  as the planning rules below require.
 - **Secrets:** `.env` (gitignored). `.env.example` is the committed template with placeholders
   only. Never commit real keys.
 
@@ -150,6 +154,7 @@ delete one: `CANCELLED` + archive is the strongest action. Index of `docs/`: `do
 | Path | What it is |
 |---|---|
 | `src/unwrapathon/` | Python package (see its `README.md` for intended modules) |
+| `web/` | React UI (see its `README.md`) and its design context files |
 | `tests/` | Tests |
 | `scripts/` | One-off and pipeline scripts |
 | `data/` | Local data; `raw/`, `cache/`, `processed/` are gitignored |

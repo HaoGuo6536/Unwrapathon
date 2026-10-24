@@ -13,7 +13,7 @@ function Members({ topic, themes, meta }: { topic: Topic; themes: Theme[]; meta:
   })), [topic.theme_ids, themes])
   const result = useResource(load)
   return <div className="topic-members">
-    <p className="muted">Member themes · server order</p>
+    <p className="sr-only">Member themes · server order</p>
     <LoadState {...result} />
     {result.data && result.data.map((theme) => <InsightCard key={theme.theme_id} insight={theme} meta={meta} />)}
   </div>
