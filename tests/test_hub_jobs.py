@@ -622,6 +622,21 @@ def test_hub_cli_contains_itself_before_serving(monkeypatch):
     assert calls == ["contain", "create", "serve"]
 
 
+def test_hub_cli_stops_without_openai_key_before_starting_anything(monkeypatch):
+    import runpy
+
+    calls = []
+    namespace = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/hub.py"), run_name="hub_cli")
+    for name in ("contain_hub_process", "create_hub", "check_port", "start_child"):
+        monkeypatch.setitem(namespace["main"].__globals__, name, lambda *a, _name=name, **k: calls.append(_name))
+    monkeypatch.setattr(namespace["uvicorn"], "run", lambda *a, **k: calls.append("serve"))
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    for ui in ("none", "react"):
+        with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+            namespace["main"](["--ui", ui, "--port", "8799"])
+    assert calls == []
+
+
 WARM = Path(__file__).parent / "fixtures/fake_warm_worker.py"
 
 

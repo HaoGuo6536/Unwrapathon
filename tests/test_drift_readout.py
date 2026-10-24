@@ -373,3 +373,34 @@ def test_readout_post_rule_uses_countable_raw_blocks_not_quote_space(inputs):
     for name in ("shift", "control"):
         for key in ("shifting", "shifting_buckets", "delta", "p", "rule"):
             assert raw[name][key] == centered[name][key]
+
+
+def test_detector_follows_the_runs_embedding_space(monkeypatch):
+    from unwrapathon.embed.openai_model import ENCODING_SCHEME, MODEL
+
+    monkeypatch.setattr(drift, "OPENAI_MODEL_SHA256", "openai-pin")
+    assert drift.detector_for({}) == ("v2", drift.MODEL_SHA256)
+    assert drift.detector_for({"model_used": "BAAI/bge-small-en-v1.5"}) == ("v2", drift.MODEL_SHA256)
+    assert drift.detector_for({"model_used": MODEL, "encoding_scheme": ENCODING_SCHEME}) == ("openai_v1", "openai-pin")
+    for stats in ({"model_used": MODEL, "encoding_scheme": "single_text_v1"},
+                  {"model_used": "sentence-transformers/all-MiniLM-L6-v2"}):
+        with pytest.raises(ValueError, match="no E10 drift model"):
+            drift.detector_for(stats)
+
+
+def test_openai_run_reads_only_its_own_pinned_detector(inputs, monkeypatch, caplog):
+    from unwrapathon.embed.openai_model import ENCODING_SCHEME, MODEL
+
+    directory, themes, records, _, _, buckets, params, bge_digest = inputs
+    io.write_json_atomic(directory / "embed_stats.json", {"model_used": MODEL, "encoding_scheme": ENCODING_SCHEME})
+    # Not deployed: the BGE detector beside it must never stand in.
+    monkeypatch.setattr(drift, "OPENAI_MODEL_SHA256", None)
+    drifts, meta = drift.load_readout(directory, themes, records, buckets)
+    assert set(drifts.values()) == {None} and meta["model_sha256"] is None
+    assert "not deployed" in caplog.text
+    model = paths.cache_dir("drift") / "openai_v1/vector_params.json"
+    io.write_json_atomic(model, {"models": {"vector": {"params": replace(params, theta=.2).to_dict()}}})
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    monkeypatch.setattr(drift, "OPENAI_MODEL_SHA256", digest)
+    drifts, meta = drift.load_readout(directory, themes, records, buckets)
+    assert digest != bge_digest and meta["model_sha256"] == digest and drifts["shift"] is not None

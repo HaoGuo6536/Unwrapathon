@@ -9,7 +9,7 @@ from pathlib import Path
 
 import uvicorn
 
-from unwrapathon.config import Settings, load_env
+from unwrapathon.config import Settings, load_env, require_openai_key
 from unwrapathon.devserver import check_port, start_child, stop_children, wait_for_ui
 from unwrapathon.hub.app import create_hub
 from unwrapathon.hub.jobs import contain_hub_process
@@ -39,6 +39,8 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    if not args.offline:
+        require_openai_key()  # Before any child starts; offline serving never reads credentials.
     if args.ui == "none":
         try:
             _custody = contain_hub_process()  # Held for the process lifetime; closing it kills builds.

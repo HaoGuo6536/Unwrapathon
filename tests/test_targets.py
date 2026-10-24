@@ -36,6 +36,7 @@ def test_new_protected_datasets_refused_by_cli(tmp_path, monkeypatch, capsys, op
     spec = importlib.util.spec_from_file_location("target_cli", Path(__file__).parents[1] / "scripts/build_dataset.py")
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
+    monkeypatch.setattr(cli, "require_openai_key", lambda: None)  # conftest blanks the key.
     monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: pytest.fail("No child may start"))
     monkeypatch.setattr(cli.subprocess, "Popen", lambda *a, **kw: pytest.fail("No child may start"))
     assert slug in PROTECTED

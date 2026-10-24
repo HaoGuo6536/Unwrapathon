@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -116,3 +117,15 @@ def settings_sha256(settings: Settings, policy: dict | None) -> str:
 
 def load_env() -> None:
     dotenv.load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+
+
+# Embeddings have no local fallback (PLAN-021): a missing key stops the run instead.
+MISSING_OPENAI_KEY = ("OPENAI_API_KEY is not set. Add it to .env (see .env.example); "
+                      "embeddings use OpenAI text-embedding-3-small with no local fallback.")
+
+
+def require_openai_key() -> None:
+    """Exit before a live backend or build starts without the key (--offline runs are exempt)."""
+    load_env()
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise SystemExit("ERROR: " + MISSING_OPENAI_KEY)

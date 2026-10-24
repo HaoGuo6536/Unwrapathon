@@ -13,11 +13,14 @@ import numpy as np
 from unwrapathon import io
 from unwrapathon.config import Settings
 from unwrapathon.contracts import EvidenceRecord, Theme
+from unwrapathon.embed.openai_model import MODEL as OPENAI_MODEL
 from unwrapathon.temporal.buckets import bucketise
 from unwrapathon.temporal.centroids import export_dataset
 from unwrapathon.temporal.detector import detect, load_detector_params
 from unwrapathon.temporal.drift_synthetic import (
+    BGE_MODEL,
     HELDOUT_SEEDS,
+    OPENAI_HELDOUT_SEEDS,
     TRAIN_SEEDS,
     VALIDATION_SEEDS,
     calibrate,
@@ -38,6 +41,14 @@ from unwrapathon.temporal.vector_gate import (
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "data/cache/drift/v2"
 PREREGISTRATION_SHA256 = "6b458783d0799ea9af69776dd9ff1612126734958c78c3530fdf36cd4e385bea"
+EMBED_MODEL = BGE_MODEL
+# PLAN-022: attempt 2 replicated per embedding space, each with its own directory,
+# pre-registration and held-out seeds. main() selects one; the default is BGE/v2.
+SPACES = {
+    BGE_MODEL: ("v2", PREREGISTRATION_SHA256, HELDOUT_SEEDS),
+    OPENAI_MODEL: ("openai_v1", "85b4e771dfcbed41bdfb840c47d1a07b64d2cb89d265707908735f70d833eabc",
+                   OPENAI_HELDOUT_SEEDS),
+}
 VECTOR_CANDIDATES = ((.1, .001), (.1, .0001), (.3, .001), (.3, .0001))
 
 
@@ -78,7 +89,7 @@ def prepare_experiment():
     design_hash = check_preregistration()
     if (CACHE / "development.npz").exists():
         raise FileExistsError("development panels already exist; preserved")
-    bank, meta = encoded_templates(CACHE)
+    bank, meta = encoded_templates(CACHE, EMBED_MODEL)
     training, validation = panels(bank, TRAIN_SEEDS), panels(bank, VALIDATION_SEEDS)
     schema = export_benchmark(CACHE / "development.npz", {"train": training, "validation": validation})
     io.write_json_atomic(CACHE / "development.json", {"provenance": provenance(), "encoding": meta,
@@ -198,7 +209,7 @@ def score_experiment():
         if payload[key] != sha256(CACHE / name):
             raise ValueError("frozen input hash mismatch")
     claim_score(CACHE, {"provenance": measured, "model_sha256": sha256(model_path), "seeds": HELDOUT_SEEDS})
-    bank, _ = encoded_templates(CACHE)
+    bank, _ = encoded_templates(CACHE, EMBED_MODEL)
     heldout = panels(bank, HELDOUT_SEEDS)
     results = {}
     for method, model in payload["models"].items():
@@ -313,7 +324,13 @@ def real_checks():
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "train", "score", "real"))
+    parser.add_argument("--embed-model", choices=sorted(SPACES), default=BGE_MODEL)
     args = parser.parse_args(argv)
+    if args.action == "real" and args.embed_model != BGE_MODEL:
+        parser.error("real checks use the BGE-embedded spotify datasets only")
+    global CACHE, EMBED_MODEL, HELDOUT_SEEDS, PREREGISTRATION_SHA256
+    directory, PREREGISTRATION_SHA256, HELDOUT_SEEDS = SPACES[args.embed_model]
+    CACHE, EMBED_MODEL = ROOT / "data/cache/drift" / directory, args.embed_model
     CACHE.mkdir(parents=True, exist_ok=True)
     {"prepare": prepare_experiment, "train": train_experiment,
      "score": score_experiment, "real": real_checks}[args.action]()
