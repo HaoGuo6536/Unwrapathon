@@ -1,10 +1,11 @@
 """Bounded OpenAI embedding requests; fixed identity includes dimensions and truncation."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from unwrapathon.config import load_env
+from unwrapathon.config import MISSING_OPENAI_KEY, load_env
 from unwrapathon.log import get_logger, log_fallback
 
 MODEL = "text-embedding-3-small"
@@ -39,9 +40,11 @@ class OpenAIEncoder:
         if self.offline:
             return
         if self.client is None:
+            load_env()
+            if not os.environ.get("OPENAI_API_KEY"):
+                raise RuntimeError(MISSING_OPENAI_KEY)
             import openai
 
-            load_env()
             self.client = openai.OpenAI(timeout=60.0, max_retries=2)
 
     def _batches(self, texts):

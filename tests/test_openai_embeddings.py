@@ -1,15 +1,22 @@
 """API encoder correctness and cache isolation without network access."""
 
+import sys
 from types import SimpleNamespace as NS
 
 import numpy as np
 import pytest
 
+from unwrapathon.config import Settings, require_openai_key
 from unwrapathon.embed.cache import EmbeddingCache
 from unwrapathon.embed.model import Embedder
 from unwrapathon.embed.openai_model import (
-    DIMENSIONS, ENCODING_SCHEME, MAX_INPUT_TOKENS, MODEL, OpenAIEncoder,
+    DIMENSIONS,
+    ENCODING_SCHEME,
+    MAX_INPUT_TOKENS,
+    MODEL,
+    OpenAIEncoder,
 )
+from unwrapathon.log import drain_fallbacks
 
 
 class Tokenizer:
@@ -123,6 +130,7 @@ def test_huggingface_offline_flag_does_not_disable_openai(monkeypatch):
 
 def test_default_stage_cache_replay(monkeypatch, tmp_path):
     from pathlib import Path
+
     from unwrapathon.config import Settings
     from unwrapathon.embed import stage
     from unwrapathon.ingest.stage import run_stage as ingest
@@ -143,11 +151,73 @@ def test_default_stage_cache_replay(monkeypatch, tmp_path):
     assert cached["new_vectors"] == 0 and api.requests == calls
 
 
-def test_bge_drift_detector_rejects_openai_space(tmp_path, caplog):
+def test_drift_readout_needs_a_detector_for_the_runs_space(tmp_path, caplog):
     import json
+
     from unwrapathon.temporal.drift_readout import load_readout
 
+    # Without the OpenAI scheme recorded, no frozen detector matches; BGE's never stands in.
     (tmp_path / "embed_stats.json").write_text(json.dumps({"model_used": MODEL}))
     drifts, _ = load_readout(tmp_path, [NS(theme_id="theme")], {}, None)
     assert drifts == {"theme": None}
-    assert "incompatible embedding model" in caplog.text
+    assert "no E10 drift model" in caplog.text
+
+
+@pytest.fixture
+def keyless(monkeypatch, tmp_path):
+    """No OPENAI_API_KEY (load_env never overrides it); yields loads of a fake local model."""
+    loaded = []
+
+    class Local:  # A fresh class per test, so the shared model registry never reuses it.
+        def __init__(self, name, device):
+            loaded.append(name)
+
+        def get_embedding_dimension(self):
+            return DIMENSIONS
+
+        def encode(self, texts, **kwargs):
+            rows = np.asarray([np.random.default_rng(sum(map(ord, t))).normal(size=DIMENSIONS)
+                               for t in texts], dtype=np.float32)
+            return rows / np.linalg.norm(rows, axis=1, keepdims=True)
+
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "sentence_transformers", NS(SentenceTransformer=Local))
+    drain_fallbacks()
+    yield loaded
+    drain_fallbacks()
+
+
+def test_missing_key_stops_without_local_fallback(keyless):
+    for embedder in (Embedder(), Embedder(MODEL, fallback=None)):
+        with pytest.raises(RuntimeError, match="OPENAI_API_KEY is not set"):
+            embedder.encode(["review"])
+        assert embedder.model_name == MODEL
+    assert keyless == [] and drain_fallbacks() == []
+    # Cached replays of an OpenAI run need no key.
+    offline = Embedder()
+    offline.offline = True
+    offline.load()
+    assert offline.model_name == MODEL and offline._model.client is None
+
+
+def test_missing_key_stage_writes_nothing(keyless):
+    from pathlib import Path
+
+    from unwrapathon.embed import stage
+    from unwrapathon.ingest.stage import run_stage as ingest
+    from unwrapathon.paths import processed_dir
+
+    ingest("fixture", Settings(), [str(Path(__file__).parent / "fixtures/raw_sample.jsonl")])
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY is not set"):
+        stage.run_stage("fixture", Settings())
+    assert keyless == [] and not (processed_dir("fixture") / "embed_stats.json").exists()
+    assert not EmbeddingCache("BAAI/bge-small-en-v1.5").directory.exists()
+
+
+def test_require_openai_key(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+        require_openai_key()
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    require_openai_key()

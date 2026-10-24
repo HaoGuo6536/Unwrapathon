@@ -292,7 +292,10 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   the exact-text cache. Cached vectors and group-label vectors replay locally;
   offline cache misses fail before any API request. Live queries use the run's model.
   `BAAI/bge-small-en-v1.5` remains explicitly selectable, with the existing local-only
-  MiniLM load fallback. The conservative non-Latin near-dupe rule and all similarity
+  MiniLM load fallback. There is no local fallback for a missing `OPENAI_API_KEY`: the live
+  hub, `serve.py` and `build_dataset.py` exit with an error at start without it, and the
+  encoder raises one; `--offline` runs and cached OpenAI replays need no key. The
+  conservative non-Latin near-dupe rule and all similarity
   thresholds are retained; their quality on OpenAI is not yet established.
 - **Local canonical encoding:** `single_text_v1` names the local cache namespace. Since PLAN-020 D4
   (2026-10-24) new texts are encoded in batches of 16, formed in (length, text) order so a given
@@ -505,8 +508,13 @@ with expected counts even a label-aware detector that obeys the guard reaches on
 known week make sense to a human (e.g. finals week → "study spaces", move-in → "parking").
 
 - **S6.5 Shifting readout** (PLAN-013 Part B; amended 2026-10-22 by change 14, R17).
-  PLAN-021: the trained detector is BGE-specific and is withheld with a visible
-  fallback for other recorded embedding models, including OpenAI at the same dimension.
+  PLAN-021/PLAN-022: one frozen detector per embedding space, chosen from the run's
+  recorded `model_used` and `encoding_scheme`: BGE → `data/cache/drift/v2`, and OpenAI
+  `text-embedding-3-small` with `openai_v1_d384_cl100k_truncate8191` →
+  `data/cache/drift/openai_v1`. The OpenAI detector repeats attempt 2's procedure and
+  passed E10 (`docs/records/2026-10-24-eval-e10-openai.md`; partial-shift recall is lower
+  than on BGE). Each detector is pinned by its own SHA-256; any other space, or a missing
+  or mismatched file, withholds drift with a visible fallback.
   For each top-level theme, `c_t` is the re-normalised mean of the bucket's countable
   member-block embeddings (undefined when n < 5), minus one panel-wide centre: the mean of
   all themes' defined centroids over the first 14 buckets (`temporal/centroids.py`,

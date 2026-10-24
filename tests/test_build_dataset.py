@@ -47,6 +47,8 @@ def cli(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("build_dataset", ROOT / "scripts/build_dataset.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # conftest blanks the key; test_live_build_stops_without_openai_key restores the real check.
+    monkeypatch.setattr(module, "require_openai_key", lambda: None)
     monkeypatch.setattr(module.socket.socket, "connect",
                         lambda *a, **kw: pytest.fail("Network is forbidden in build tests"))
     calls = []
@@ -225,6 +227,18 @@ def test_multi_app_cached_and_pulled(cli, capsys):
                         "--raw", str(raw_path("steam", datetime.now(UTC).date(), app="2")), "--no-split"]
     output = capsys.readouterr().out
     assert "1: cached" in output and "2: pulled" in output
+
+
+def test_live_build_stops_without_openai_key(cli, monkeypatch):
+    from unwrapathon.config import require_openai_key
+
+    monkeypatch.setattr(cli, "require_openai_key", require_openai_key)
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+        cli.main(["--steam", "1", "--no-serve"])
+    assert cli.calls == []  # Stopped before any pull.
+    cache(app="1")
+    assert cli.main(["--steam", "1", "--offline", "--no-serve"]) == 0  # Offline replays need no key.
 
 
 def test_offline_uses_latest_per_app_cache_and_never_pulls(cli, capsys):
