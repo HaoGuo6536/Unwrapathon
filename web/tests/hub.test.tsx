@@ -1,0 +1,119 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import Shell from '../src/pages/Shell'
+import { configureDataset, getRecord, request } from '../src/api/client'
+import * as hub from '../src/api/hub'
+import { DatasetPicker } from '../src/components/DatasetPicker'
+import type { Dataset } from '../src/api/types'
+
+const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8'))
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
+const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_20' }
+const datasets: Dataset[] = ['steam_10', 'steam_20'].map((slug) => ({ slug, title: slug === 'steam_10' ? 'Ten' : 'Twenty', source_type: 'steam', records: 1000, topics: 2, window: 90, created_at: 1, protected: false, loaded: false, has_unwrapped: false }))
+const fetchMock = vi.fn<typeof fetch>()
+beforeEach(() => {
+  configureDataset(null); localStorage.clear(); history.replaceState(null, '', '/#/topics')
+  vi.stubGlobal('fetch', fetchMock); vi.stubGlobal('scrollTo', vi.fn())
+  fetchMock.mockImplementation(async (url) => {
+    const path = String(url)
+    if (path === '/api/hub') return json(info)
+    if (path === '/api/datasets') return json(datasets)
+    if (path.endsWith('/themes')) return json({ meta: { ...run.meta, dataset: 'served dataset' }, themes: [] })
+    return json({ detail: 'Not Found' }, 404)
+  })
+})
+afterEach(() => { cleanup(); configureDataset(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); fetchMock.mockReset(); history.replaceState(null, '', '/') })
+it('H2 single mode: no picker, Add link or dataset prefix; /hub is called first', async () => {
+  fetchMock.mockImplementation(async (url) => String(url) === '/api/themes' ? json({ meta: { ...run.meta, dataset: 'single' }, themes: [] }) : json({}, 404))
+  render(<Shell />)
+  await screen.findByText('single')
+  expect(screen.queryByRole('combobox')).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Add a game or app' })).toBeNull()
+  expect(fetchMock.mock.calls[0][0]).toBe('/api/hub')
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/d/'))).toBe(false)
+})
+it('a hub error other than 404 keeps the page frame and never falls back to single mode', async () => {
+  fetchMock.mockImplementation(async (url) => String(url) === '/api/hub' ? json({ detail: 'Bad Gateway' }, 502) : json({ meta: run.meta, themes: [] }))
+  render(<Shell />)
+  expect((await screen.findByRole('alert')).textContent).toBeTruthy()
+  expect(screen.getByRole('banner').textContent).toContain('Unwrapathon')
+  expect(screen.getByText(/Mechanical citation checks/)).toBeTruthy()
+  expect(fetchMock.mock.calls.every(([url]) => url === '/api/hub')).toBe(true)
+})
+it('a listed hub with a missing default dataset asks for a choice, not for a build', async () => {
+  const original = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation(async (url, init) => String(url) === '/api/hub' ? json({ ...info, default_dataset: 'steam_99' }) : original(url, init))
+  render(<Shell />)
+  expect(await screen.findByText('Default dataset steam_99 not found. Choose a dataset above.')).toBeTruthy()
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes') || String(url).endsWith('/topics'))).toBe(false)
+})
+it('single mode build URL points to scripts/hub.py instead of a build form', async () => {
+  history.replaceState(null, '', '/#/build'); fetchMock.mockResolvedValue(json({}, 404))
+  render(<Shell />)
+  expect(await screen.findByText(/Start scripts\/hub.py/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Build' })).toBeNull()
+})
+it('hub query selection prefixes dataset requests, never hub endpoints', async () => {
+  history.replaceState(null, '', '/?dataset=steam_10#/topics')
+  render(<Shell />)
+  await screen.findByRole('combobox', { name: 'Dataset' })
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/d/steam_10/themes')).toBe(true))
+  expect(screen.getByRole('combobox')).toHaveProperty('value', 'steam_10')
+  for (const path of ['/hub', '/datasets', '/builds', '/builds/abc', '/search?source=steam&q=10']) {
+    await request(path).catch(() => {})
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('/api' + path)
+  }
+  for (const path of ['/themes/x', '/topics', '/emerging?all=true', '/records/x', '/unwrapped', '/ask', '/ransom']) {
+    await request(path).catch(() => {})
+    expect(fetchMock.mock.calls.at(-1)![0]).toBe('/api/d/steam_10' + path)
+  }
+})
+it.each(['steam_10', 'missing'])('last-used %s is used only if still listed, otherwise hub default', async (saved) => {
+  localStorage.setItem('unwrapathon.dataset', saved)
+  const mode = await hub.detectHub(new AbortController().signal)
+  expect(mode.selected).toBe(saved === 'steam_10' ? saved : 'steam_20')
+})
+it('blocked localStorage reads and writes do not break hub mode or switching URL', async () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
+  expect((await hub.detectHub(new AbortController().signal)).selected).toBe('steam_20')
+  expect(() => hub.rememberDataset('steam_10')).not.toThrow()
+})
+it('unknown query shows plain message and picker, without fetching bare dataset endpoints', async () => {
+  history.replaceState(null, '', '/?dataset=unknown#/topics')
+  render(<Shell />)
+  expect(await screen.findByText('Unknown dataset: unknown. Choose a dataset above.')).toBeTruthy()
+  expect(screen.getByRole('combobox')).toBeTruthy()
+  expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/hub', '/api/datasets'])
+})
+it('empty hub can reach the Add page without any dataset reads', async () => {
+  fetchMock.mockImplementation(async (url) => String(url) === '/api/hub' ? json({ ...info, default_dataset: null }) : json([]))
+  render(<Shell />)
+  await screen.findByText(/No datasets available/)
+  fireEvent.click(screen.getByRole('link', { name: 'Add a game or app' }))
+  await screen.findByRole('heading', { name: 'Add a game or app' })
+  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes'))).toBe(false)
+})
+it('picker labels title, source and count, and switching uses a full-navigation dataset URL', () => {
+  const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
+  render(<DatasetPicker datasets={datasets} selected="steam_20" />)
+  expect(screen.getByRole('option', { name: 'Ten · Steam · 1,000 records' })).toBeTruthy()
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'steam_10' } })
+  expect(open).toHaveBeenCalledWith('steam_10')
+  const url = new URL(hub.datasetUrl('steam_10'))
+  expect(url.search).toBe('?dataset=steam_10'); expect(url.hash).toBe('#/unwrapped')
+})
+it('dataset cache boundary cannot reuse records across dataset configurations', async () => {
+  fetchMock.mockImplementation(async (url) => json({ record_id: 'shared', content_raw: String(url) }))
+  configureDataset('steam_10'); const first = await getRecord('shared')
+  configureDataset('steam_20'); const second = await getRecord('shared')
+  expect(first.content_raw).toBe('/api/d/steam_10/records/shared')
+  expect(second.content_raw).toBe('/api/d/steam_20/records/shared')
+})
+it('non-404 hub errors remain errors, not silent single-mode fallback', async () => {
+  fetchMock.mockResolvedValue(json({ detail: 'Hub unavailable' }, 503))
+  render(<Shell />)
+  expect((await screen.findByRole('alert')).textContent).toContain('Hub unavailable')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

@@ -639,10 +639,48 @@ def render_ask(meta: dict, api: ApiClient):
             theme_button(theme_id, f"ask:related:{index}")
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def hub_catalog(base_url: str):
+    """Cache optional discovery failures too, without repeating them on each UI click."""
+    try:
+        client = http_client()
+        status, info = cached_get(base_url, "/hub", client)
+        if status != 200 or not isinstance(info, dict) or "default_dataset" not in info:
+            return None
+        status, rows = cached_get(base_url, "/datasets", client)
+        if status != 200 or not isinstance(rows, list):
+            return None
+    except Exception:  # noqa: BLE001 -- optional discovery must not break the legacy UI.
+        return None
+    return info, rows
+
+
+def dataset_api_url(base_url: str) -> str:
+    """Optional hub discovery; keep the single-server fallback unchanged on failure."""
+    catalog = hub_catalog(base_url)
+    if catalog is None:
+        return base_url
+    info, rows = catalog
+    rows = [row for row in rows if isinstance(row, dict)
+            and re.fullmatch(r"[a-z0-9_]{1,64}", str(row.get("slug", "")))]
+    st.sidebar.caption("Add a game or app in React: http://127.0.0.1:5173/#/build")
+    if not rows:
+        return base_url
+    slugs = [row["slug"] for row in rows]
+    titles = {row["slug"]: (f"{row.get('title', row['slug'])} · "
+              f"{'Steam' if row.get('source_type') == 'steam' else 'Google Play'} · "
+              f"{row.get('records', 'unknown')} records") for row in rows}
+    default = info.get("default_dataset")
+    selected = st.sidebar.selectbox("Dataset", slugs, index=slugs.index(default) if default in slugs else 0,
+                                    format_func=titles.get, key="dataset_picker:" + base_url)
+    return base_url + "/d/" + selected
+
+
 def main(argv=None):
     base_url = api_url(argv)
     st.set_page_config(page_title="Attributable Theme Tracker", layout="wide")
     st.title("Attributable Theme Tracker")
+    base_url = dataset_api_url(base_url)
     # Do not retain an answer or selection after changing API/dataset servers.
     if st.session_state.get("api_url") != base_url:
         for key in ("ask_answer", "ask_error", "selected_theme", "selected_related", "main_view"):

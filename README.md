@@ -36,6 +36,27 @@ Full design: [`PLANNING/specs/SPEC-001-attributable-theme-tracker.md`](PLANNING/
 Implementation plans: [`PLANNING/index.md`](PLANNING/index.md).
 Agent and contributor rules: [`AGENTS.md`](AGENTS.md).
 
+## Run any game or app
+
+    .venv/Scripts/python scripts/hub.py
+
+With the Python environment and web dependencies installed, this starts the loopback hub and
+React UI at http://127.0.0.1:5173. Pick an existing dataset in the header, or choose **Add a game
+or app**. Search Steam or Google Play by name, or paste a store link or ID; choose the review
+window, limit and language, then press Build. A build usually uses 80–350 Gemini answers;
+the default cap is 400 (`--call-cap` changes it). The counter measures cached answers, not
+every HTTP retry. Note-card rehearsal is optional and uses 1–2 answers. Cached-data-only
+builds make no Gemini calls; an `--offline` hub also disables name search, but still parses IDs.
+
+Progress shows stages, elapsed time, answers, logs and Cancel. Cap, quota, cancellation and
+interruption hints explain how to Resume: it resubmits the same request with rebuild enabled,
+reusing answers already cached. Same-day rebuilds reuse the first pull's window and limit.
+Open the result when it finishes; switching datasets reloads the page to discard old answers.
+Protected datasets cannot be rebuilt: the Spotify datasets (`spotify_90d`, `spotify_6w`), the
+shared `gplay_apps` and `steam_games` datasets, and the Hades, Monster Hunter Wilds and
+YouTube evaluation datasets. Streamlit (`--ui streamlit`) has a picker and
+points to React for builds; the single-dataset `scripts/serve.py` workflow stays available.
+
 ## Build a new game or app in one command
 
 From the repository root, with the Python environment and React dependencies already installed:
@@ -65,7 +86,8 @@ verification retries, relabelling after purity and quota retries can add calls.
   against `dataset.json` `raw_files`. This is an incremental re-run, not a clean rebuild:
   ingest retains existing records, merges new raw-file history and reuses `window_days`;
   other cached artifacts, including old question answers, remain. Use a new `--dataset` for
-  fresh processed output. The four shared datasets (`spotify_90d`, `spotify_6w`, `gplay_apps`, `steam_games`) are always protected.
+  fresh processed output. The four shared datasets (`spotify_90d`, `spotify_6w`, `gplay_apps`, `steam_games`) and the three
+  evaluation datasets (`steam_1145360`, `steam_2246340`, `gplay_com_google_android_youtube`) are always protected.
 - `--no-serve` builds only; `--ui none` serves only the API; `--ui streamlit` uses the installed
   fallback. `--port 8001` changes the API port and React proxy target. Unless `--no-serve`,
   the command checks the API port and UI port (React 5173 or Streamlit 8501) before any pull

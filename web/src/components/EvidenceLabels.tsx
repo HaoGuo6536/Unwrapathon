@@ -9,8 +9,10 @@ const load = (signal: AbortSignal) => getTopics(signal).catch((error: unknown) =
   if (error instanceof ApiError && error.status === 404) return null
   throw error
 })
-export function EvidenceLabels({ themes, children }: { themes: Theme[]; children: ReactNode }) {
-  const result = useResource(load)
+const idle = () => Promise.resolve(null)
+// Disabled while no dataset is chosen in hub mode, so /topics is never requested unprefixed.
+export function EvidenceLabels({ themes, enabled = true, children }: { themes: Theme[]; enabled?: boolean; children: ReactNode }) {
+  const result = useResource(enabled ? load : idle)
   const labels: Record<string, string> = {}
   for (const theme of themes) if (theme.label?.label) labels[theme.theme_id] = theme.label.label
   for (const topic of result.data?.topics ?? []) if (topic.label?.label) labels[topic.topic_id] = topic.label.label

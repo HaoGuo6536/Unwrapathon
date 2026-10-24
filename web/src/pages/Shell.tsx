@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { getThemes } from '../api/client'
+import { configureDataset, getThemes } from '../api/client'
+import { detectHub } from '../api/hub'
+import type { HubMode } from '../api/hub'
+import { DatasetPicker } from '../components/DatasetPicker'
+import { Build } from './Build'
 import { useResource } from '../hooks/useResource'
 import { AskBox } from '../components/AskBox'
 import { Icon } from '../components/Icon'
@@ -13,7 +17,7 @@ import { EvidenceLabels } from '../components/EvidenceLabels'
 
 function readRoute() {
   const hash = window.location.hash.slice(1) || '/unwrapped'
-  if (hash === '/unwrapped' || hash === '/topics' || hash === '/emerging') return { path: hash }
+  if (hash === '/unwrapped' || hash === '/topics' || hash === '/emerging' || hash === '/build') return { path: hash }
   for (const kind of ['topics', 'records']) {
     if (hash.startsWith(`/${kind}/`)) {
       try { return { path: `/${kind}/detail`, id: decodeURIComponent(hash.slice(kind.length + 2)) } } catch { /* Show not found. */ }
@@ -25,6 +29,17 @@ function readRoute() {
   return { path: '/not-found' }
 }
 export default function Shell() {
+  const mode = useResource(detectHub)
+  useEffect(() => () => configureDataset(null), [])
+  if (mode.data) return <DatasetShell mode={mode.data} />
+  // Keep the page frame while the mode is unknown; a hub error never falls back to single mode.
+  return <div className="app-shell">
+    <header className="site-header"><a href="#/unwrapped" className="brand"><span className="brand-mark"><Icon name="quote" size={18} /></span><span>Unwrapathon <span className="brand-sub">Attributable themes</span></span></a></header>
+    <main id="main" tabIndex={-1}><LoadState {...mode} /></main>
+    <footer><p><strong>UI: React</strong> · Mechanical citation checks, not model claims.</p></footer>
+  </div>
+}
+function DatasetShell({ mode }: { mode: HubMode }) {
   const [route, setRoute] = useState(readRoute)
   const [deckVisited, setDeckVisited] = useState(route.path === '/unwrapped')
   const [recordBack, setRecordBack] = useState('#/topics')
@@ -38,7 +53,9 @@ export default function Shell() {
     setRoute({ path: '/topics' })
   }, [])
   const onFallback = useCallback((value: boolean) => setTopicsFallback(value), [])
-  const result = useResource(getThemes)
+  const canRead = !mode.info || !!mode.selected
+  const load = useCallback((signal: AbortSignal) => canRead ? getThemes(signal) : Promise.resolve(null), [canRead])
+  const result = useResource(load)
   const meta = result.data?.meta ?? null
   const dataset = meta?.dataset
   const alpha = meta?.policy?.alpha
@@ -60,14 +77,15 @@ export default function Shell() {
   const fallbacks = [...new Set([...(meta?.fallbacks ?? []), ...deckFallbacks,
     ...(topicsFallback ? ['topics unavailable: showing themes'] : []),
     ...(meta && !dataset ? ['dataset unknown: API metadata does not include dataset'] : [])])]
-  return <EvidenceLabels themes={result.data?.themes ?? []}><div className="app-shell">
+  return <EvidenceLabels themes={result.data?.themes ?? []} enabled={canRead}><div className="app-shell">
     <a className="skip-link" href="#main" onClick={(event) => {
       event.preventDefault()
       document.getElementById('main')?.focus()
     }}>Skip to content</a>
     <header className="site-header">
       <a href="#/unwrapped" className="brand"><span className="brand-mark"><Icon name="quote" size={18} /></span><span>Unwrapathon <span className="brand-sub">Attributable themes</span></span></a>
-      <p className="dataset">Dataset: <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>
+      {mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
+        <p className="dataset">Dataset: <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>}
     </header>
     <nav className="site-nav" aria-label="Main navigation">
       <a href="#/unwrapped" aria-current={route.path === '/unwrapped' ? 'page' : undefined}>Unwrapped</a>
@@ -75,7 +93,12 @@ export default function Shell() {
       <a href="#/emerging" aria-current={route.path === '/emerging' ? 'page' : undefined}>Emerging</a>
     </nav>
     <main id="main" tabIndex={-1}>
-      <LoadState {...result} />
+      {mode.info && !canRead && <p>{mode.unknown !== null ? `Unknown dataset: ${mode.unknown}. Choose a dataset above.`
+        : mode.datasets.length ? `${mode.info.default_dataset ? `Default dataset ${mode.info.default_dataset} not found. ` : ''}Choose a dataset above.`
+        : 'No datasets available. Add a game or app to get started.'}</p>}
+      {route.path === '/build' ? (mode.info ? <Build info={mode.info} /> :
+        <section className="page-heading"><h1>Add a game or app</h1><p>Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
+      {canRead && <LoadState {...result} />}
       {result.data && <>
         {deckVisited && <div hidden={route.path !== '/unwrapped'}><Unwrapped onFallbacks={setDeckFallbacks} onUnavailable={onUnavailable} /></div>}
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} onFallback={onFallback} />}
@@ -85,7 +108,8 @@ export default function Shell() {
         {route.path === '/records/detail' && route.id && <RecordView key={route.id} id={route.id} backHref={recordBack} />}
         {route.path === '/not-found' && <section className="page-heading"><h1>Page not found</h1><p className="muted">That address does not match a topic, theme or tab.</p><a className="back-link" href="#/topics">← Return to topics</a></section>}
       </>}
-      <AskBox meta={meta} />
+      </>}
+      {route.path !== '/build' && canRead && <AskBox meta={meta} />}
     </main>
     <footer>
       <p><strong>UI: React</strong> · Mechanical citation checks, not model claims.</p>

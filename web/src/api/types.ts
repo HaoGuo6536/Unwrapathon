@@ -105,3 +105,31 @@ export interface UnwrappedData {
   schema_version: 1; dataset: string; window: { start: string | null; end: string | null; days: number }
   cards: UnwrappedCardData[]; inputs_sha256: Record<string, string | null>; fallbacks: string[]
 }
+
+// Hand-written mirrors of hub/app.py, hub/search.py and hub/jobs.py.
+export interface HubInfo {
+  builds_enabled: boolean; search_enabled: boolean; offline: boolean
+  call_cap: number; default_dataset: string | null
+}
+export interface Dataset {
+  slug: string; title: string; source_type: SourceType; records: number | null
+  topics: number; window: number | null; created_at: string | number | null
+  protected: boolean; loaded: boolean; has_unwrapped: boolean
+}
+export interface SearchResult {
+  source: 'steam' | 'gplay'; app_id: string; title: string; developer?: string
+  exists: boolean; protected: boolean
+}
+export interface BuildRequest {
+  source: 'steam' | 'gplay'; app_id: string; days: number; max_items: number
+  language: string; lang: string; country: string; rebuild: boolean; offline: boolean
+  rehearse_c8: boolean; title: string | null
+}
+export type BuildState = 'queued' | 'running' | 'succeeded' | 'failed' | 'quota_stopped' | 'capped' | 'cancelled' | 'interrupted'
+export interface BuildJob {
+  job_id: string; slug: string; request: BuildRequest; state: BuildState; stage: string
+  stages_done: string[]; started_at: number; elapsed_s: number; gemini_answers: number; call_cap: number
+  raw: { cached_today: boolean; records: number | null }
+  summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number> }
+  error: string | null; hint: string | null; log_tail?: string[]
+}

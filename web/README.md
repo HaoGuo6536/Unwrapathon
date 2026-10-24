@@ -20,9 +20,40 @@ http://127.0.0.1:8000, stripping the prefix. Override a busy API port with
 API_TARGET=http://127.0.0.1:8001 npm run dev; override the UI port with
 npm run dev -- --port 5174. The server is loopback-only and strict about its port.
 
-The header uses only meta.dataset from the served run. Older APIs without that
-field show "dataset unknown" and disclose it in the footer. No local dataset
-override is supported.
+In single-dataset mode the header uses only meta.dataset from the served run. Older APIs
+without that field show "dataset unknown" and disclose it in the footer.
+
+## Hub mode
+
+From the repository root, `.venv/Scripts/python scripts/hub.py` starts the hub and React together. Startup
+checks /api/hub: only a 404 selects the unchanged single-dataset mode. In hub mode a labelled
+native picker lists titles, source and record counts. The page query `?dataset=<slug>` selects
+the dataset; without it the UI uses a still-listed last-used selection (storage may be blocked),
+then the hub's default_dataset. Unknown selections show a message and picker, not another dataset.
+Switching or opening a build uses a full page navigation to `?dataset=<slug>#/unwrapped`, so
+records, answers and deck positions cannot cross datasets. Dataset calls use /api/d/<slug>/…;
+/hub, /datasets, /search and /builds are never prefixed.
+
+The Add a game or app link opens #/build. Name search runs only on Enter or Search; store
+links and IDs use the same hub parser and work offline. The build form exposes the hub's
+window, review-limit, language, cached-only and rehearsal options. Progress polls every 2 s
+until terminal, with stage marks, elapsed seconds, answer cap, last 20 log lines and Cancel.
+Returning discovers the active or latest job. Failure hints and Resume preserve the original
+request with rebuild=true; success opens the new dataset. Only the hub runs the pipeline.
+The Streamlit fallback has the dataset picker but points to React for builds.
+
+Run the real-hub/fake-build browser acceptance from web/:
+
+    VERIFICATION_DIR="C:/path/to/RUN/hub" npm run test:hub
+
+This starts tests/fixtures/hub_fixture_server.py with two temporary fixture datasets, isolated
+label/build caches and fake_hub_build.py for both build and rehearsal commands. It is offline:
+no pulls, real pipeline stages or provider calls. Success and failing-build scenarios run
+sequentially on Vite port 5173 (the hub's fixed Origin allow-list); a busy 5173 is a hard stop,
+never an excuse to stop someone else's server or widen the hub list. The fixture API uses a
+free port through API_TARGET. Installed Edge drives switching, paste, build, return-to-progress,
+open and failure hints at 1440 and 375 px with screenshots and JSON evidence. Owned process
+trees are stopped and both ports checked closed. No browser or npm dependency is downloaded.
 
 ## Behaviour
 

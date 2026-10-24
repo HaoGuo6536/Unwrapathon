@@ -22,8 +22,15 @@ export class ApiError extends Error {
   }
 }
 
+let selectedDataset: string | null = null
+export function configureDataset(slug: string | null) {
+  if (slug !== selectedDataset) records.clear()
+  selectedDataset = slug
+}
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init)
+  const datasetEndpoint = /^\/(themes|topics|emerging|records|unwrapped|ask|ransom)(?:[/?]|$)/.test(path)
+  const prefix = selectedDataset && datasetEndpoint ? `/d/${encodeURIComponent(selectedDataset)}` : ''
+  const response = await fetch(`/api${prefix}${path}`, init)
   const text = await response.text()
   let body: unknown = text
   try { body = text ? JSON.parse(text) : null } catch { /* Preserve non-JSON errors, too. */ }

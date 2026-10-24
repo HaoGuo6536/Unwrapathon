@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:browser": "node tests/browser-smoke.mjs",
-    "test:smoke": "node tests/smoke.mjs"
+    "test:smoke": "node tests/smoke.mjs",
+    "test:hub": "node tests/hub-smoke.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "5.3.0",

@@ -802,3 +802,80 @@ def test_ransom_compact_captions_and_abstention_are_not_rejected_notes(run, monk
     assert texts == [answer["question"], app.NO_FRAGMENTS_TEXT, "Nearest topics:"]
     assert not captions
     assert buttons[0][1]["help"] == run["topics"][0]["label"]["label"]
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_hub_discovery_failure_keeps_single_ui_hidden(monkeypatch, status):
+    calls = []
+    monkeypatch.setattr(app, "cached_get", lambda *args: (status, {}))
+    monkeypatch.setattr(app.st.sidebar, "selectbox", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(app.st.sidebar, "caption", lambda *a, **k: calls.append(a))
+    assert app.dataset_api_url("http://test") == "http://test"
+    assert calls == []
+
+
+def test_hub_picker_prefixes_all_data_and_clears_cross_dataset_answers(run, monkeypatch):
+    calls = []
+    themes = {item["theme_id"]: item for item in run["themes"]}
+
+    def respond(client, method, url, **kwargs):
+        path = httpx.URL(url).path
+        calls.append((method, path))
+        if path == "/hub":
+            payload = {"default_dataset": "steam_10"}
+        elif path == "/datasets":
+            payload = [{"slug": slug, "title": title, "source_type": source, "records": 12}
+                       for slug, title, source in (("steam_10", "Ten", "steam"),
+                                                   ("gplay_com_example", "Example", "app_store"))]
+        else:
+            assert path.startswith(("/d/steam_10/", "/d/gplay_com_example/")), path
+            endpoint = "/" + path.split("/", 3)[-1]
+            if endpoint == "/topics":
+                payload = {"meta": run["meta"], "topics": run["topics"]}
+            elif endpoint == "/emerging":
+                payload = {"themes": []}
+            elif endpoint == "/unwrapped":
+                return httpx.Response(404, json={}, request=httpx.Request(method, url))
+            elif endpoint.startswith("/themes/"):
+                payload = dict(themes[endpoint.split("/")[-1]], children=[])
+            elif endpoint.startswith("/records/"):
+                payload = run["records"][endpoint.split("/")[-1]]
+            elif endpoint == "/ask":
+                payload = {"question": "why", "source": "cache", "theme_ids": [],
+                           "label": themes["partial"]["label"], "verification": themes["partial"]["verification"]}
+            else:
+                raise AssertionError(path)
+        return httpx.Response(200, json=payload, request=httpx.Request(method, url))
+
+    monkeypatch.setattr(httpx.Client, "request", respond)
+    monkeypatch.setattr("sys.argv", [str(APP_PATH)])
+    page = AppTest.from_file(str(APP_PATH), default_timeout=20).run()
+    assert not page.exception
+    picker = page.sidebar.selectbox[0]
+    assert picker.label == "Dataset" and picker.value == "steam_10"
+    assert "Ten · Steam · 12 records" in picker.options
+    assert any("http://127.0.0.1:5173/#/build" in item.value for item in page.sidebar.caption)
+    page.text_input[0].input("why")
+    next(item for item in page.button if item.label == "Ask").click().run()
+    assert ("POST", "/d/steam_10/ask") in calls
+    assert "ask_answer" in page.session_state
+    page.sidebar.selectbox[0].select("gplay_com_example").run()
+    assert not page.exception
+    assert page.session_state["api_url"].endswith("/d/gplay_com_example")
+    assert "ask_answer" not in page.session_state
+    assert ("GET", "/d/gplay_com_example/topics") in calls
+    assert calls.count(("GET", "/hub")) == 1
+    assert calls.count(("GET", "/datasets")) == 1
+
+
+def test_hub_discovery_network_failure_is_cached(monkeypatch):
+    calls = []
+
+    def fail(*args):
+        calls.append(args)
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(app, "cached_get", fail)
+    assert app.dataset_api_url("http://test") == "http://test"
+    assert app.dataset_api_url("http://test") == "http://test"
+    assert len(calls) == 1
