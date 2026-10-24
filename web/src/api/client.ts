@@ -1,4 +1,4 @@
-import type { AskAnswer, RansomAnswer, RecordDetail, ThemeDetail, ThemeListResponse, Topic, TopicListResponse, UnwrappedData } from './types'
+import type { AskAnswer, RansomAnswer, RecordDetail, SplitComparison, ThemeDetail, ThemeListResponse, Topic, TopicListResponse, UnwrappedData } from './types'
 
 function bodyMessage(body: unknown): string | undefined {
   if (!body || typeof body !== 'object') return typeof body === 'string' ? body : undefined
@@ -28,7 +28,7 @@ export function configureDataset(slug: string | null) {
   selectedDataset = slug
 }
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const datasetEndpoint = /^\/(themes|topics|emerging|records|unwrapped|ask|ransom)(?:[/?]|$)/.test(path)
+  const datasetEndpoint = /^\/(themes|topics|emerging|records|unwrapped|ask|ransom|splits)(?:[/?]|$)/.test(path)
   const prefix = selectedDataset && datasetEndpoint ? `/d/${encodeURIComponent(selectedDataset)}` : ''
   const response = await fetch(`/api${prefix}${path}`, init)
   const text = await response.text()
@@ -44,6 +44,7 @@ export const getEmerging = (all = false, signal?: AbortSignal) => request<ThemeL
 export const getTopics = (signal?: AbortSignal) => request<TopicListResponse>('/topics', { signal })
 export const getTopic = (id: string, signal?: AbortSignal) => request<Topic>(`/topics/${encodeURIComponent(id)}`, { signal })
 export const getUnwrapped = (signal?: AbortSignal) => request<UnwrappedData>('/unwrapped', { signal })
+export const getSplits = (view: string, signal?: AbortSignal) => request<SplitComparison>(`/splits?view=${encodeURIComponent(view)}`, { signal })
 export const ransom = (question: string, mode: 'live' | 'lucky_dip', signal?: AbortSignal) => request<RansomAnswer>('/ransom', {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, mode }), signal,
 })

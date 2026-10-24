@@ -57,3 +57,6 @@ Thumbs.db
 
 # Impeccable review captures (regenerable)
 web/.impeccable/review/
+
+# Local presentation sources, render scripts and exported figures
+/docs/pitch/
