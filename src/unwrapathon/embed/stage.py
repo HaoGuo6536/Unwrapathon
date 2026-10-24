@@ -74,7 +74,8 @@ def embedding_sha256(vectors: np.ndarray, ids: list[str]) -> str:
     return digest.hexdigest()
 
 
-def run_stage(dataset: str, settings: Settings, embed_model: str | None = None) -> dict:
+def run_stage(dataset: str, settings: Settings, embed_model: str | None = None, *,
+              offline: bool = False) -> dict:
     directory = processed_dir(dataset)
     records_path = directory / "records.jsonl"
     original = records_path.read_bytes()
@@ -85,6 +86,7 @@ def run_stage(dataset: str, settings: Settings, embed_model: str | None = None) 
         model_name=embed_model if embed_model is not None else settings.embed_model,
         fallback=None if embed_model is not None else settings.embed_fallback,
     )
+    embedder.offline = offline
     cache = EmbeddingCache(embedder.model_name,
                            encoding_scheme=getattr(embedder, "encoding_scheme", ENCODING_SCHEME))
     keys = [text_key(block.text) for block in blocks] + [record.content_hash for record in records]

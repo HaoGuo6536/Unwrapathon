@@ -4,7 +4,7 @@ type: spec
 title: Attributable theme tracker prototype
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-23
+updated: 2026-10-24
 owner: Hao Guo
 supersedes: none
 superseded_by: none
@@ -283,10 +283,17 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
 
 **S3 Embedding**
 
-- Model: `BAAI/bge-small-en-v1.5` (384-d) by default; `all-MiniLM-L6-v2` as the fallback if
-  loading the primary model fails. Both are English-only, so near-duplicate marking skips
-  mostly non-Latin text (S1 step 3).
-- **Canonical encoding:** `single_text_v1` names the cache namespace. Since PLAN-020 D4
+- Model (PLAN-021, user request 2026-10-24): OpenAI `text-embedding-3-small`, 384-d,
+  is the default for new runs. Up to four requests of 256 inputs run concurrently,
+  each bounded to 64,000 tokens; inputs use cl100k_base, truncated at 8,191 tokens
+  with a visible fallback log. API errors propagate without changing vector spaces.
+  `openai_v1_d384_cl100k_truncate8191` pins provider preprocessing and dimensions in
+  the exact-text cache. Cached vectors and group-label vectors replay locally;
+  offline cache misses fail before any API request. Live queries use the run's model.
+  `BAAI/bge-small-en-v1.5` remains explicitly selectable, with the existing local-only
+  MiniLM load fallback. The conservative non-Latin near-dupe rule and all similarity
+  thresholds are retained; their quality on OpenAI is not yet established.
+- **Local canonical encoding:** `single_text_v1` names the local cache namespace. Since PLAN-020 D4
   (2026-10-24) new texts are encoded in batches of 16, formed in (length, text) order so a given
   set of texts always forms the same batches; their vectors differ from one-text passes by at
   most a few 1e-7, and existing cached rows are reused unchanged (`Embedder(batch_size=1)` keeps
@@ -358,7 +365,7 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   - Eligible roots have a reverified `VERIFIED` or `PARTIAL` label. Unlabelled, unchecked,
     `REJECTED` and zero-direction roots stay singletons; children do not participate.
   - Encode the title and `title + ". " + summary` separately with the run's model and
-    `single_text_v1`. Normalise each, subtract the mean of **all unit block embeddings**
+    its recorded encoding scheme. Normalise each, subtract the mean of **all unit block embeddings**
     (including noise; do not normalise the mean), and re-normalise. Concatenate the
     centred views weighted by √0.75 (title) and √0.25 (full label).
   - Start with singleton themes. Greedily merge by highest centroid cosine at
@@ -497,6 +504,8 @@ with expected counts even a label-aware detector that obeys the guard reaches on
 known week make sense to a human (e.g. finals week → "study spaces", move-in → "parking").
 
 - **S6.5 Shifting readout** (PLAN-013 Part B; amended 2026-10-22 by change 14, R17).
+  PLAN-021: the trained detector is BGE-specific and is withheld with a visible
+  fallback for other recorded embedding models, including OpenAI at the same dimension.
   For each top-level theme, `c_t` is the re-normalised mean of the bucket's countable
   member-block embeddings (undefined when n < 5), minus one panel-wide centre: the mean of
   all themes' defined centroids over the first 14 buckets (`temporal/centroids.py`,
@@ -747,7 +756,7 @@ any of it at the event.
 | Layer | Choice | Fallback |
 |---|---|---|
 | Language | Python 3.11+ | — |
-| Embeddings | `sentence-transformers` with `BAAI/bge-small-en-v1.5` | `all-MiniLM-L6-v2` |
+| Embeddings | OpenAI `text-embedding-3-small`, 384-d | Explicit local `BAAI/bge-small-en-v1.5`; MiniLM fallback on local load failure only |
 | Clustering | `umap-learn` + `hdbscan` | scikit-learn `AgglomerativeClustering` + label propagation on the kNN graph |
 | Graph | `networkx` + `scipy.sparse` | — |
 | Temporal gate | `numpy` (+ `torch` only if the S6.4 optional path is used) | — |

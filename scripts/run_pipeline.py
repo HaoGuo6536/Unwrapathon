@@ -114,6 +114,8 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"raw_globs": raw, "window_days": window}
     elif stage == "embed":
         kwargs = {"embed_model": args.embed_model}
+        if args.offline:
+            kwargs["offline"] = True
     elif stage == "themes":
         kwargs = {"round0": args.round0}
         if second:

@@ -22,13 +22,13 @@ def test_encode_uses_canonical_batches():
         calls.append((list(texts), options))
         return np.asarray([[len(text)] + [0.0] * 383 for text in texts], dtype=np.float32)
 
-    embedder = Embedder(batch_size=128)
+    embedder = Embedder(model_name="BAAI/bge-small-en-v1.5", batch_size=128)
     embedder._model = SimpleNamespace(encode=encode)
     out = embedder.encode(["a different length", "b", "a"])
     # PLAN-020 D4: batches are formed in (length, text) order and results come back in input order.
     assert calls[0][0] == ["a", "b", "a different length"] and calls[0][1]["batch_size"] == 128
     assert out[:, 0].tolist() == [18, 1, 1]
-    single = Embedder(batch_size=1)
+    single = Embedder(model_name="BAAI/bge-small-en-v1.5", batch_size=1)
     single._model = SimpleNamespace(encode=encode)
     single.encode(["x", "yy"])
     assert calls[1] == (["x", "yy"], calls[1][1]) and calls[1][1]["batch_size"] == 1
@@ -38,7 +38,7 @@ def test_encode_uses_canonical_batches():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("model_name", [Settings().embed_model, Settings().embed_fallback])
+@pytest.mark.parametrize("model_name", ["BAAI/bge-small-en-v1.5", Settings().embed_fallback])
 def test_text_bytes_independent_of_order_and_close_to_single_passes(model_name):
     assert os.environ["HF_HUB_OFFLINE"] == "1"
     texts = ["Offline playback stops when the screen locks.", "Too many ads!",

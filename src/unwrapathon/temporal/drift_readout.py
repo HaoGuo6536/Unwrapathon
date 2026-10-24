@@ -203,6 +203,11 @@ def load_readout(directory: Path, themes, records, buckets, space="centered", ru
     """Fail closed for optional drift inputs; scalar temporal processing is independent."""
     digest = None
     try:
+        stats_path = directory / "embed_stats.json"
+        if stats_path.exists():
+            model = json.loads(stats_path.read_text(encoding="utf-8")).get("model_used")
+            if model and model != "BAAI/bge-small-en-v1.5":
+                raise ValueError("E10 drift model was trained on BGE; incompatible embedding model: " + model)
         target = paths.cache_dir("drift") / "v2" / "vector_params.json"
         blob = target.read_bytes()
         actual = hashlib.sha256(blob).hexdigest()

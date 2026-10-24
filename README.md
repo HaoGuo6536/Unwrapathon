@@ -19,7 +19,7 @@ writes its own.
 | Stage | What it does |
 |---|---|
 | ingest | Source adapters pull into a per-app, per-day raw cache, storing only salted author hashes. Text is normalised, exact duplicates (SHA-256) and records under 20 characters are dropped, and long reviews are packed into 40–300-character blocks. |
-| embed | Embeds blocks with `BAAI/bge-small-en-v1.5` (cached by exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
+| embed | Embeds blocks with OpenAI `text-embedding-3-small` at 384 dimensions (cached by model, encoding and exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
 | themes | UMAP + HDBSCAN with a 10% cluster-size cap, then up to five centroid-merge rounds in mean-centred space (τ = 0.6) that refuse chained merges. Pre-merge clusters stay as child themes; theme IDs hash their founding blocks. |
 | temporal | Each theme's daily share of reviews feeds a gated, decaying memory. **Emerging** means at least 2× the decayed baseline with n ≥ 5 on two consecutive days; **Fading** and a separate **Shifting** (content drift) readout are written too. |
 | label | The LLM (OpenAI `gpt-6-luna` by default, Gemini without an OpenAI key, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
@@ -54,13 +54,19 @@ Commands below are for Git Bash on Windows, from the repository root.
        npm ci --prefix web
 
 3. **Secrets.** Copy `.env.example` to `.env` (the dot matters: only `.env` is gitignored) and
-   fill in `OPENAI_API_KEY` (or `GEMINI_API_KEY`, used while the OpenAI key is empty) and
-   `AUTHOR_HASH_SALT`. Fresh live builds need a model key and the salt.
-4. **Embedding model.** Download `BAAI/bge-small-en-v1.5` (about 400 MB) into the Hugging
-   Face cache once. Tests marked `slow` run offline and fail without it; after this, set
-   `HF_HUB_OFFLINE=1` in `.env` for offline demos.
+   fill in `OPENAI_API_KEY` and `AUTHOR_HASH_SALT`. New builds use the OpenAI key for
+   embeddings. `GEMINI_API_KEY` remains an optional labelling provider.
+4. **Embedding model.** New builds use OpenAI `text-embedding-3-small`, 384 dimensions,
+   with up to four requests of 256 texts in flight. Cached vectors replay locally;
+   `--offline` refuses uncached API embeddings. Model changes require rebuilding
+   derived themes; old BGE snapshots keep using their recorded model for questions.
+   To explicitly run the local encoder, pass `--embed-model BAAI/bge-small-en-v1.5`
+   to `scripts/run_pipeline.py`. Local-model tests marked `slow` need cached weights:
 
        .venv/Scripts/python -c "from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-small-en-v1.5')"
+
+   BGE-trained Shifting detection is withheld for OpenAI runs. Existing similarity
+   thresholds are retained and need a quality evaluation in the new vector space.
 
 5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. A fresh clone skips
    tests that need local datasets, trained gate artifacts, Streamlit or `RUN_LIVE_TESTS=1`.
