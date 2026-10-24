@@ -1,0 +1,117 @@
+"""Offline raw-cache to evidence stage and its deterministic artifacts."""
+
+import glob
+import json
+import math
+import time
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from unwrapathon.config import Settings
+from unwrapathon.contracts import EvidenceRecord, RawItem
+from unwrapathon.ingest.ingest import ingest
+from unwrapathon.ingest.segment import block_distribution, segment
+from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+from unwrapathon.log import drain_fallbacks
+from unwrapathon.paths import processed_dir
+
+
+def join_ratings(records, raw_items, previous=None):
+    """Join by source/external ID; invalid or conflicting scores become null.
+
+    Preserve existing ratings on incremental ingestion when their raw review is
+    absent. A text-identical duplicate never supplies its stars to the winner.
+    """
+    scores = {}
+    for item in raw_items:
+        key = (item.source_type.value, item.external_id)
+        value = item.metadata.get("score")
+        value = value if type(value) is int and 1 <= value <= 5 else None
+        if key in scores and scores[key] != value:
+            value = None
+        scores[key] = value
+    previous = previous or {}
+    return {record.record_id: scores.get((record.source_type.value, record.provenance.external_id),
+                                         previous.get(record.record_id)) for record in records}
+
+
+def run_stage(
+    dataset: str, settings: Settings, raw_globs: Iterable[str], window_days: float | None = None,
+) -> dict[str, Any]:
+    directory = processed_dir(dataset)
+    if window_days is not None and (not math.isfinite(window_days) or window_days < 0):
+        raise ValueError("window_days must be finite and non-negative")
+    raw_files = sorted({str(Path(match).resolve()) for pattern in raw_globs
+                        for match in glob.glob(pattern) if Path(match).is_file()})
+    if not raw_files:
+        raise FileNotFoundError("No raw files matched raw_globs")
+    raw_items = [item for path in raw_files for item in read_jsonl(path, RawItem)]
+    records_path = directory / "records.jsonl"
+    existing = read_jsonl(records_path, EvidenceRecord) if records_path.exists() else []
+    manifest_path = directory / "dataset.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.exists() else {}
+    if records_path.exists() and window_days != manifest.get("window_days"):
+        raise ValueError("window_days differs from the existing dataset; use a new dataset slug")
+    sources = {item.source_type.value for item in raw_items + existing}
+    if manifest.get("source_type") is not None:
+        sources.add(manifest["source_type"])
+    if len(sources) > 1:
+        raise ValueError("A dataset must contain exactly one source_type")
+    if not sources:
+        raise ValueError("Cannot determine source_type from empty input; supply raw items")
+    selected = raw_items
+    if window_days is not None and raw_items:
+        cutoff = max(item.source_timestamp for item in raw_items) - window_days * 86400
+        selected = [item for item in raw_items if item.source_timestamp >= cutoff]
+    outside_window = len(raw_items) - len(selected)
+    unique_items: dict[tuple[str, str], RawItem] = {}
+    for item in sorted(selected, key=lambda item: (
+        item.source_timestamp, item.external_id, item.metadata.get("fetched_at", 0),
+    )):
+        unique_items.setdefault((item.source_type.value, item.external_id), item)
+    repeated_external_id = len(selected) - len(unique_items)
+    selected = list(unique_items.values())
+    result = ingest(selected, existing=existing, settings=settings)
+    existing_ids = {record.record_id for record in existing}
+    # Existing records are not re-segmented; preserve downstream block annotations.
+    for record in result.records:
+        if record.record_id not in existing_ids:
+            record.blocks = segment(record, settings)
+    duplicates_path = directory / "duplicates.jsonl"
+    prior_duplicates = []
+    if duplicates_path.exists():
+        prior_duplicates = [json.loads(line) for line in
+                            duplicates_path.read_text(encoding="utf-8").split("\n") if line.strip()]
+    duplicate_keys = ("external_id", "source_uri", "content_hash", "duplicate_of")
+    duplicates = {tuple(row[key] for key in duplicate_keys): row
+                  for row in prior_duplicates + result.duplicates}
+    stats = result.stats
+    stats.update(
+        raw_items=len(raw_items), outside_window=outside_window,
+        repeated_external_id=repeated_external_id,
+        records=len(result.records), blocks=sum(len(record.blocks) for record in result.records),
+        dupe_rate=stats["exact_duplicates"] / len(selected) if selected else 0.0,
+    )
+    if stats["raw_items"] != sum(stats[key] for key in (
+        "new_records", "too_short", "exact_duplicates", "skipped_existing", "outside_window",
+        "repeated_external_id",
+    )):
+        raise RuntimeError(f"Ingest accounting mismatch: {stats}")
+    stats.update(block_distribution(result.records))
+    ratings_path = directory / "ratings.json"
+    previous_ratings = json.loads(ratings_path.read_text(encoding="utf-8")) if ratings_path.exists() else {}
+    ratings = join_ratings(result.records, raw_items, previous_ratings)
+    stats["missing_ratings"] = sum(value is None for value in ratings.values())
+    stats["missing_rating_share"] = stats["missing_ratings"] / len(ratings) if ratings else 0.0
+    stats["fallbacks"] = drain_fallbacks()
+    write_json_atomic(manifest_path, {
+        "dataset": dataset, "source_type": next(iter(sources)),
+        "raw_files": sorted(set(manifest.get("raw_files", [])) | set(raw_files)),
+        "created_at": manifest.get("created_at", time.time()), "window_days": window_days,
+    })
+    write_jsonl_atomic(records_path, result.records)
+    write_jsonl_atomic(duplicates_path, [duplicates[key] for key in sorted(duplicates)])
+    write_json_atomic(ratings_path, ratings)
+    write_json_atomic(directory / "ingest_stats.json", stats)
+    return stats

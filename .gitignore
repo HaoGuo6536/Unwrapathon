@@ -1,0 +1,45 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node
+node_modules/
+.next/
+
+# Data and model caches
+data/raw/
+data/cache/
+data/processed/
+models/
+*.parquet
+*.npy
+*.pt
+*.safetensors
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ast-grep skill binary cache (never populated: do not run its installer)
+.claude/skills/ast-grep/bin/
+
+# GitNexus index (rebuild with `gitnexus analyze`)
+.gitnexus/
+
+# Claude Code local settings
+.claude/settings.local.json

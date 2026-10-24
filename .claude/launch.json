@@ -1,0 +1,41 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api-spotify-90d",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/serve.py", "--dataset", "spotify_90d", "--offline", "--no-ask-model", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "api-steam-hades",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/serve.py", "--dataset", "steam_1145360", "--offline", "--no-ask-model", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "api-fixture",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/serve.py", "--dataset", "fixture", "--run", "tests/fixtures/run_fixture.json", "--offline", "--no-ask-model", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "npm.cmd",
+      "runtimeArgs": ["--prefix", "web", "run", "dev"],
+      "port": 5173
+    },
+    {
+      "name": "hub",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/hub.py"],
+      "port": 5173
+    },
+    {
+      "name": "streamlit",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "streamlit", "run", "scripts/streamlit_app.py", "--server.port", "8501", "--server.headless", "true", "--browser.gatherUsageStats", "false", "--", "--api", "http://127.0.0.1:8000"],
+      "port": 8501
+    }
+  ]
+}

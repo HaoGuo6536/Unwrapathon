@@ -1,0 +1,173 @@
+"""Google Play reviews, with an explicit offline CSV fallback."""
+
+import csv
+import time
+from collections.abc import Callable, Iterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
+
+from unwrapathon.contracts import RawItem, SourceType
+from unwrapathon.ingest.adapters.base import hash_author
+from unwrapathon.log import get_logger, log_fallback
+
+
+class _IntSort(int):
+    """Sort.NEWEST stand-in with the `.value` the real reviews() reads, without importing it."""
+
+    @property
+    def value(self) -> int:
+        return int(self)
+
+
+_NEWEST = _IntSort(2)
+
+
+def _inner(token: Any) -> Any:
+    return getattr(token, "token", token)
+
+
+class GooglePlayAdapter:
+    source_type = SourceType.APP_STORE
+    adapter_version = "1"
+
+    def __init__(self, salt: bytes, reviews_fn: Callable[..., Any] | None = None,
+                 sleep_s: float = 0.5, sleep_fn: Callable[[float], None] = time.sleep,
+                 allow_partial: bool = False):
+        if sleep_s < 0:
+            raise ValueError("sleep_s must be non-negative")
+        self.salt = salt
+        self.reviews_fn = reviews_fn
+        self.sleep_s = sleep_s
+        self.sleep_fn = sleep_fn
+        self.allow_partial = allow_partial
+
+    def _item(self, review: dict[str, Any], app_id: str, timestamp: float) -> RawItem:
+        review_id = str(review["reviewId"])
+        return RawItem(
+            source_type=self.source_type,
+            source_uri="https://play.google.com/store/apps/details?" + urlencode({
+                "id": app_id, "reviewId": review_id,
+            }),
+            external_id=review_id,
+            author_hash=hash_author(review.get("userName"), self.salt),
+            text=review["content"], source_timestamp=timestamp,
+            metadata={"app_id": app_id, "score": int(review["score"]),
+                      "thumbsUpCount": int(review.get("thumbsUpCount") or 0),
+                      "appVersion": review.get("appVersion") or "",
+                      "fetched_at": time.time(), "adapter_version": self.adapter_version},
+        )
+
+    def fetch(self, app_id: str, since: float, lang: str = "en", country: str = "us",
+              max_items: int | None = None) -> Iterator[RawItem]:
+        if max_items is not None and max_items < 0:
+            raise ValueError("max_items must be non-negative")
+        if max_items == 0:
+            return
+        reviews_fn = self.reviews_fn
+        sort: Any = _NEWEST  # Sort.NEWEST's value, also accepted by the real reviews().
+        if reviews_fn is None:
+            # Import only for live pulls: the scraper disables urllib TLS verification
+            # process-wide at import time. CSV-only runs and injected stubs avoid it.
+            from google_play_scraper import Sort, reviews
+
+            reviews_fn = reviews
+            sort = Sort.NEWEST
+        token = None
+        emitted = 0
+        pages = skipped = 0
+        oldest = None
+        logger = get_logger(__name__)
+        seen: set[str] = set()
+        confirming_end = False
+        confirmed_len = 0
+        while True:
+            prev = token
+            for delay in (0, 5, 15, 45):
+                if delay:
+                    self.sleep_fn(delay)
+                page, token = reviews_fn(
+                    app_id, lang=lang, country=country, sort=sort, count=200,
+                    continuation_token=prev,
+                )
+                if page:
+                    break
+            if not page:
+                detail = (f"Google Play pull ended early at oldest={oldest} "
+                          f"(since={since}) after {pages} pages")
+                if self.allow_partial:
+                    log_fallback(logger, "Google Play partial pull", detail)
+                    return
+                raise RuntimeError(detail)
+            pages += 1
+            for review in page:
+                review_id = str(review.get("reviewId"))
+                if review_id in seen:
+                    continue  # re-requested page (end confirmation) repeats reviews
+                seen.add(review_id)
+                if review.get("at") is None or review.get("score") is None:
+                    skipped += 1
+                    logger.debug("skipped %d Google Play reviews with missing at or score", skipped)
+                    continue
+                # The scraper uses datetime.fromtimestamp: naive LOCAL time, not UTC.
+                # timestamp() reverses that conversion; replacing tzinfo would shift epochs.
+                timestamp = review["at"].timestamp()
+                if timestamp < since:
+                    return
+                if not (review.get("content") or "").strip():
+                    continue
+                oldest = timestamp if oldest is None else min(oldest, timestamp)
+                yield self._item(review, app_id, timestamp)
+                emitted += 1
+                if max_items is not None and emitted >= max_items:
+                    return
+            if _inner(token) is None:
+                # reviews() returns a None token both at the real end and when a later
+                # internal fetch failed mid-call (it swallows the exception), so re-request
+                # this page once: a real end repeats with as many reviews and a None token.
+                if confirming_end and len(page) >= confirmed_len:
+                    return
+                if confirming_end:
+                    detail = (f"Google Play pull ended early at oldest={oldest} "
+                              f"(since={since}) after {pages} pages (short re-request)")
+                    if self.allow_partial:
+                        log_fallback(logger, "Google Play partial pull", detail)
+                        return
+                    raise RuntimeError(detail)
+                confirming_end, confirmed_len, token = True, len(page), prev
+            else:
+                confirming_end = False
+            self.sleep_fn(self.sleep_s)
+
+    def fetch_csv(self, path: str | Path, app_id: str = "", since: float = 0,
+                  max_items: int | None = None) -> Iterator[RawItem]:
+        if max_items is not None and max_items < 0:
+            raise ValueError("max_items must be non-negative")
+        log_fallback(get_logger(__name__), "Google Play CSV", str(path))
+        if max_items == 0:
+            return
+        emitted = 0
+        skipped = 0
+        logger = get_logger(__name__)
+        with Path(path).open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.DictReader(stream)
+            required = {"reviewId", "content", "at", "score"}
+            if not required.issubset(reader.fieldnames or []):
+                raise ValueError("Reviews CSV requires reviewId, content, at, score columns")
+            for row in reader:
+                if row.get("at") in (None, "") or row.get("score") in (None, ""):
+                    skipped += 1
+                    logger.debug("skipped %d Google Play reviews with missing at or score", skipped)
+                    continue
+                at = datetime.fromisoformat(row["at"])
+                # CSV exports, unlike the live scraper, define naive timestamps as UTC.
+                if at.tzinfo is None:
+                    at = at.replace(tzinfo=UTC)
+                timestamp = at.timestamp()
+                if timestamp < since or not (row.get("content") or "").strip():
+                    continue  # CSV order is not guaranteed.
+                yield self._item(row, app_id, timestamp)
+                emitted += 1
+                if max_items is not None and emitted >= max_items:
+                    return

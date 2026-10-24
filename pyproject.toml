@@ -1,0 +1,48 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "unwrapathon"
+version = "0.1.0"
+description = "Attributable theme tracker: public customer text to verified, quote-backed themes and emerging issues."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "sentence-transformers",
+    "scikit-learn",
+    "hdbscan",
+    "umap-learn",
+    "networkx",
+    "numpy",
+    "scipy",
+    "pydantic>=2",
+    "pandas",
+    "anthropic",
+    "google-genai",
+    "google-play-scraper",
+    "kaggle",
+    "fastapi",
+    "uvicorn",
+    "python-dotenv",
+    "praw",
+    "httpx",
+]
+
+[project.optional-dependencies]
+ui-fallback = ["streamlit==1.66.0"]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: needs a locally cached embedding model",
+    "live: network or paid API; skipped unless RUN_LIVE_TESTS=1",
+]

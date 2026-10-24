@@ -1,0 +1,266 @@
+"""Two-phase bounded labelling with one verifier-driven correction attempt."""
+
+import asyncio
+import json
+
+import numpy as np
+
+from unwrapathon.config import Settings
+from unwrapathon.contracts import (
+    EvidenceRecord,
+    Theme,
+    ThemeLabel,
+    Verdict,
+    VerificationResult,
+)
+from unwrapathon.ingest.near_dupe import is_countable
+from unwrapathon.ingest.spans import build_member_spans
+from unwrapathon.io import read_jsonl
+from unwrapathon.label.cache import cache_key, read_cached, write_cached
+from unwrapathon.label.client import CallResult, acall_structured, make_client
+from unwrapathon.label.models import LabelAttempt
+from unwrapathon.label.prompt import (
+    SYSTEM_PROMPT,
+    build_group_prompt,
+    build_theme_prompt,
+)
+from unwrapathon.label.schema import THEME_LABEL_SCHEMA, check_label_limits
+from unwrapathon.log import get_logger, log_fallback
+from unwrapathon.paths import processed_dir
+from unwrapathon.verify.verifier import verify
+
+logger = get_logger(__name__)
+
+
+def resolve_model(settings: Settings, provider: str, model: str | None) -> str:
+    if provider not in {"gemini", "anthropic"}:
+        raise ValueError(f"Unknown label provider: {provider}")
+    return model or (settings.gemini_label_model if provider == "gemini" else settings.label_model)
+
+
+async def label_themes(
+    dataset: str, settings: Settings, model: str | None = None, *,
+    provider: str | None = None, limit: int | None = None, offline: bool = False,
+    no_label_cache: bool = False, client=None,
+) -> list[LabelAttempt]:
+    provider = provider or settings.label_provider
+    model = resolve_model(settings, provider, model)
+    if limit is not None and limit < 0:
+        raise ValueError("limit must be nonnegative")
+    if settings.label_concurrency < 1:
+        raise ValueError("label_concurrency must be positive")
+    root = processed_dir(dataset)
+    themes = read_jsonl(root / "themes.jsonl", Theme)
+    records = {record.record_id: record for record in read_jsonl(root / "records.jsonl", EvidenceRecord)}
+    raw_texts = {record_id: record.content_raw for record_id, record in records.items()}
+    block_emb = np.load(root / "block_embeddings.npy", allow_pickle=False)
+    block_ids = (root / "block_ids.txt").read_text(encoding="utf-8").splitlines()
+    if (block_emb.ndim != 2 or len(block_ids) != len(block_emb)
+            or len(set(block_ids)) != len(block_ids) or not np.isfinite(block_emb).all()):
+        raise ValueError("block embeddings and IDs must be finite, unique and row-aligned")
+    block_index = {block_id: index for index, block_id in enumerate(block_ids)}
+    if len({theme.theme_id for theme in themes}) != len(themes):
+        raise ValueError("theme IDs must be unique")
+    temporal_path = root / "temporal.json"
+    temporal = json.loads(temporal_path.read_text(encoding="utf-8")) if temporal_path.exists() else {}
+
+    def size(theme):
+        return sum(is_countable(records[rid]) for rid in set(theme.member_record_ids) if rid in records)
+
+    parents = sorted(
+        (theme for theme in themes if theme.parent_theme_id is None and size(theme) >= settings.min_records),
+        key=lambda theme: (-size(theme), theme.theme_id),
+    )
+    if limit is not None:
+        parents = parents[:limit]
+    parent_ids = {theme.theme_id for theme in parents}
+    children = sorted((theme for theme in themes if theme.parent_theme_id in parent_ids),
+                      key=lambda theme: theme.theme_id)
+    semaphore = asyncio.Semaphore(settings.label_concurrency)
+    finals: dict[str, ThemeLabel | None] = {}
+    owned_client = False
+
+    async def request(prompt):
+        nonlocal client, owned_client
+        kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT, "user": prompt,
+                  "schema": THEME_LABEL_SCHEMA, "effort": settings.label_effort,
+                  "thinking_level": settings.gemini_thinking_level}
+        key = cache_key(**kwargs)
+        if not no_label_cache and (cached := read_cached(key)) is not None:
+            if cached.fell_back:
+                log_fallback(logger, "label model", f"{model} -> {cached.model_served} (cached)")
+            return cached, True
+        if offline:
+            return CallResult(error="offline"), False
+        if client is None:
+            client = make_client(provider, settings)
+            owned_client = True
+        result = await acall_structured(client, **kwargs)
+        if not no_label_cache:
+            try:
+                write_cached(key, result)
+            except (OSError, TypeError, ValueError) as exc:
+                logger.warning("Could not write label cache (%s); keeping model answer", type(exc).__name__)
+        return result, False
+
+    async def one_theme(theme):
+        async with semaphore:
+            parent_label = finals.get(theme.parent_theme_id)
+            if theme.parent_theme_id is not None and size(theme) < 3:
+                finals[theme.theme_id] = parent_label
+                return [LabelAttempt(
+                    theme_id=theme.theme_id, attempt=1, model_requested=model,
+                    label=parent_label, skipped_small_child=True,
+                    verification=VerificationResult(
+                        verdict=Verdict.REJECTED, checked=0, passed=0,
+                        explanation="Skipped child with fewer than 3 distinct countable member records; "
+                                    "inherited parent label is not verified for this child.",
+                    ),
+                )]
+            counts = temporal.get("themes", {}).get(theme.theme_id, {}).get("bucket_counts")
+            original = build_theme_prompt(theme, records, block_emb, block_index, parent_label, counts)
+            prompt = original
+            attempts = []
+            member_spans = build_member_spans(theme, records)
+            for number in (1, 2):
+                try:
+                    result, hit = await request(prompt)
+                except Exception as exc:  # noqa: BLE001 -- Record construction/cache failures per theme.
+                    # Construction failures (e.g. missing key) are per-theme, too.
+                    result, hit = CallResult(error=f"client/cache error: {type(exc).__name__}"), False
+                label = result.parsed
+                verification = (verify(label, theme.member_record_ids, raw_texts,
+                                       member_spans=member_spans) if label is not None
+                                else VerificationResult(
+                                    verdict=Verdict.REJECTED, checked=0, passed=0,
+                                    explanation=(f"refusal: {result.refusal_category}"
+                                                 if result.refusal_category else result.error or "unparseable output"),
+                                ))
+                warnings = check_label_limits(label) if label is not None else []
+                for warning in warnings:
+                    logger.warning("theme %s attempt %s: %s", theme.theme_id, number, warning)
+                attempts.append(LabelAttempt(
+                    theme_id=theme.theme_id, attempt=number, model_requested=model,
+                    model_served=result.model_served, fell_back=result.fell_back,
+                    stop_reason=result.stop_reason, refusal_category=result.refusal_category,
+                    label=label, verification=verification, limit_warnings=warnings,
+                    usage=result.usage, cache_hit=hit, error=result.error, api_calls=result.api_calls,
+                ))
+                if (number == 2 or verification.verdict is Verdict.VERIFIED
+                        or result.refusal_category or (result.error and result.error != "unparseable output")):
+                    break
+                failures = [failure.model_dump(mode="json") for failure in verification.failures]
+                correction = ("these quotes were not verbatim; copy exactly" if failures else
+                              "Return valid JSON matching the schema, with three to five citations "
+                              "copied exactly from distinct listed records.")
+                prompt = (original + "\nVerification failures:\n" + json.dumps(failures, ensure_ascii=False)
+                          + "\n" + verification.explanation
+                          + "\n" + correction)
+            finals[theme.theme_id] = attempts[-1].label
+            return attempts
+
+    output = []
+    try:
+        for phase in (parents, children):
+            if not phase:
+                continue
+            output.extend(await one_theme(phase[0]))  # Warm the provider's static prefix before fan-out.
+            groups = await asyncio.gather(*(one_theme(theme) for theme in phase[1:]))
+            for group in groups:
+                output.extend(group)
+    finally:
+        if owned_client:
+            if provider == "gemini":
+                await client.aio.aclose()
+                client.close()
+            else:
+                await client.close()
+    return output
+
+
+async def label_groups(groups, themes, records, settings: Settings, model: str | None = None, *,
+                       provider: str | None = None, offline: bool = False,
+                       no_label_cache: bool = False, client=None):
+    """Label multi-member groups; singleton labels/verdicts are reused without a call.
+
+    LabelAttempt.theme_id holds the group ID in this stage's separate history.
+    Requests are sequential to avoid multiplying the free-tier concurrency budget.
+    """
+    from unwrapathon.themes.groups import union_theme
+
+    provider = provider or settings.label_provider
+    model = resolve_model(settings, provider, model)
+    by_id = {theme.theme_id: theme for theme in themes}
+    raw = {rid: record.content_raw for rid, record in records.items()}
+    output, owned = [], False
+    try:
+        for group in groups:
+            group = group.model_copy(deep=True)
+            if len(group.theme_ids) == 1:
+                member = by_id[group.theme_ids[0]]
+                group.label, group.verification = member.label, member.verification
+                output.append(group)
+                continue
+            union = union_theme(group, by_id)
+            member_spans = build_member_spans(union, records)
+            original = build_group_prompt(group.group_id, [by_id[tid] for tid in group.theme_ids], records)
+            prompt = original
+            group.label_attempts = []
+            for number in (1, 2):
+                kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT,
+                          "user": prompt, "schema": THEME_LABEL_SCHEMA, "effort": settings.label_effort,
+                          "thinking_level": settings.gemini_thinking_level}
+                key = cache_key(**kwargs)
+                result = read_cached(key) if not no_label_cache else None
+                hit = result is not None
+                if result is None:
+                    if offline:
+                        result = CallResult(error="offline")
+                    else:
+                        try:
+                            if client is None:
+                                client, owned = make_client(provider, settings), True
+                            result = await acall_structured(client, **kwargs)
+                        except Exception as exc:  # noqa: BLE001 -- Never log SDK bodies or keys.
+                            result = CallResult(error=f"client error: {type(exc).__name__}")
+                        if not no_label_cache:
+                            try:
+                                write_cached(key, result)
+                            except (OSError, TypeError, ValueError) as exc:
+                                logger.warning("Could not write group label cache (%s); keeping model answer",
+                                               type(exc).__name__)
+                elif result.fell_back:
+                    log_fallback(logger, "label model", f"{model} -> {result.model_served} (cached)")
+                label = result.parsed
+                verification = (verify(label, union.member_record_ids, raw,
+                                       member_spans=member_spans) if label is not None
+                                else VerificationResult(
+                                    verdict=Verdict.REJECTED, checked=0, passed=0,
+                                    explanation=(f"refusal: {result.refusal_category}" if result.refusal_category
+                                                 else result.error or "unparseable output")))
+                group.label_attempts.append(LabelAttempt(
+                    theme_id=group.group_id, attempt=number, model_requested=model,
+                    model_served=result.model_served, fell_back=result.fell_back,
+                    stop_reason=result.stop_reason, refusal_category=result.refusal_category,
+                    label=label, verification=verification,
+                    limit_warnings=check_label_limits(label) if label is not None else [],
+                    usage=result.usage, cache_hit=hit, error=result.error, api_calls=result.api_calls))
+                group.label, group.verification = label, verification
+                if (number == 2 or verification.verdict is Verdict.VERIFIED
+                        or result.refusal_category or (result.error and result.error != "unparseable output")):
+                    break
+                failures = [failure.model_dump(mode="json") for failure in verification.failures]
+                correction = ("these quotes were not verbatim; copy exactly" if failures else
+                              "Return valid JSON matching the schema, with three to five citations "
+                              "copied exactly from distinct listed records.")
+                prompt = (original + "\nVerification failures:\n" + json.dumps(failures, ensure_ascii=False)
+                          + "\n" + verification.explanation + "\n" + correction)
+            output.append(group)
+    finally:
+        if owned:
+            if provider == "gemini":
+                await client.aio.aclose()
+                client.close()
+            else:
+                await client.close()
+    return output

@@ -1,0 +1,376 @@
+"""Write-once caching and pull entry points; never construct a live client."""
+
+import importlib.util
+import socket
+from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx
+import pytest
+from google_play_scraper import Sort
+from google_play_scraper.features.reviews import _ContinuationToken
+
+from unwrapathon.contracts import RawItem, SourceType
+from unwrapathon.ingest.adapters.app_store import GooglePlayAdapter
+from unwrapathon.ingest.cache import write_raw_cache
+from unwrapathon.io import read_jsonl
+from unwrapathon.paths import raw_path
+
+DAY = "2026-10-21"
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("AUTHOR_HASH_SALT", "test-only-salt")
+    def blocked(*args, **kwargs):
+        raise AssertionError("Network is forbidden in cache tests")
+    monkeypatch.setattr(socket.socket, "connect", blocked)
+
+
+def pull_script(name, monkeypatch):
+    path = Path(__file__).resolve().parents[1] / "scripts" / f"pull_{name}.py"
+    spec = importlib.util.spec_from_file_location(f"pull_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "load_env", lambda: None)  # Never read the real .env.
+    return module
+
+
+def item(source=SourceType.APP_STORE):
+    return RawItem(source_type=source, source_uri="https://example.com/review/1", external_id="1",
+                   author_hash="", text="Verbatim café feedback", source_timestamp=1760000000.0,
+                   metadata={"fetched_at": 1760000010.0, "adapter_version": "1"})
+
+
+def test_cache_refuses_overwrite():
+    assert write_raw_cache("app_store", iter([item()]), DAY) == 1
+    path = raw_path("app_store", DAY)
+    original = path.read_bytes()
+    def never_iterate():
+        pytest.fail("Existing cache must be checked before consuming input")
+        yield item()
+    with pytest.raises(FileExistsError):
+        write_raw_cache("app_store", never_iterate(), DAY)
+    assert path.read_bytes() == original
+    assert read_jsonl(path, RawItem) == [item()]
+    assert "café" in original.decode("utf-8")
+
+
+def test_cache_failure_cleans_up_and_allows_retry():
+    def broken():
+        yield item()
+        raise RuntimeError("source failed")
+    with pytest.raises(RuntimeError, match="source failed"):
+        write_raw_cache("app_store", broken(), DAY)
+    path = raw_path("app_store", DAY)
+    assert not path.exists() and list(path.parent.iterdir()) == []
+    assert write_raw_cache("app_store", [item()], DAY) == 1
+
+
+def test_cache_excludes_concurrent_writer():
+    def source():
+        with pytest.raises(FileExistsError):
+            write_raw_cache("app_store", [item()], DAY)
+        yield item()
+    assert write_raw_cache("app_store", source(), DAY) == 1
+    assert read_jsonl(raw_path("app_store", DAY), RawItem) == [item()]
+
+
+def test_cache_stale_lock_explains_manual_recovery():
+    path = raw_path("app_store", DAY)
+    path.parent.mkdir(parents=True)
+    lock = path.with_suffix(".jsonl.lock")
+    lock.touch()
+    def never_iterate():
+        pytest.fail("Held lock must be checked before consuming input")
+        yield item()
+    with pytest.raises(FileExistsError) as exc:
+        write_raw_cache("app_store", never_iterate(), DAY)
+    assert str(exc.value) == f"pull lock {lock} is held; delete it if no other pull is running"
+    assert lock.exists() and not path.exists()
+
+
+def test_empty_cache_and_summary(caplog):
+    assert write_raw_cache("youtube", [], DAY) == 0
+    assert raw_path("youtube", DAY).read_bytes() == b""
+    assert "wrote 0 items" in caplog.text and "oldest=None newest=None" in caplog.text
+
+
+def test_cache_summary_and_source_validation(caplog):
+    assert write_raw_cache("app_store", [item(), item().model_copy(update={
+        "source_timestamp": 1760000020.0,
+    })], DAY) == 2
+    assert "wrote 2 items" in caplog.text
+    assert "oldest=1760000000.0 newest=1760000020.0" in caplog.text
+    with pytest.raises(ValueError, match="source_type"):
+        write_raw_cache("youtube", [item()], DAY)
+    assert not raw_path("youtube", DAY).exists()
+    with pytest.raises(ValueError):
+        write_raw_cache("../outside", [], DAY)
+
+
+@pytest.mark.parametrize("name, source, args", [
+    ("reviews", "app_store", ["--app-id", "com.example", "--days", "90"]),
+    ("reviews", "app_store", ["--csv", "does-not-need-to-exist.csv"]),
+    ("youtube", "youtube", ["--video-id", "v1", "--video-id", "v2"]),
+    ("twitter_support", "twitter_support", []),
+])
+@pytest.mark.parametrize("explicit_date", [False, True])
+def test_pull_skips_when_cached(name, source, args, explicit_date, monkeypatch, caplog):
+    module = pull_script(name, monkeypatch)
+    day = DAY if explicit_date else datetime.now(UTC).date().isoformat()
+    assert write_raw_cache(source, [], day) == 0
+    monkeypatch.delenv("AUTHOR_HASH_SALT")  # Salt/client creation must be after cache check.
+    def forbidden(*args, **kwargs):
+        pytest.fail("client factory must not be called on a cache hit")
+    argv = args + (["--date", day] if explicit_date else [])
+    assert module.main(argv, client_factory=forbidden) == 0
+    assert "cache exists, not fetching" in caplog.text
+
+
+def test_pull_reviews_writes_stubbed_source(monkeypatch, caplog):
+    module = pull_script("reviews", monkeypatch)
+    calls = []
+    def reviews(app_id, **kwargs):
+        calls.append((app_id, kwargs))
+        return [{"reviewId": "r1", "content": "Test customer review", "score": 4,
+                 "at": datetime.now(), "userName": "alice_test_user"}], _ContinuationToken(
+                     None, "en", "us", Sort.NEWEST.value, 200, None, None,
+                 )
+    def factory(salt, allow_partial):
+        assert not allow_partial
+        return GooglePlayAdapter(salt, reviews_fn=reviews, allow_partial=allow_partial)
+    assert module.main(["--app-id", "com.example", "--days", "90", "--date", DAY,
+                        "--max-items", "1", "--lang", "fr", "--country", "ca"], factory) == 0
+    assert calls[0][0] == "com.example" and calls[0][1]["lang"] == "fr"
+    assert calls[0][1]["country"] == "ca"
+    assert len(read_jsonl(raw_path("app_store", DAY), RawItem)) == 1
+    assert "wrote 1 items" in caplog.text and "oldest=" in caplog.text and "newest=" in caplog.text
+
+
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_pull_reviews_mid_pull_failure_is_atomic_unless_partial(
+    monkeypatch, caplog, allow_partial,
+):
+    module = pull_script("reviews", monkeypatch)
+    token = _ContinuationToken("next", "en", "us", Sort.NEWEST.value, 200, None, None)
+    calls, sleeps = [], []
+    timestamp = datetime.now().timestamp()
+    def reviews(app_id, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return [{"reviewId": "r1", "content": "Test customer review", "score": 4,
+                     "at": datetime.fromtimestamp(timestamp)}], token
+        assert kwargs["continuation_token"] is token
+        return [], _ContinuationToken(None, "en", "us", Sort.NEWEST.value, 200, None, None)
+    def factory(**kwargs):
+        assert kwargs["allow_partial"] is allow_partial
+        return GooglePlayAdapter(**kwargs, reviews_fn=reviews, sleep_fn=sleeps.append)
+    argv = ["--app-id", "com.example", "--date", DAY]
+    if allow_partial:
+        argv.append("--allow-partial")
+        assert module.main(argv, factory) == 0
+        assert len(read_jsonl(raw_path("app_store", DAY), RawItem)) == 1
+        assert "FALLBACK: Google Play partial pull: Google Play pull ended early" in caplog.text
+        assert f"oldest={timestamp}" in caplog.text and "after 1 pages" in caplog.text
+    else:
+        with pytest.raises(RuntimeError) as exc:
+            module.main(argv, factory)
+        assert f"oldest={timestamp}" in str(exc.value)
+        assert "after 1 pages" in str(exc.value)
+        path = raw_path("app_store", DAY)
+        assert not path.exists() and list(path.parent.iterdir()) == []
+        assert "FALLBACK:" not in caplog.text
+    assert len(calls) == 5 and sleeps == [0.5, 5, 15, 45]
+
+
+@pytest.mark.parametrize("argv", [[], ["--app-id", "app", "--csv", "reviews.csv"]])
+def test_pull_reviews_requires_exactly_one_source(monkeypatch, argv):
+    module = pull_script("reviews", monkeypatch)
+    monkeypatch.setattr(module, "load_env", lambda: pytest.fail("must reject before loading env"))
+    with pytest.raises(SystemExit) as exc:
+        module.main(argv)
+    assert exc.value.code == 2
+
+
+def test_pull_reviews_date_help_and_window(monkeypatch, capsys):
+    module = pull_script("reviews", monkeypatch)
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--help"])
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "Only labels the cache file; the since window is counted back from now" in help_text
+    before = datetime.now(UTC).timestamp()
+    calls = []
+    class StubAdapter:
+        def __init__(self, **kwargs):
+            pass
+
+        def fetch(self, app_id, **kwargs):
+            calls.append(kwargs)
+            return iter([item()])
+    assert module.main(["--app-id", "app", "--days", "0", "--date", "2000-01-01"],
+                       StubAdapter) == 0
+    assert before <= calls[0]["since"] <= datetime.now(UTC).timestamp()
+    assert raw_path("app_store", "2000-01-01").exists()
+
+
+def test_pull_reviews_csv_is_offline(monkeypatch, tmp_path, caplog):
+    module = pull_script("reviews", monkeypatch)
+    csv_path = tmp_path / "reviews.csv"
+    csv_path.write_text("reviewId,content,at,score\nr1,CSV review,2026-10-21 00:00:00,4\n", encoding="utf-8")
+    assert module.main(["--csv", str(csv_path), "--days", "3650", "--date", DAY]) == 0
+    assert len(read_jsonl(raw_path("app_store", DAY), RawItem)) == 1
+    assert "FALLBACK:" in caplog.text
+
+
+def test_pull_youtube_writes_mocked_source(monkeypatch):
+    module = pull_script("youtube", monkeypatch)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "stub-key")
+    page = {"items": [{"snippet": {"topLevelComment": {"id": "c1", "snippet": {
+        "textOriginal": "Some feedback", "publishedAt": "2025-10-09T08:53:20Z",
+    }}}}]}
+    def factory(**kwargs):
+        assert kwargs["timeout"] == 30.0
+        return httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=page)))
+    assert module.main(["--video-id", "v1", "--max-pages", "1", "--date", DAY], factory) == 0
+    assert len(read_jsonl(raw_path("youtube", DAY), RawItem)) == 1
+
+
+def test_pull_twitter_download_uses_injected_subprocess(monkeypatch):
+    module = pull_script("twitter_support", monkeypatch)
+    monkeypatch.setattr(module.shutil, "which", lambda name, path: "C:/venv/Scripts/kaggle.exe")
+    calls = []
+    def runner(command, **kwargs):
+        calls.append(command)
+        assert kwargs == {"check": True}
+        assert command[:5] == ["C:/venv/Scripts/kaggle.exe", "datasets", "download", "-d",
+                               "thoughtvector/customer-support-on-twitter"]
+        assert command[-1] == "--unzip"
+        directory = Path(command[command.index("-p") + 1]) / "twcs"
+        directory.mkdir()
+        (directory / "twcs.csv").write_text(
+            "tweet_id,author_id,inbound,created_at,text\n"
+            "1,alice,True,Tue Oct 31 22:10:47 +0000 2017,Please help\n", encoding="utf-8",
+        )
+    assert module.main(["--date", DAY], runner) == 0
+    assert len(calls) == 1
+    assert len(read_jsonl(raw_path("twitter_support", DAY), RawItem)) == 1
+    # A different cache date reuses the local download without invoking Kaggle again.
+    assert module.main(["--date", "2026-10-22"], runner) == 0
+    assert len(calls) == 1
+
+
+def test_allow_partial_rejected_with_csv(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "pull_reviews_cli", Path(__file__).resolve().parents[1] / "scripts/pull_reviews.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--csv", str(tmp_path / "x.csv"), "--allow-partial"])
+    assert exc.value.code == 2
+
+
+def test_pull_steam_writes_mocked_source(monkeypatch):
+    module = pull_script("steam", monkeypatch)
+    page = {"response": {"cursor": "*", "total_matching": 1, "reviews": [{
+        "recommendationid": "1", "review": "Some feedback",
+        "timestamp_created": int(datetime.now(UTC).timestamp()) - 60,
+        "author": {"steamid": "76561198000000001"},
+    }]}}
+    def factory(**kwargs):
+        assert kwargs["timeout"] == 30.0
+        def handler(request):
+            assert request.url.params["appid"] == "1091500"
+            return httpx.Response(200, json=page)  # echoed "*" cursor: one page, no sleep
+        return httpx.Client(transport=httpx.MockTransport(handler))
+    assert module.main(["--app-id", "1091500", "--days", "1", "--date", DAY], factory) == 0
+    item, = read_jsonl(raw_path("steam", DAY), RawItem)
+    assert item.source_type == SourceType.STEAM and item.external_id == "1"
+
+
+def test_per_app_cache_paths_and_write_once(tmp_path):
+    default = raw_path("app_store", DAY)
+    assert default == tmp_path / "raw" / "app_store" / f"{DAY}.jsonl"
+    for app in ("com.example.one", "Example_2-3"):
+        path = raw_path("app_store", DAY, app=app)
+        assert path == default.parent / app / default.name
+        assert write_raw_cache("app_store", [item()], DAY, app=app) == 1
+        assert read_jsonl(path, RawItem) == [item()]
+        with pytest.raises(FileExistsError):
+            write_raw_cache("app_store", [], DAY, app=app)
+    assert not default.exists()
+
+
+@pytest.mark.parametrize("app", ["", ".", "..", "../escape", "a/b", "a\\b", "a:b", "a b", "é", "a\n",
+                                 "...", "a.", ".hidden", "CON", "nul", "COM1", "aux.json", "x" * 129])
+def test_per_app_cache_rejects_bad_slug(app, tmp_path):
+    with pytest.raises(ValueError, match="app slug"):
+        raw_path("app_store", DAY, app=app)
+    with pytest.raises(ValueError, match="app slug"):
+        write_raw_cache("app_store", [], DAY, app=app)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_per_app_lock_is_scoped_and_failure_is_atomic():
+    path = raw_path("app_store", DAY, app="one")
+    def broken():
+        with pytest.raises(FileExistsError, match="pull lock"):
+            write_raw_cache("app_store", [], DAY, app="one")
+        assert write_raw_cache("app_store", [item()], DAY, app="two") == 1
+        yield item()
+        raise RuntimeError("source failed")
+    with pytest.raises(RuntimeError, match="source failed"):
+        write_raw_cache("app_store", broken(), DAY, app="one")
+    assert not path.exists() and list(path.parent.iterdir()) == []
+    assert write_raw_cache("app_store", [item()], DAY, app="one") == 1
+
+
+@pytest.mark.parametrize("name, source, app", [
+    ("reviews", "app_store", "com.example"), ("steam", "steam", "1091500"),
+])
+def test_per_app_pull_skips_only_own_cache(name, source, app, monkeypatch, caplog):
+    module = pull_script(name, monkeypatch)
+    assert write_raw_cache(source, [], DAY) == 0
+    assert write_raw_cache(source, [], DAY, app="other") == 0
+    default_bytes = raw_path(source, DAY).read_bytes()
+    argv = ["--app-id", app, "--per-app", "--date", DAY, "--max-items", "1"]
+    calls = []
+    if name == "reviews":
+        class StubAdapter:
+            def __init__(self, **kwargs):
+                pass
+
+            def fetch(self, app_id, **kwargs):
+                calls.append(app_id)
+                return [item()]
+        factory = StubAdapter
+    else:
+        def factory(**kwargs):
+            def handler(request):
+                calls.append(request.url.params["appid"])
+                return httpx.Response(200, json={"response": {"reviews": [{
+                    "recommendationid": "1", "review": "Useful customer feedback",
+                    "timestamp_created": int(datetime.now(UTC).timestamp()) - 60,
+                }]}})
+            return httpx.Client(transport=httpx.MockTransport(handler))
+    assert module.main(argv, factory) == 0
+    assert calls == [app]
+    assert len(read_jsonl(raw_path(source, DAY, app=app), RawItem)) == 1
+    assert raw_path(source, DAY).read_bytes() == default_bytes
+    monkeypatch.delenv("AUTHOR_HASH_SALT")
+    def forbidden(**kwargs):
+        pytest.fail("own cache must skip salt loading and client creation")
+    assert module.main(argv, forbidden) == 0
+    assert "cache exists, not fetching" in caplog.text
+
+
+def test_per_app_rejected_with_csv(monkeypatch):
+    module = pull_script("reviews", monkeypatch)
+    monkeypatch.setattr(module, "load_env", lambda: pytest.fail("must reject before loading env"))
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--csv", "reviews.csv", "--per-app"])
+    assert exc.value.code == 2
