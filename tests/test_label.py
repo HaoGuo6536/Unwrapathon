@@ -479,7 +479,8 @@ def test_make_client_loads_env_without_exposing_keys(monkeypatch):
     assert client_module.make_client("anthropic", Settings()) == "anthropic"
 
 
-def test_concurrency_and_phase_warmup(dataset):
+@pytest.mark.parametrize("concurrency", [None, 1, 4])
+def test_concurrency_and_parent_child_dependency(dataset, concurrency):
     records, theme, root = dataset
     parents = [theme.model_copy(update={"theme_id": f"p{i}"}) for i in range(8)]
     children = [theme.model_copy(update={"theme_id": f"c{i}", "parent_theme_id": f"p{i}"})
@@ -499,11 +500,10 @@ def test_concurrency_and_phase_warmup(dataset):
             events.append(("end", tid))
             return gemini(payload(records))
 
-    attempts = run(Concurrent(), no_label_cache=True)
-    assert len(attempts) == 16 and 1 < peak <= 4
-    assert events[:2] == [("start", "p0"), ("end", "p0")]
+    attempts = asyncio.run(label_themes("labels", Settings(min_records=3, label_concurrency=concurrency),
+                                       client=Concurrent(), no_label_cache=True))
+    assert len(attempts) == 16 and peak == (concurrency or 8)
     child_start = events.index(("start", "c0"))
-    assert events[child_start:child_start + 2] == [("start", "c0"), ("end", "c0")]
     assert all(("end", f"p{i}") in events[:child_start] for i in range(8))
 
 

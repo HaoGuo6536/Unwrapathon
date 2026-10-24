@@ -5,6 +5,7 @@ import json
 import math
 import random
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import numpy as np
@@ -34,6 +35,8 @@ logger = get_logger(__name__)
 
 
 def parameters(settings):
+    if settings.label_concurrency is not None and settings.label_concurrency < 1:
+        raise ValueError("label_concurrency must be positive")
     if settings.theme_purity_rule not in {"off", "llm_judge"}:
         raise ValueError("theme_purity_rule must be off or llm_judge")
     for name in ("theme_purity_percent", "theme_purity_reask_percent"):
@@ -270,14 +273,18 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             "unknown_id_count": 0, "duplicate_id_count": 0, "unparseable_count": 0,
             "judgements": [],
         }
-    judge = Judge(settings, offline=offline, client=client)
+    # Each worker owns its transport facade, pacing and response/counter state.
+    batch_count = sum(len(batches(rows, settings.theme_purity_batch_size)) for rows in candidates.values())
+    concurrency = min(settings.label_concurrency or max(1, batch_count), max(1, batch_count))
+    judges = [Judge(settings, offline=offline, client=client) for _ in range(concurrency)]
+    executor = ThreadPoolExecutor(max_workers=len(judges))
     first, comparisons, rechecks = [], [], []
     quota = False
 
-    def ask(theme_id, batch, reask=False):
+    def ask(theme_id, batch, response, reask=False):
         nonlocal quota
-        kwargs = request_kwargs(by_id[theme_id], batch, settings, model, reask=reask)
-        result, key, quota = judge.request(kwargs)
+        result, key, batch_quota = response
+        quota |= batch_quota
         decisions, diagnostic = parse_answer(result, {r["id"] for r in batch})
         meta["batches"].append({"theme_id": theme_id, "reask": reask, "cache_key": key,
                                  "model_served": result.model_served if result else None,
@@ -286,47 +293,53 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             logger.warning("purity %s reask=%s: %s; unresolved blocks stay", theme_id, reask, diagnostic)
         return decisions, diagnostic
 
-    try:
-        for theme_id, rows in candidates.items():
-            summary = meta["themes"][theme_id]
-            for batch in batches(rows, settings.theme_purity_batch_size):
-                decisions, diagnostic = ask(theme_id, batch)
-                for key, count in diagnostic.items():
-                    summary[key] += count
-                for row in batch:
-                    verdict = decisions.get(row["id"])
-                    summary["judgements"].append({"block_id": row["block_id"], "belongs": verdict,
-                                                   "effective_belongs": verdict is not False})
-                    if verdict is not None:
-                        first.append({**row, "belongs": verdict})
-                        summary["judged"] += 1
-                if quota:
-                    break
+    def ask_batches(grouped, reask=False):
+        work = [(tid, batch) for tid, rows in grouped.items()
+                for batch in batches(rows, settings.theme_purity_batch_size)]
+        for start in range(0, len(work), len(judges)):
+            chunk = work[start:start + len(judges)]
+            pending = [executor.submit(judge.request, request_kwargs(by_id[tid], batch, settings, model,
+                                                                    reask=reask))
+                       for judge, (tid, batch) in zip(judges, chunk)]
+            for (tid, batch), future in zip(chunk, pending):
+                decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
+                yield tid, batch, decisions, diagnostic
             if quota:
                 break
+
+    try:
+        for theme_id, batch, decisions, diagnostic in ask_batches(candidates):
+            summary = meta["themes"][theme_id]
+            for key, count in diagnostic.items():
+                summary[key] += count
+            for row in batch:
+                verdict = decisions.get(row["id"])
+                summary["judgements"].append({"block_id": row["block_id"], "belongs": verdict,
+                                               "effective_belongs": verdict is not False})
+                if verdict is not None:
+                    first.append({**row, "belongs": verdict})
+                    summary["judged"] += 1
         sample = reask_sample(first, settings)
         meta["agreement_sample"] = [{"theme_id": r["theme_id"], "block_id": r["block_id"]} for r in sample]
         grouped = defaultdict(list)
         for row in sample:
             grouped[row["theme_id"]].append(row)
         if not quota:
-            for theme_id, rows in sorted(grouped.items()):
-                for batch in batches(rows, settings.theme_purity_batch_size):
-                    decisions, _ = ask(theme_id, batch, reask=True)
-                    comparisons.extend((r["belongs"], decisions[r["id"]]) for r in batch if r["id"] in decisions)
-                    rechecks.extend({"theme_id": theme_id, "block_id": r["block_id"],
-                                     "first_belongs": r["belongs"], "reask_belongs": decisions.get(r["id"])}
-                                    for r in batch)
-                    if quota:
-                        break
-                if quota:
-                    break
+            for theme_id, batch, decisions, _ in ask_batches(dict(sorted(grouped.items())), reask=True):
+                comparisons.extend((r["belongs"], decisions[r["id"]]) for r in batch if r["id"] in decisions)
+                rechecks.extend({"theme_id": theme_id, "block_id": r["block_id"],
+                                 "first_belongs": r["belongs"], "reask_belongs": decisions.get(r["id"])}
+                                for r in batch)
     finally:
-        judge.close()
-    meta.update(api_calls=judge.api_calls, cache_hits=judge.cache_hits, offline_misses=judge.offline_misses,
+        executor.shutdown(wait=True)
+        for judge in judges:
+            judge.close()
+    offline_misses = sum(judge.offline_misses for judge in judges)
+    meta.update(api_calls=sum(judge.api_calls for judge in judges), cache_hits=sum(judge.cache_hits for judge in judges),
+                offline_misses=offline_misses,
                 agreement=agreement(comparisons), rechecks=rechecks)
-    if judge.offline_misses:
-        message = f"offline judge cache misses: {judge.offline_misses}; unresolved blocks kept"
+    if offline_misses:
+        message = f"offline judge cache misses: {offline_misses}; unresolved blocks kept"
         log_fallback(logger, "purity", message)
         meta["fallbacks"].append("FALLBACK: purity: " + message)
     if quota:
@@ -360,7 +373,7 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             (directory / name).unlink(missing_ok=True)
         write_jsonl_atomic(directory / "themes.jsonl", output)
     meta["output_sha256"] = file_hash(directory / "themes.jsonl")
-    meta["status"] = "offline_partial" if judge.offline_misses else "complete"
+    meta["status"] = "offline_partial" if offline_misses else "complete"
     failed = sum(b["error"] not in {None, "offline", "unparseable output"} for b in meta["batches"])
     if failed:
         meta["status"] = "retry_pending"

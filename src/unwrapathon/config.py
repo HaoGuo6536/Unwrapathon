@@ -55,7 +55,7 @@ class Settings:
     theme_purity_batch_size: int = 40
     theme_purity_reask_percent: float = 10.0
     theme_purity_seed: int = 42
-    theme_purity_min_interval: float = 6.0  # Existing free-tier request-start pacing.
+    theme_purity_min_interval: float = 0.0  # No artificial delay between requests.
     # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
     # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {
@@ -74,7 +74,7 @@ class Settings:
     label_effort: str = "medium"
     label_top_n: int = 25
     label_prompt_tokens: int = 6000
-    label_concurrency: int = 4
+    label_concurrency: int | None = None  # None sends every independent request concurrently.
     citations_min: int = 3
     citations_max: int = 5
     quote_min_chars: int = 25

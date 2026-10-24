@@ -53,6 +53,27 @@ def test_off_stage_never_changes_bytes(data, settings):
     assert (directory / "themes.jsonl").read_bytes() == before
 
 
+@pytest.mark.parametrize("concurrency", [None, 2])
+def test_purity_batches_overlap_without_crossing_responses(data, settings, concurrency):
+    from threading import Barrier
+
+    # All ten requests overlap by default; an explicit limit still supports smaller waves.
+    barrier = Barrier(concurrency or 10, timeout=5)
+
+    class Concurrent(FakeJudge):
+        def generate_content(self, **kwargs):
+            if json.loads(kwargs["contents"])["batch"] == "A":
+                barrier.wait()
+            return super().generate_content(**kwargs)
+
+    meta = run_stage("purity", replace(settings, label_concurrency=concurrency, theme_purity_batch_size=1),
+                     client=Concurrent())
+    assert meta["status"] == "complete"
+    assert meta["removed_blocks"] == 2
+    assert sum(row["judged"] for row in meta["themes"].values()) == 10
+    assert all(not batch["missing_id_count"] and not batch["unknown_id_count"] for batch in meta["batches"])
+
+
 def test_off_topic_removed_mixed_kept_and_children_follow(data, settings):
     fake = FakeJudge(flip_reask=True)
     meta = run_stage("purity", settings, client=fake)

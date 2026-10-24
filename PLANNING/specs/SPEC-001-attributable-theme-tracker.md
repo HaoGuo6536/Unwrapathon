@@ -531,7 +531,10 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
   spanning two records, ≥ 25 characters.
 - **Prompt caching.** The system prompt and output schema are static; they go first (on the
   Anthropic path they are marked with `cache_control`). Theme content varies and goes after them.
-- **Batching.** All themes labelled concurrently with a small semaphore (4–8). The Message
+- **Batching.** All independent theme labels, topic labels and purity batches run concurrently
+  by default (`label_concurrency=None`); an explicit positive value sets a cap. Child labels
+  wait for parent labels, and purity rechecks wait for the first pass. There is no default
+  request-start delay or serial prefix warmup (owner request, 2026-10-23). The Message
   Batches API halves cost for one-shot overnight runs over many datasets; not needed for the
   demo.
 - **Auxiliary signal only.** The API's `citations` feature (document blocks with
