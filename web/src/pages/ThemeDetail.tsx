@@ -9,19 +9,20 @@ import { LoadState } from '../components/LoadState'
 export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) {
   const load = useCallback((signal: AbortSignal) => getTheme(id, signal), [id])
   const result = useResource(load)
-  return <section aria-label="Theme detail">
-    <div className="page-heading"><a className="back-link" href="#/topics">← All topics</a><h1>Theme detail</h1>
-      {result.data?.parent_theme_id && <p className="muted"><a href={`#/themes/${encodeURIComponent(result.data.parent_theme_id)}`}>↑ Parent theme</a></p>}</div>
+  return <section className="page" aria-label="Theme detail">
+    <nav className="back-links"><a className="back-link" href="#/topics">← All topics</a>
+      {result.data?.parent_theme_id && <a className="back-link" href={`#/themes/${encodeURIComponent(result.data.parent_theme_id)}`}>↑ Parent theme</a>}</nav>
+    <h1 className="page-title">Theme</h1>
     <LoadState {...result} />
     {result.data && <>
       <InsightCard insight={result.data} meta={meta} detail />
-      {result.data.drift?.shifting && (!!result.data.drift.quotes?.length || typeof result.data.drift.day_blocks === 'number') && <section aria-label="Why Shifting">
+      {result.data.drift?.shifting && (!!result.data.drift.quotes?.length || typeof result.data.drift.day_blocks === 'number') && <section className="drift" aria-label="Why Shifting">
         <h2 className="section-title">Why Shifting</h2>
         <p className="drift-note">{shiftingText(result.data.drift, meta)}. Synthetic-calibrated threshold; exploratory signal, not verified semantic change.</p>
         {looseText(result.data.drift) && <p className="drift-note">{looseText(result.data.drift)}</p>}
         {(result.data.drift.quotes ?? []).map((item) => <figure className="drift-quote" key={item.block_id}>
           <blockquote className="raw-text">{item.quote}</blockquote>
-          <figcaption>Record: {item.record_id} · Block: {item.block_id}</figcaption>
+          <figcaption><a href={`#/records/${encodeURIComponent(item.record_id)}`}>Open the review</a></figcaption>
         </figure>)}
       </section>}
       <h2 className="section-title">Child themes · {result.data.children.length}</h2>

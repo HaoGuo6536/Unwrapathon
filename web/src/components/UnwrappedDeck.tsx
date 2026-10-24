@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { UnwrappedData } from '../api/types'
 import { UnwrappedCard } from './UnwrappedCard'
-import { cardTitle } from '../presentation'
+import { cardTitle, windowText } from '../presentation'
 
 export function UnwrappedDeck({ data }: { data: UnwrappedData }) {
   const [index, setIndex] = useState(0)
@@ -23,12 +23,12 @@ export function UnwrappedDeck({ data }: { data: UnwrappedData }) {
       start.current = null
       if (previous && Math.abs(touch.clientX - previous.x) > 50 && Math.abs(touch.clientX - previous.x) > Math.abs(touch.clientY - previous.y)) move(touch.clientX < previous.x ? 1 : -1)
     }}>
-    <p className="muted">{typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches ? 'Swipe or use ← / →' : 'Use ← / →, swipe, or choose a card. No autoplay.'}</p>
-    <div className="deck-stage" aria-live="polite" aria-atomic="false"><UnwrappedCard key={data.cards[index].card_id} card={data.cards[index]} window={data.window} /></div>
-    <div className="deck-controls"><button disabled={index === 0} onClick={() => move(-1)}>Back</button>
-      <p role="status">Card {index + 1} of {data.cards.length}</p><button disabled={index === data.cards.length - 1} onClick={() => move(1)}>Next</button></div>
+    <p className="deck-window">{windowText(data.window)}</p>
     <nav className="deck-dots" aria-label="Choose an Unwrapped card">{data.cards.map((card, position) =>
       <button key={card.card_id} aria-label={`Card ${position + 1}: ${cardTitle(card, data.window)}`} aria-current={position === index ? 'step' : undefined}
-        onClick={() => setIndex(position)}><span aria-hidden="true">{position + 1}</span></button>)}</nav>
+        data-seen={position < index ? '' : undefined} onClick={() => setIndex(position)}><span aria-hidden="true">{position + 1}</span></button>)}</nav>
+    <div className="deck-stage" aria-live="polite" aria-atomic="false"><UnwrappedCard key={data.cards[index].card_id} card={data.cards[index]} window={data.window} /></div>
+    <div className="deck-controls"><button disabled={index === 0} onClick={() => move(-1)}>Back</button>
+      <p role="status">Card {index + 1} of {data.cards.length}</p><button className="btn-primary" disabled={index === data.cards.length - 1} onClick={() => move(1)}>Next</button></div>
   </section>
 }

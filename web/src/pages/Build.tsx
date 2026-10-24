@@ -76,8 +76,9 @@ export function Build({ info }: { info: HubInfo }) {
   const body = selected ? { ...options, source: selected.source, app_id: selected.app_id,
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
-  return <section className="build-page">
-    <div className="page-heading"><p className="eyebrow">Your next dataset</p><h1>Add a game or app</h1><p className="muted">Find a product, choose the review window, then watch its build. Nothing starts until you press Build.</p></div>
+  return <section className="page build-page">
+    <h1 className="page-title">Add a game or app</h1>
+    <p className="page-lede">Find a product, choose the review window, then press Build.</p>
     <div className="source-tabs" role="tablist" aria-label="Source" onKeyDown={(event) => {
       if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
@@ -92,7 +93,7 @@ export function Build({ info }: { info: HubInfo }) {
       <label htmlFor="store-search">Search by name</label>
       <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required disabled={!info.search_enabled || busy || searching} onChange={(event) => setQuery(event.target.value)} />
         <button disabled={!info.search_enabled || busy || searching}>Search</button></div>
-      {!info.search_enabled && <p className="muted">Name search is disabled. Paste a store link or ID below; it is parsed without a network call.</p>}
+      {!info.search_enabled && <p className="quiet">Name search is disabled. Paste a store link or ID below; it is parsed without a network call.</p>}
     </form>
     <form onSubmit={(event) => { void search(event, paste) }}>
       <label htmlFor="store-paste">Store link or ID</label>
@@ -102,7 +103,7 @@ export function Build({ info }: { info: HubInfo }) {
     {searching && <p role="status">Searching…</p>}
     {rows && (rows.length ? <fieldset className="search-results"><legend>Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
       <label><input type="radio" name="product" checked={selected?.app_id === row.app_id} onChange={() => { setSelected(row); setExists(null) }} />
-        <span><strong>{row.title}</strong>{row.developer && <span className="muted"> · {row.developer}</span>}<span className="result-id">ID: {row.app_id}</span></span></label>
+        <span><strong>{row.title}</strong>{row.developer && <span className="quiet"> · {row.developer}</span>}<span className="result-id">ID: {row.app_id}</span></span></label>
       {row.exists && <><span className="tag">already built</span><button onClick={() => openDataset(resultSlug(row))}>Open {row.title}</button></>}
       {row.protected && <span className="tag">protected</span>}
     </div>)}</fieldset> : <p>No products found. Try a store link or ID.</p>)}
@@ -117,8 +118,8 @@ export function Build({ info }: { info: HubInfo }) {
         <label className="check-option"><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Use cached data only (no Gemini calls)</label>
         <label className="check-option"><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse the note card (1–2 Gemini calls)</label>
       </fieldset>
-      {info.offline && <p className="muted">Offline hub: builds use cached data only; note-card rehearsal is skipped.</p>}
-      <p>Usually 80–350 Gemini answers; stops at {info.call_cap}</p>
+      {info.offline && <p className="quiet">Offline hub: builds use cached data only; note-card rehearsal is skipped.</p>}
+      <p className="quiet">Usually 80–350 Gemini answers; stops at {info.call_cap}</p>
       {!info.builds_enabled && <p>Builds are disabled on this hub.</p>}
       {selected?.protected && <p>Protected dataset: it cannot be rebuilt.</p>}
       <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>

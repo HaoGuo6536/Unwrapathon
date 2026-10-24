@@ -9,7 +9,6 @@ import { InsightCard } from '../src/components/InsightCard'
 import { QuoteList } from '../src/components/QuoteList'
 import { Sparkline } from '../src/components/Sparkline'
 import { TopicCard } from '../src/components/TopicCard'
-import { TrustHover } from '../src/components/TrustHover'
 import Shell from '../src/pages/Shell'
 import { ThemeDetail } from '../src/pages/ThemeDetail'
 import { Themes } from '../src/pages/Themes'
@@ -66,9 +65,8 @@ describe('review regressions: attribution and accessibility', () => {
     fetchMock.mockImplementation(async (url) => String(url) === '/api/themes'
       ? json({ meta: run.meta, dataset: 'top-level-wrong-dataset', themes: [] }) : json({}, 404))
     render(<Shell />)
-    await screen.findByText('topics unavailable: showing themes')
+    await screen.findByText('No topics for this dataset, so here are its themes.')
     expect(screen.getByText('dataset unknown')).toBeTruthy()
-    expect(screen.getByText('dataset unknown: API metadata does not include dataset')).toBeTruthy()
     expect(screen.queryByText(/wrong-dataset/)).toBeNull()
   })
   it('prefers server metadata over competing dataset labels', async () => {
@@ -91,14 +89,7 @@ describe('review regressions: attribution and accessibility', () => {
     fireEvent.submit(container.querySelector('form')!)
     await screen.findByText('no evidence')
     expect(container.querySelector('[aria-live="polite"]')).toBe(region)
-    expect(region?.textContent).toContain('Rehearsed answer')
-  })
-  it('uses the backend trust label in summary and panel, with a default when unavailable', () => {
-    const { container, rerender } = render(<TrustHover trust={theme('verified').trust} meta={{ ...run.meta, trust_label: 'Server trust definition' }} />)
-    expect(container.querySelector('summary')?.textContent).toContain('Server trust definition')
-    expect(screen.getByText('Server trust definition')).toBeTruthy()
-    rerender(<TrustHover trust={theme('verified').trust} meta={null} />)
-    expect(container.querySelector('summary')?.textContent).toContain('heuristic trust (hand-set weights)')
+    expect(region?.textContent).toContain('Question?')
   })
   it.each([
     { values: [1, 2], points: '4,25 236,4', latest: '2.0000' },
@@ -119,14 +110,14 @@ describe('review regressions: server order and lazy topics', () => {
   it('retains /themes order, even with ties and non-alphabetical IDs', async () => {
     const values = [theme('verified'), theme('rejected'), theme('partial')]
     values.forEach((value) => { value.state!.rank_score = 1 })
-    render(<Themes themes={values} meta={run.meta} onFallback={vi.fn()} />)
+    render(<Themes themes={values} meta={run.meta} />)
     await screen.findByText('Verified downloads')
     expect(headings()).toEqual(values.map((value) => value.label!.label))
   })
   it('retains /topics order, even when rank scores disagree', async () => {
     const values = [topic(theme('verified')), topic(theme('partial'))]
     fetchMock.mockResolvedValue(json({ meta: run.meta, topics: values }))
-    render(<Themes themes={run.themes} meta={run.meta} onFallback={vi.fn()} />)
+    render(<Themes themes={run.themes} meta={run.meta} />)
     await screen.findByText('Verified downloads')
     expect(headings()).toEqual(values.map((value) => value.label!.label))
   })

@@ -45,14 +45,15 @@ describe('share chart on a card', () => {
   it('headlines observed share and labels the EMA line without a frozen note', () => {
     const { container } = render(<InsightCard insight={{ ...run.themes[0], state: frozenState() }} meta={{ ...run.meta, fallbacks: [FROZEN] }} />)
     expect(container.querySelector('.history-latest strong')?.textContent).toBe('7.1%')
-    expect(container.querySelector('.history-latest')?.textContent).toContain('of reviews · last 7 days5 reviews · smoothed 0.0%')
-    expect(screen.getByText('daily share')).toBeTruthy()
-    expect(screen.getByText('smoothed share (EMA)')).toBeTruthy()
+    expect(container.querySelector('.history-latest')?.textContent).toBe('7.1%of reviews · last 7 days')
+    // The legend and axis scale are removed; the accessible title still names both series and the scale.
+    expect(screen.queryByText('daily share')).toBeNull()
+    expect(screen.queryByText('smoothed share (EMA)')).toBeNull()
     expect(container.querySelector('.history-note')).toBeNull()
     expect(screen.getByRole('img', { name: /^Share of reviews per day over 9 buckets: .*the line is the smoothed share \(EMA\); latest share = 0\.0%; latest smoothed share = 0\.0%; zero-based y axis from 0 to 20\.0%/ })).toBeTruthy()
     expect(container.querySelectorAll('rect.sparkline-bar')).toHaveLength(5)
     expect(container.querySelector('polyline')?.getAttribute('points')?.split(' ').every((point) => point.endsWith(',46'))).toBe(true)
-    expect([...container.querySelectorAll('.sparkline-scale span')].map((item) => item.textContent)).toEqual(['20.0%', '0.0%'])
+    expect(container.querySelector('.sparkline-scale')).toBeNull()
     expect([...container.querySelectorAll('.sparkline-dates span')].map((item) => item.textContent)).toEqual(['Jul 24', 'Aug 1'])
     expect(screen.queryByText(/latest strength/)).toBeNull()
   })
@@ -74,7 +75,7 @@ it.each([
   ['ema_baseline', { alpha: 0.12 }, 'Smoothing: EMA (α 0.12)'],
   ['ema_baseline', null, 'Smoothing: EMA'],
   ['trained', null, 'Gate: trained'],
-])('shows the deployment footer for %s (policy %j)', async (source, policy, text) => {
+])('keeps the %s deployment line (policy %j) out of the footer', async (source, policy, text) => {
   const meta = { ...run.meta, dataset: run.dataset, gate_source: source, policy }
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/themes') return new Response(JSON.stringify({ meta, themes: run.themes }), { status: 200 })
@@ -82,5 +83,7 @@ it.each([
     return new Response('{}', { status: 404 })
   }))
   render(<Shell />)
-  expect(await screen.findByText((_, element) => element?.tagName === 'P' && !!element.textContent?.includes(text))).toBeTruthy()
+  await screen.findAllByText(run.topics![0].label!.label)
+  expect(document.querySelector('footer')).toBeNull()
+  expect(document.body.textContent).not.toContain(text)
 })
