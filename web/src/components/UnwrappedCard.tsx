@@ -79,7 +79,7 @@ export const UnwrappedCard = memo(function UnwrappedCard({ card, window, flip = 
       </div>
       {!muted && <CardVisual card={card} window={window} legend={legendFor(card)} play={play} active={active} />}
       {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} showTopics={false} presentation="box" play={play} active={active} />
-        : <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 1) }} verification={card.verification} />}
+        : <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 1) }} verification={card.verification} recordsOpen />}
       {card.topic_id && <p className="related"><a className="related-link" title={card.topic_label ?? card.topic_id} href={evidenceHref(card.topic_id, card.topic_id.startsWith('grp_') ? [] : [card.topic_id])}>
         See the evidence<span className="sr-only">: {shortLabel(card.topic_label ?? card.topic_id)}</span></a></p>}
     </>}
