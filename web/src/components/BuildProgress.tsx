@@ -45,7 +45,7 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
   }, [cancelling, job.job_id])
   const active = isActive(job)
   const title = job.request.title || job.slug
-  return <section className="insight-card build-progress" aria-labelledby="build-progress-heading">
+  return <section className="build-progress" aria-labelledby="build-progress-heading">
     <h2 id="build-progress-heading">{title}</h2>
     <p aria-live="polite" aria-atomic="true">{stateNames[job.state]}{active ? ` · ${stages.find(([key]) => key === job.stage)?.[1] ?? job.stage}` : ''}</p>
     <p>{Math.floor(job.elapsed_s)} s elapsed · Gemini answers: {job.gemini_answers} / {job.call_cap}</p>

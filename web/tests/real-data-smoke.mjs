@@ -84,7 +84,7 @@ try {
       async function ask(question, lucky = false) {
         await page.getByLabel('Your question').fill(question)
         const response = page.waitForResponse((response) => response.url() === `${base}/api/ransom` && response.request().method() === 'POST')
-        await page.getByRole('button', { name: lucky ? 'Lucky dip · assembled without a model' : 'Ask', exact: true }).click()
+        await page.getByRole('button', { name: lucky ? 'Lucky dip' : 'Ask', exact: true }).click()
         const resolved = await response; assert.equal(resolved.status(), 200)
         const answer = await resolved.json(); assert.equal(answer.source, lucky ? 'lucky_dip' : 'cache'); return answer
       }
@@ -118,8 +118,8 @@ try {
             if (position === 7) assert.equal(await article.locator('.verdict').count(), 1)
             assert.equal(await page.locator('.deck-stage').evaluate((el) => getComputedStyle(el).animationName), 'none')
             if (viewport.width === 375) {
-              assert.equal(await page.locator('.deck-controls').evaluate((el) => el.getBoundingClientRect().top < document.querySelector('.deck-stage').getBoundingClientRect().top), true)
-              assert.ok((await page.locator('.unwrapped-deck > .muted').textContent()).includes('Swipe or use'))
+              // Back and Next stay reachable: the controls stick to the bottom of a phone screen.
+              assert.equal(await page.locator('.deck-controls').evaluate((el) => getComputedStyle(el).position), 'sticky')
             }
             await shot(`C${position + 1}`, article.locator('h2'))
           }

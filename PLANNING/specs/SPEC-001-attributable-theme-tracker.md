@@ -4,7 +4,7 @@ type: spec
 title: Attributable theme tracker prototype
 status: LIVE
 created: 2026-10-20
-updated: 2026-10-23
+updated: 2026-10-24
 owner: Hao Guo
 supersedes: none
 superseded_by: none
@@ -59,8 +59,9 @@ made explicit in §4.2 so the pitch can still tell that story honestly.
   this repo (approved 2026-10-21).
 - **No cross-block SAI / graph-SAI.** The "blocks connected through SAI" idea becomes a plain
   kNN graph over block embeddings (S4).
-- **No learned trust scorer.** Trust dimensions are hand-set formulas (S9) and are labelled
-  as such in the UI. Do not describe them as learned.
+- **No learned trust scorer.** Trust dimensions are hand-set formulas (S9). Any UI that shows
+  them labels them as such; the React UI does not show them (2026-10-24). Do not describe them
+  as learned.
 - **No private or company data.** Public sources only (§2.3).
 - **No production hardening.** Single process, local files, no auth.
 - **Not a schedule.** Sequencing and the 36-hour event timetable live in the plans (§6),
@@ -598,7 +599,9 @@ model or provider code.
 
 **S9 Trust breakdown (hand-set, labelled as such)**
 
-Same six dimensions as EGKS `TrustBreakdown`; formulas are explicit and shown on hover.
+Same six dimensions as EGKS `TrustBreakdown`; formulas are explicit and served in `run.json`
+`meta.trust_formulas`. Since the 2026-10-24 UI redesign the React UI does not display trust
+(secondary detail is removed, not hidden); a UI that displays it must use the label below.
 
 | Dimension | Formula (theme level) | Note |
 |---|---|---|
@@ -623,8 +626,9 @@ total "heuristic trust (hand-set weights)".
   stale group inputs or another grouping algorithm/version with a `meta.fallbacks` entry.
 - **Frontend**: React + TypeScript; Streamlit fallback (see §3.2).
 - **Insight card**: label, summary, record count, sparkline of `s_{i,t}`, emerging badge,
-  3–5 quotes with ✓ badges and source links, trust breakdown on hover, drill-down to child
-  themes.
+  3–5 quotes with ✓ badges and source links, drill-down to child themes. Since the 2026-10-24
+  redesign it shows no trust breakdown, model confidence or verifier explanation; failed quotes
+  keep their failure code, and unlabelled cards keep the reason they have no label.
 - **`/ask`**: embed the question, pick the top-k themes by centroid cosine (and the
   requested time window if the question names one), hand their *verified* evidence to the
   LLM with the same quoting rules, run the same verifier, render the answer as a card. The
@@ -909,3 +913,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | S10 amended (PLAN-018, approved by Hao Guo): the hub serves every dataset from one loopback process and adds build, progress and search endpoints; the per-dataset API and every pipeline rule are unchanged. PLAN-018 LIVE. | Claude |
 | 2026-10-23 | §2.6 E12 and E13 results recorded (PLAN-017, archived): both pass on every dataset with a denominator; Hades' E12 quote bar passes after a model-free quote-choice fix (owner option b). | Claude |
 | 2026-10-23 | PLAN-018 completed and archived: `scripts/hub.py` and the React build page build and open any Steam game or Google Play app; the H7 live build of Hollow Knight: Silksong used 140 of 400 Gemini answers. No E-number (a feature, not a quality claim). | Claude |
+| 2026-10-24 | §1.1, S9 and S10 amended for the "Unwrapped" UI redesign, made at the session user's request and not yet reviewed by the owner: the React UI removes (not hides) the trust breakdown, model confidence, verifier explanations, Unwrapped card computations, the answer-source labels and the footer with its model metadata, and shows a withheld card's state as one plain line (the withholding reason stays in `unwrapped.json`). S8's badge rules, failure codes, the ransom-note disclaimer and every endpoint are unchanged. Record: [`docs/records/2026-10-24-frontend-unwrapped-redesign.md`](../../docs/records/2026-10-24-frontend-unwrapped-redesign.md). | Claude |

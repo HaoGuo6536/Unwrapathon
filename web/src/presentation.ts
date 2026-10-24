@@ -12,7 +12,7 @@ export function fragmentStyle(text: string): CSSProperties {
     '--tile-tilt': `${hash % 5 - 2}deg`,
     backgroundColor: ['#fff0b5', '#f7dce5', '#dcece8', '#e0e8ff'][hash % 4],
     color: '#141c24',
-    fontFamily: ['Georgia, serif', 'var(--font-mono)', 'var(--font-sans)'][hash % 3],
+    fontFamily: ['Georgia, serif', 'var(--font-display)', 'var(--font-ui)'][hash % 3],
   } as CSSProperties
 }
 
@@ -42,11 +42,17 @@ export function cardTitle(card: UnwrappedCardData, window: UnwrappedData['window
   }
   let title = card.title
   for (const value of [window.start, window.end]) if (value) title = title.replaceAll(value, humanDate(value, false))
-  return title
+  // The deck names the window once above the cards, so a title ending in it drops the repeat.
+  const repeat = window.start && window.end ? ` from ${humanDate(window.start, false)} to ${humanDate(window.end, false)}` : ''
+  return repeat && title.endsWith(repeat) && title.length > repeat.length ? title.slice(0, -repeat.length) : title
+}
+// Withheld cards make no claim; one plain line says so instead of the rule that withheld them.
+export function withheldText(card: UnwrappedCardData): string {
+  if (card.card_id === 'C4') return 'No day stood out enough to name.'
+  if (card.card_id === 'C8') return 'No checked note for this dataset yet.'
+  return 'Not enough evidence for this card in this window.'
 }
 export const shortLabel = (label: string) => label.length > 48 ? `${label.slice(0, 47).trimEnd()}…` : label
-export const answerSource = (source: string) => source === 'cache' ? 'Rehearsed answer' : source === 'live' ? 'Live answer' : source === 'lucky_dip' ? 'Lucky dip · assembled without a model' : source
-export const fragmentFailure = (reason: string) => ({ FRAGMENT_TOO_SHORT: 'fewer than 3 words', NOT_WORD_ALIGNED: 'cut in the middle of a word' })[reason] ?? reason
 
 export const metricLabels: Record<string, Record<string, string>> = {
   C1: { reviews: 'reviews', negative: 'Negative reviews', positive: 'Positive reviews', neutral: 'Neutral reviews', negative_share: 'Negative', positive_share: 'Positive', busiest_day: 'Busiest day', busiest_day_reviews: 'Reviews that day', unrated: 'Unrated reviews' },

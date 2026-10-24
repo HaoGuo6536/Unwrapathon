@@ -65,7 +65,8 @@ it.each(['live', 'lucky_dip'] as const)('posts explicit ransom %s mode and label
   } else fireEvent.click(screen.getByRole('button', { name: /Lucky dip/ }))
   expect(await screen.findByText(NOTE_DISCLAIMER)).toBeTruthy()
   expect(fetchMock).toHaveBeenCalledWith('/api/ransom', expect.objectContaining({ body: JSON.stringify({ question: 'Question?', mode }) }))
-  if (mode === 'lucky_dip') expect(screen.getAllByText('Lucky dip · assembled without a model')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: 'Lucky dip' })).toBeTruthy()
+  expect(screen.queryByText(/assembled without a model|Rehearsed answer/)).toBeNull()
 })
 
 it('resolves fragment and nearest-topic labels from the loaded themes and topics', async () => {

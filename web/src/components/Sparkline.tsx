@@ -1,16 +1,22 @@
-import { useId } from 'react'
+import { useId, useRef, useState } from 'react'
+import type { CSSProperties } from 'react'
+import { canAnimate, useInView } from '../motion'
 
-// Geometry is fixed (240x50 viewBox, baseline y = 46, zero-based y axis): the 2px line,
-// the 12% area wash and the ringed end-dot are styling only, so points never change.
-// With `bars` (daily share) the line is the smoothed share (EMA), on the same y axis;
-// the scale and date labels are HTML so they stay legible when the SVG stretches.
-export function Sparkline({ values, bars, label, format = String, dates }: {
-  values: number[]; bars?: number[]; label?: string; format?: (value: number) => string; dates?: [string, string]
+// Geometry is fixed (240x50 viewBox, baseline y = 46, zero-based y axis): the line, bars and
+// end mark are styling only, so points never change. With `bars` (daily share) the line is
+// the smoothed share (EMA), on the same y axis; the last `recent` bars are the ones the card's
+// headline averages. The accessible title carries the scale; the date labels are HTML so they
+// stay legible when the SVG stretches. On first view the bars grow and the line draws in.
+export function Sparkline({ values, bars, label, format = String, dates, recent = 0 }: {
+  values: number[]; bars?: number[]; label?: string; format?: (value: number) => string; dates?: [string, string]; recent?: number
 }) {
   const title = useId()
+  const plot = useRef<SVGSVGElement>(null)
+  const [animate] = useState(canAnimate)
+  const drawn = useInView(plot, animate)
   const finite = values.filter(Number.isFinite)
   const finiteBars = bars?.filter(Number.isFinite) ?? []
-  if (!finite.length && !finiteBars.length) return <span className="muted">No strength history</span>
+  if (!finite.length && !finiteBars.length) return <span className="quiet">No strength history</span>
   const max = Math.max(0, ...finite, ...finiteBars)
   const y = (value: number) => max === 0 ? 46 : 46 - value * 42 / max
   const x = (i: number, length: number) => length === 1 ? 120 : 4 + i * 232 / (length - 1)
@@ -24,20 +30,21 @@ export function Sparkline({ values, bars, label, format = String, dates }: {
     ? `${label ?? 'Daily share'} over ${bars.length} buckets: bars are the daily share, the line is the smoothed share (EMA); latest share = ${format(finiteBars.at(-1) ?? NaN)}; latest smoothed share = ${format(finite.at(-1) ?? NaN)}; ${scale}`
     : label ? `${label} over ${values.length} buckets; latest count = ${finite.at(-1)}; ${scale}, scaled to this topic's maximum`
       : `Smoothed share over ${values.length} buckets; the line is the smoothed share (EMA); latest s = ${finite.at(-1)?.toFixed(4)}; zero-based y axis, scaled to this theme's maximum`
+  const motion = animate ? drawn ? ' is-drawn' : ' will-draw' : ''
   return <span className="sparkline-figure">
     <span className="sparkline-plot">
-      <svg className={`sparkline${bars ? ' has-bars' : ''}`} viewBox="0 0 240 50" role="img" aria-labelledby={title}>
+      <svg ref={plot} className={`sparkline${bars ? ' has-bars' : ''}${motion}`} viewBox="0 0 240 50" role="img" aria-labelledby={title}>
         <title id={title}>{text}</title>
         <line x1="4" x2="236" y1="46" y2="46" className="sparkline-axis" />
         {bars?.map((value, i) => Number.isFinite(value) && value > 0 &&
-          <rect key={i} className="sparkline-bar" x={x(i, bars.length) - width / 2} y={y(value)} width={width} height={46 - y(value)} />)}
+          <rect key={i} className={`sparkline-bar${i >= bars.length - recent ? ' is-recent' : ''}`} style={{ '--i': i / bars.length } as CSSProperties}
+            x={x(i, bars.length) - width / 2} y={y(value)} width={width} height={46 - y(value)} />)}
         {coords.length > 0 && (values.length === 1 ? <circle cx="120" cy={y(values[0])} r="4" className="sparkline-end" /> : <>
           {!bars && <path className="sparkline-area" d={`M${coords[0].x},46 L${points.replaceAll(' ', ' L')} L${last.x},46 Z`} />}
-          <polyline points={points} className="sparkline-line" />
+          <polyline points={points} className="sparkline-line" pathLength={1} />
           <circle cx={last.x} cy={last.y} r={bars ? 3 : 4} className="sparkline-end" />
         </>)}
       </svg>
-      <span className="sparkline-scale" aria-hidden="true"><span>{format(max)}</span><span>{format(0)}</span></span>
     </span>
     {dates && <span className="sparkline-dates" aria-hidden="true"><span>{dates[0]}</span><span>{dates[1]}</span></span>}
   </span>

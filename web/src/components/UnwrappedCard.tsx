@@ -1,8 +1,10 @@
 import type { UnwrappedCardData, UnwrappedData } from '../api/types'
+import { CardVisual } from './CardVisual'
+import type { LegendItem } from './CardVisual'
+import { CountUp } from './CountUp'
 import { QuoteList } from './QuoteList'
 import { RansomNote } from './RansomNote'
-import { cardTitle, evidenceHref, humanDate, metricLabels, shortLabel, windowText } from '../presentation'
-import { useEvidenceLabels } from './EvidenceLabels'
+import { cardTitle, evidenceHref, humanDate, metricLabels, shortLabel, withheldText } from '../presentation'
 import { VerdictBadge } from './VerdictBadge'
 
 function metricText(key: string, value: unknown): string {
@@ -18,35 +20,49 @@ const headlineKeys: Record<string, string> = {
   C1: 'reviews', C2: 'members', C3: 'members', C4: 'negative_share',
   C5: 'helpful_votes', C6: 'playtime_hours', C7: 'growth_ratio',
 }
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
+// Supporting figures label the runs of the card's visual instead of sitting in a metric row.
+function legendFor(card: UnwrappedCardData): LegendItem[] {
+  const n = card.numbers
+  if (card.card_id === 'C1') return [
+    ...(finite(n.positive_share) ? [{ tone: 'a', text: `${metricText('share', n.positive_share)} positive` } as const] : []),
+    ...(finite(n.neutral) && finite(n.unrated) && n.neutral + n.unrated > 0 ? [{ tone: 'base', text: `${(n.neutral + n.unrated).toLocaleString('en-US')} neutral or unrated` } as const] : []),
+    ...(finite(n.negative_share) ? [{ tone: 'ink', text: `${metricText('share', n.negative_share)} negative` } as const] : []),
+  ]
+  if ((card.card_id === 'C2' || card.card_id === 'C3') && finite(n.share_of_all_polarity)) {
+    const polarity = card.card_id === 'C2' ? 'negative' : 'positive'
+    return [{ tone: 'lit', text: `${metricText('share', n.share_of_all_polarity)} of all ${polarity} reviews` }, { tone: 'base', text: `the other ${polarity} reviews` }]
+  }
+  if (card.card_id === 'C5' && finite(n.helpful_votes) && n.helpful_votes > 0) {
+    return [{ tone: 'lit', text: n.helpful_votes <= 400 ? 'One square is one helpful vote' : `One square is about ${Math.round(n.helpful_votes / 400)} helpful votes` }]
+  }
+  return []
+}
 export function UnwrappedCard({ card, window }: { card: UnwrappedCardData; window: UnwrappedData['window'] }) {
-  const labels = useEvidenceLabels()
   const names = metricLabels[card.card_id] ?? {}
   const muted = !!card.withheld || card.verification.verdict === 'REJECTED'
   const key = headlineKeys[card.card_id]
-  return <article className={`insight-card unwrapped-card ${muted ? 'is-muted' : ''}`} data-card-id={card.card_id} data-verdict={card.verification.verdict}>
-    <div className="card-heading"><p className="eyebrow">{card.card_id === 'C4' && !card.withheld ? 'Your worst period' : 'Your feedback, unwrapped'}</p>
-      {!card.withheld && <VerdictBadge verdict={card.verification.verdict} />}</div>
+  const headline = key && key in card.numbers && names[key] ? card.numbers[key] : undefined
+  return <article className={`unwrapped-card ${muted ? 'is-muted' : ''}`} data-card-id={card.card_id} data-verdict={card.verification.verdict}>
+    {!card.withheld && <div className="card-heading"><VerdictBadge verdict={card.verification.verdict} /></div>}
     <h2>{cardTitle(card, window)}</h2>
-    <p className="muted">{windowText(window)}</p>
-    {card.withheld ? <p className="withheld-reason">{card.withheld}</p> : <>
-      {card.card_id === 'C4' ? <>
-        <p className="summary">{metricText('reviews', card.numbers.reviews)} reviews · {Math.round(Number(card.numbers.negative_share) * 100)}% negative ({Math.round(Number(card.numbers.window_negative_share) * 100)}% usual)</p>
-        {card.topic_label && <p className="summary">Driver: {card.topic_label}</p>}
-        {!!card.numbers.app_version && <p>Version {String(card.numbers.app_version)}</p>}
-      </> : <>
-        {key && key in card.numbers && names[key] && <p className="deck-number">{metricText(key, card.numbers[key])}<span>{names[key]}</span></p>}
-        {card.topic_label && <p className="summary">{card.topic_label}</p>}
-      </>}
-      {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} /> : <>
-        <dl className="deck-metrics">{Object.entries(card.numbers).filter(([name, value]) => name !== key && names[name] && (name !== 'unrated' || Number(value) > 0)).map(([name, value]) => <div key={name}>
-          <dt>{names[name]}</dt><dd>{metricText(name, value)}</dd></div>)}</dl>
-        <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 3) }} verification={card.verification} explanation={card.verification.explanation} />
-      </>}
-      <p className="related">{[...new Set([...(card.topic_id ? [card.topic_id] : []), ...Object.values(card.quote_topic_ids)])].map((id) =>
-        <a key={id} className="related-link" title={(id === card.topic_id && card.topic_label) || labels[id] || id} href={evidenceHref(id, id.startsWith('grp_') ? [] : [id])}>See the evidence: {shortLabel((id === card.topic_id && card.topic_label) || labels[id] || id)}</a>)}</p>
+    {card.withheld ? <p className="withheld-reason">{withheldText(card)}</p> : <>
+      <div className="deck-lede">
+        {card.card_id === 'C4' ? <>
+          <p className="summary">{metricText('reviews', card.numbers.reviews)} reviews · {Math.round(Number(card.numbers.negative_share) * 100)}% negative ({Math.round(Number(card.numbers.window_negative_share) * 100)}% usual)</p>
+          {card.topic_label && <p className="summary">Driver: {card.topic_label}</p>}
+          {!!card.numbers.app_version && <p className="summary">Version {String(card.numbers.app_version)}</p>}
+        </> : <>
+          {headline !== undefined && <p className="deck-number">{typeof headline === 'number'
+            ? <CountUp value={headline} format={(value) => metricText(key, value)} /> : metricText(key, headline)}<span>{names[key]}</span></p>}
+          {card.topic_label && <p className="summary">{card.topic_label}</p>}
+        </>}
+      </div>
+      {!muted && <CardVisual card={card} legend={legendFor(card)} />}
+      {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} />
+        : <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 2) }} verification={card.verification} />}
+      {card.topic_id && <p className="related"><a className="related-link" title={card.topic_label ?? card.topic_id} href={evidenceHref(card.topic_id, card.topic_id.startsWith('grp_') ? [] : [card.topic_id])}>
+        See the evidence: {shortLabel(card.topic_label ?? card.topic_id)}</a></p>}
     </>}
-    <details className="computation"><summary>How this was computed</summary><p>{card.rule}</p>
-      {[card.numbers, card.parameters].map((values, section) => <dl key={section}>{Object.entries(values).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{JSON.stringify(value)}</dd></div>)}</dl>)}
-    </details>
   </article>
 }
