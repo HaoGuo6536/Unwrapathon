@@ -1,0 +1,20 @@
+flowchart TD
+  overview_dataset["Choose a dataset"]
+  overview_build["Add a game or app"]
+  overview_recap["Read Unwrapped"]
+  overview_topics["Explore Topics"]
+  overview_emerging["Investigate Emerging"]
+  overview_proof["Inspect the evidence"]
+  overview_ask["Ask the evidence"]
+  overview_dataset -.->|"new product"| overview_build
+  overview_build -->|"open result"| overview_dataset
+  overview_dataset -->|"landing"| overview_recap
+  overview_dataset -->|"tab"| overview_topics
+  overview_dataset -->|"tab"| overview_emerging
+  overview_recap --> overview_proof
+  overview_topics --> overview_proof
+  overview_emerging --> overview_proof
+  overview_recap --> overview_ask
+  overview_emerging --> overview_ask
+  overview_topics -->|"shared question box"| overview_ask
+  overview_ask -->|"inspect support"| overview_proof

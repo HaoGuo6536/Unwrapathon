@@ -1,0 +1,168 @@
+<div id="unwrap-workflow-references">
+  <h2>Unwrapathon user journeys</h2>
+  <div class="viz-controls">
+    <label class="form-label" for="uw-flow">Journey
+      <select class="form-select" id="uw-flow"></select>
+    </label>
+  </div>
+  <p id="uw-flow-note" class="text-small"></p>
+  <div id="uw-graph" role="group" aria-label="User flow with selectable reference images">
+    <svg id="uw-connectors" aria-hidden="true"></svg>
+    <div id="uw-nodes"></div>
+  </div>
+  <p class="text-small text-muted">Arrows: user path · Dashed: conditional or fallback · Images: public design references</p>
+  <hr>
+  <section id="uw-selection" aria-labelledby="uw-step-title">
+    <div class="viz-row"><span class="viz-badge" id="uw-kind">Current app</span><h3 id="uw-step-title"></h3></div>
+    <p id="uw-action" aria-live="polite"></p>
+    <p id="uw-pattern" class="text-small"></p>
+    <div class="viz-row" id="uw-ref-controls"></div>
+    <figure id="uw-reference">
+      <figcaption class="viz-row"><span id="uw-ref-title"></span><a id="uw-source" target="_blank" rel="noopener noreferrer">Public source ↗</a></figcaption>
+      <img id="uw-reference-image" alt="">
+      <p id="uw-ref-note" class="text-small text-muted"></p>
+    </figure>
+    <button type="button" class="btn btn-ghost" id="uw-expand" aria-expanded="false">Expand reference image</button>
+  </section>
+</div>
+<style>
+  #unwrap-workflow-references { color:var(--foreground); container-type:inline-size; }
+  #unwrap-workflow-references h2 { padding-right:92px; }
+  #unwrap-workflow-references h3 { margin:0; }
+  #unwrap-workflow-references #uw-graph { position:relative; margin:20px 0 0; }
+  #unwrap-workflow-references #uw-nodes { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:54px 26px; padding:12px 18px; align-items:start; }
+  #unwrap-workflow-references .uw-node { display:grid; gap:5px; min-width:0; align-content:start; }
+  #unwrap-workflow-references .uw-node img { width:100%; height:70px; object-fit:contain; display:block; }
+  #unwrap-workflow-references .uw-ref-caption { text-align:center; overflow-wrap:anywhere; }
+  #unwrap-workflow-references #uw-connectors { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; overflow:visible; }
+  #unwrap-workflow-references .uw-edge { fill:none; stroke:var(--foreground); stroke-width:1.2; opacity:.3; }
+  #unwrap-workflow-references .uw-edge.uw-active-edge { opacity:.8; }
+  #unwrap-workflow-references .uw-edge.uw-conditional { stroke-dasharray:4 4; }
+  #unwrap-workflow-references .uw-edge-label { font-size:12px; font-weight:400; fill:var(--foreground); stroke:var(--background); stroke-width:5px; paint-order:stroke; }
+  #unwrap-workflow-references #uw-reference { margin:16px 0 8px; }
+  #unwrap-workflow-references #uw-reference figcaption { justify-content:space-between; margin-bottom:10px; }
+  #unwrap-workflow-references #uw-reference-image { width:100%; max-height:420px; object-fit:contain; display:block; }
+  #unwrap-workflow-references #uw-reference-image.uw-expanded { max-height:none; }
+  #unwrap-workflow-references #uw-ref-note:empty { display:none; }
+  #unwrap-workflow-references #uw-selection { scroll-margin-top:12px; }
+  @container(max-width:540px) {
+    #unwrap-workflow-references #uw-nodes { grid-template-columns:minmax(0,1fr); gap:40px; padding:12px 22px; }
+    #unwrap-workflow-references .uw-node { grid-column:1 !important; grid-row:auto !important; }
+    #unwrap-workflow-references .uw-node img { height:58px; }
+    #unwrap-workflow-references #uw-reference figcaption { align-items:flex-start; }
+  }
+</style>
+<script type="application/json" id="uw-map-data">__WORKFLOW_DATA__</script>
+<script type="application/json" id="visualization-share-metadata">__SHARE_METADATA__</script>
+<script>
+(() => {
+  const root=document.getElementById('unwrap-workflow-references');
+  const data=JSON.parse(document.getElementById('uw-map-data').textContent);
+  const select=root.querySelector('#uw-flow'), graph=root.querySelector('#uw-graph');
+  const nodes=root.querySelector('#uw-nodes'), svg=root.querySelector('#uw-connectors');
+  const image=root.querySelector('#uw-reference-image'), expand=root.querySelector('#uw-expand');
+  const refs=new Map(data.references.map(r=>[r.id,r]));
+  let flow=data.flows[0], selected=flow.initial, reference=0, expanded=false;
+  const escape=(v)=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  select.innerHTML=data.flows.map(f=>`<option value="${escape(f.id)}">${escape(f.label)}</option>`).join('');
+  function save(){
+    if(window.openai?.setWidgetState) window.openai.setWidgetState({
+      modelContent:{journey:flow.label,step:flow.nodes.find(n=>n.id===selected).label},
+      privateContent:{flow:flow.id,node:selected,reference,expanded}
+    }).catch(()=>{});
+  }
+  function apply(saved){
+    const state=saved?.privateContent;
+    if(!state) return;
+    flow=data.flows.find(f=>f.id===state.flow)||data.flows[0];
+    selected=flow.nodes.some(n=>n.id===state.node)?state.node:flow.initial;
+    reference=Number.isInteger(state.reference)?state.reference:0;
+    expanded=state.expanded===true;
+  }
+  function draw(){
+    const box=graph.getBoundingClientRect(), width=box.width, height=box.height;
+    if(!width||!height)return;
+    svg.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    svg.innerHTML='<defs><marker id="uw-arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M 0 0 L 7 3.5 L 0 7 Z" fill="var(--foreground)"/></marker></defs>';
+    const geometry=new Map([...nodes.children].map(el=>{
+      const r=el.getBoundingClientRect();
+      return [el.dataset.node,{x:r.x-box.x,y:r.y-box.y,w:r.width,h:r.height}];
+    }));
+    for(const edge of flow.edges){
+      const a=geometry.get(edge.from),b=geometry.get(edge.to);
+      let d,labelX,labelY;
+      if(Math.abs(a.y-b.y)<20){
+        const right=b.x>a.x,sy=a.y+20+(edge.return?12:0),ey=b.y+20+(edge.return?12:0);
+        const sx=right?a.x+a.w:a.x,ex=right?b.x:b.x+b.w;
+        d=`M${sx},${sy} L${ex},${ey}`;labelX=(sx+ex)/2;labelY=sy-8;
+      } else {
+        const sx=a.x+a.w/2,sy=a.y+a.h+3,ex=b.x+b.w/2,ey=b.y-7;
+        const skipped=Math.abs(ex-sx)<20&&ey-sy>100;
+        if(ey<sy||skipped){
+          const outer=(a.x<width/2)?7:width-7;
+          d=`M${sx},${sy} L${sx},${sy+12} L${outer},${sy+12} L${outer},${ey-12} L${ex},${ey-12} L${ex},${ey}`;
+          labelX=outer+8;labelY=(sy+ey)/2;
+        } else {
+          const mid=sy+(ey-sy)/2;
+          d=`M${sx},${sy} L${sx},${mid} L${ex},${mid} L${ex},${ey}`;
+          labelX=Math.abs(sx-ex)>20?(sx+ex)/2:sx+8;labelY=Math.abs(sx-ex)>20?mid-6:(sy+ey)/2;
+        }
+      }
+      const active=edge.from===selected||edge.to===selected;
+      const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+      path.setAttribute('d',d);path.setAttribute('marker-end','url(#uw-arrow)');
+      path.setAttribute('class',`uw-edge${active?' uw-active-edge':''}${edge.conditional?' uw-conditional':''}`);
+      svg.append(path);
+      if(active&&edge.label&&width>540){
+        const label=document.createElementNS('http://www.w3.org/2000/svg','text');
+        label.setAttribute('x',labelX);label.setAttribute('y',labelY);label.setAttribute('class','uw-edge-label');
+        if(labelX>width*.7)label.setAttribute('text-anchor','end');
+        label.textContent=edge.label;svg.append(label);
+      }
+    }
+  }
+  function showReference(){
+    const step=flow.nodes.find(n=>n.id===selected);
+    reference=Math.max(0,Math.min(reference,step.refs.length-1));
+    const ref=refs.get(step.refs[reference]);
+    root.querySelector('#uw-ref-title').textContent=`${ref.product} · ${ref.title}`;
+    root.querySelector('#uw-source').href=ref.page;
+    image.src=ref.data;image.alt=`Public ${ref.product} reference: ${ref.title}`;
+    image.classList.toggle('uw-expanded',expanded);
+    root.querySelector('#uw-ref-note').textContent=ref.note||'Public product image · design inspiration for this step';
+    expand.setAttribute('aria-expanded',String(expanded));
+    expand.textContent=expanded?'Fit reference image':'Expand reference image';
+    root.querySelector('#uw-ref-controls').innerHTML=step.refs.length>1?step.refs.map((id,index)=>
+      `<button type="button" class="btn${index===reference?' btn-primary':''}" data-reference="${index}" aria-pressed="${index===reference}">${escape(refs.get(id).product)}${refs.get(id).short?' · '+escape(refs.get(id).short):''}</button>`).join(''):'';
+  }
+  function showStep(){
+    const step=flow.nodes.find(n=>n.id===selected);
+    root.querySelector('#uw-kind').textContent=step.kind==='fallback'?'Current fallback':'Current app';
+    root.querySelector('#uw-step-title').textContent=step.label;
+    root.querySelector('#uw-action').textContent=step.action;
+    root.querySelector('#uw-pattern').textContent=`Design cue · ${step.pattern}`;
+    nodes.querySelectorAll('[data-select]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.select===selected)));
+    showReference();requestAnimationFrame(draw);
+  }
+  function render(){
+    select.value=flow.id;root.querySelector('#uw-flow-note').textContent=flow.note;
+    nodes.innerHTML=flow.nodes.map(n=>{
+      const ref=refs.get(n.refs[0]);
+      return `<div class="uw-node" data-node="${escape(n.id)}" style="grid-row:${n.row+1};grid-column:${n.col+1}">
+        <button type="button" class="btn btn-block viz-tile" data-select="${escape(n.id)}" aria-pressed="${n.id===selected}">${escape(n.label)}${n.kind==='fallback'?' <span class="text-small">↳ fallback</span>':''}</button>
+        <img src="${ref.data}" alt="${escape(ref.product+' design reference')}" loading="eager">
+        <span class="uw-ref-caption text-small text-muted">Ref · ${escape(ref.product)}${n.refs.length>1?' + '+(n.refs.length-1):''}</span>
+      </div>`;
+    }).join('');
+    nodes.querySelectorAll('img').forEach(img=>img.addEventListener('load',draw,{once:true}));
+    showStep();
+  }
+  select.addEventListener('change',()=>{flow=data.flows.find(f=>f.id===select.value);selected=flow.initial;reference=0;expanded=false;render();save();});
+  nodes.addEventListener('click',event=>{const button=event.target.closest('[data-select]');if(!button)return;selected=button.dataset.select;reference=0;expanded=false;showStep();save();});
+  root.querySelector('#uw-ref-controls').addEventListener('click',event=>{const button=event.target.closest('[data-reference]');if(!button)return;reference=Number(button.dataset.reference);showReference();save();});
+  expand.addEventListener('click',()=>{expanded=!expanded;showReference();save();});
+  window.addEventListener('openai:set_globals',event=>{if(event.detail?.globals?.widgetState){apply(event.detail.globals.widgetState);render();}});
+  apply(window.openai?.widgetState);render();
+  new ResizeObserver(()=>requestAnimationFrame(draw)).observe(graph);
+})();
+</script>
