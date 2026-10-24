@@ -26,6 +26,12 @@
       "port": 5173
     },
     {
+      "name": "web-node24-local",
+      "runtimeExecutable": "C:\\Users\\leife\\AppData\\Local\\Temp\\claude\\C--Users-leife-Desktop-scripts-Unwrapathon\\c980b5b4-1b96-4d44-97f5-0d6c1b7292d6\\scratchpad\\node24\\node-v24.22.1-win-x64\\node.exe",
+      "runtimeArgs": ["web/node_modules/vite/bin/vite.js", "web"],
+      "port": 5173
+    },
+    {
       "name": "hub",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["scripts/hub.py"],
