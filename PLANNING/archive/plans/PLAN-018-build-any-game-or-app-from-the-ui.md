@@ -2,7 +2,7 @@
 id: PLAN-018
 type: plan
 title: The owner builds and opens a dataset for any Steam game or Google Play app from the UI
-status: LIVE
+status: COMPLETED
 created: 2026-10-23
 updated: 2026-10-23
 owner: Hao Guo
@@ -18,9 +18,9 @@ evidence: none yet
 
 > Status: LIVE from 2026-10-23 (approved by Hao Guo with every recommendation in Q1–Q7; §6 and §9
 > record them). Relates to
-> [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md) S10 and the frontend row of §3.2.
+> [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md) S10 and the frontend row of §3.2.
 > It follows the one-command build `scripts/build_dataset.py` (PLAN-010 change 13, archived) and
-> PLAN-017's Unwrapped deck. See [../index.md](../index.md).
+> PLAN-017's Unwrapped deck. See [../../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -205,7 +205,7 @@ recommendation below as written, and left the live-acceptance product to Claude 
 - [x] Q1–Q7 answered; SPEC-001 S10 amended; plan LIVE.
 - [x] Parts A and B implemented with tests; H1, H3, H4 and H5 pass.
 - [x] Parts C and D implemented with tests; H2 and H6 pass.
-- [ ] Opus review recorded; H7 live acceptance recorded in `docs/records/`.
+- [x] Opus review recorded; H7 live acceptance recorded in `docs/records/`.
 
 ## 9. Execution log
 
@@ -219,3 +219,5 @@ recommendation below as written, and left the live-acceptance product to Claude 
 | 2026-10-23 | Step 3, Parts C, D and E (Sol, high) | React hub mode (`api/hub.ts`, `DatasetPicker`, `pages/Build.tsx`, `BuildProgress`; `request()` prefixes only the seven dataset endpoints), Streamlit picker, fixture hub (`tests/fixtures/hub_fixture_server.py`) and `npm run test:hub`, README and web/README. Impact: `request` CRITICAL (26 upstream symbols), warned before editing; `Shell` zero graph callers, confirmed through `App.tsx`. H2: every existing vitest (111) and pytest passes unchanged; single mode shows no picker and no prefix. H6: 31 new vitest cases and the hub smoke (success and failure at 1440 and 375 px). Deviations: (1) single mode answers `#/build` with a pointer to `scripts/hub.py` instead of "Page not found"; (2) the hub smoke runs its success and failure scenarios against two fixture hubs one after the other; (3) fake builds write no Unwrapped deck, so Open exercises the Topics fallback | `~/.claude/delegations/unwrap2-p018-ui-sol-1/` |
 | 2026-10-23 | Step 4, review (Opus, high) | **ACCEPT WITH CORRECTIONS**; every body, field, state, stage and 409/403/422 shape traced to the hub with no mismatch. Four should-fix: a pasted ID overwrote a stored title with the raw ID; a 409 for an unfinished build offered Open to a dataset that does not load; starting a build during a search left the search forms disabled; a non-404 `/hub` error dropped the whole page frame. Four nits: the evidence-label provider remounted the Ask box and serialised `/topics` after `/themes`; a missing `--default-dataset` read as "No datasets"; deviation 1 unrecorded; README's protected list was wrong | in-session |
 | 2026-10-23 | Step 4, fixes (orchestrator) | All eight fixed in `Build.tsx`, `Shell.tsx` and `EvidenceLabels.tsx` (new optional `enabled` prop; zero graph callers, uses confirmed with ast-grep), with five new vitest cases; the hub smoke now expects a null title and the slug as heading. README: the protected list names all seven datasets in both sections, and the hub command uses `.venv/Scripts/python`. Vitest 147 passed, build and lint clean, `test:hub` and `test:smoke` pass, full pytest 1,993 passed, ruff clean, repo rules hold | `5db1f3c` |
+| 2026-10-23 | Step 5, H7 live acceptance (orchestrator) | **PASS.** Hollow Knight: Silksong (Steam 1030300, not built before) searched by name, built with the defaults and opened, all from `#/build` in the built-in browser after a Gemini quota check. `succeeded` in 760 s (purity 545 s); 140 Gemini answers of the 400 cap (+139 label-cache files); 4,574 raw reviews, 3,004 records, 27 themes, 23 topics; VERIFIED 32, UNLABELLED 1. Unwrapped (6 cards shown, C4 and C7 withheld by rule, C8 from a VERIFIED rehearsal) and Topics load with no server or console errors. Observed, no bar: the unlabelled topic sorts first, two difficulty topics overlap (PLAN-019's target), C2 and C3 name the same mixed topic, older datasets show slugs in the picker | [record](../../../docs/records/2026-10-23-hub-live-build.md) |
+| 2026-10-23 | Closed | Every §8 item checked; PLAN-018 COMPLETED and archived | this file |

@@ -857,7 +857,7 @@ labelled hand-set so judges cannot mistake it for a learned score.
 - PLAN-015 — COMPLETED 2026-10-23 (Gemini splitter pilot failed false splits; E8 stays failed) — [archive/plans/PLAN-015-gemini-splitter-pilot.md](../archive/plans/PLAN-015-gemini-splitter-pilot.md)
 - PLAN-016 — COMPLETED 2026-10-23 (E11 failed: YouTube T4 and B1 on all three datasets) — [archive/plans/PLAN-016-threshold-generalization.md](../archive/plans/PLAN-016-threshold-generalization.md)
 - PLAN-017 — COMPLETED 2026-10-23 (E12 and E13 pass; Hades U6 after a quote fix) — [archive/plans/PLAN-017-unwrapped-and-ransom-note.md](../archive/plans/PLAN-017-unwrapped-and-ransom-note.md)
-- PLAN-018 — LIVE (build and open any Steam game or Google Play app from the UI) — [plans/PLAN-018-build-any-game-or-app-from-the-ui.md](../plans/PLAN-018-build-any-game-or-app-from-the-ui.md)
+- PLAN-018 — COMPLETED 2026-10-23 (hub and build page; live Silksong build from the UI passes H7) — [archive/plans/PLAN-018-build-any-game-or-app-from-the-ui.md](../archive/plans/PLAN-018-build-any-game-or-app-from-the-ui.md)
 
 ## 7. History
 
@@ -905,3 +905,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | §2.6 E11 result completed (PLAN-016, archived): B1 fails on Hades, Monster Hunter Wilds and YouTube, judged by Claude at the owner's request; no setting or override changed. | Claude |
 | 2026-10-23 | S10 amended (PLAN-018, approved by Hao Guo): the hub serves every dataset from one loopback process and adds build, progress and search endpoints; the per-dataset API and every pipeline rule are unchanged. PLAN-018 LIVE. | Claude |
 | 2026-10-23 | §2.6 E12 and E13 results recorded (PLAN-017, archived): both pass on every dataset with a denominator; Hades' E12 quote bar passes after a model-free quote-choice fix (owner option b). | Claude |
+| 2026-10-23 | PLAN-018 completed and archived: `scripts/hub.py` and the React build page build and open any Steam game or Google Play app; the H7 live build of Hollow Knight: Silksong used 140 of 400 Gemini answers. No E-number (a feature, not a quality claim). | Claude |

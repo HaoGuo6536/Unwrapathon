@@ -15,7 +15,6 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 |----|------|-------|--------|---------|---------|-----------|-------|------------|------|
 | SPEC-001 | spec | Attributable theme tracker prototype | LIVE | 2026-10-20 | 2026-10-23 | n/a | — | none | specs/SPEC-001-attributable-theme-tracker.md |
 | PLAN-011 | plan | Prototype is rebuilt within event rules and demoed in 3 minutes | LIVE | 2026-10-20 | 2026-10-20 | n/a | SPEC-001 | none | plans/PLAN-011-event-build-and-demo.md |
-| PLAN-018 | plan | The owner builds and opens a dataset for any Steam game or Google Play app from the UI | LIVE | 2026-10-23 | 2026-10-23 | n/a | SPEC-001 | none | plans/PLAN-018-build-any-game-or-app-from-the-ui.md |
 
 ## Archived
 
@@ -37,3 +36,4 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | PLAN-015 | plan | A TRAIN-only pilot tests Gemini as the splitter against E8's metrics | COMPLETED | 2026-10-22 | 2026-10-23 | done: every §8 item checked; FAIL on false splits (20/281, limit 14); Gemini as the splitter closed, E8 stays failed (R23) | measurement only; FAIL ([record](../docs/records/2026-10-23-eval-e8-gemini-splitter-pilot.md)) | archive/plans/PLAN-015-gemini-splitter-pilot.md |
 | PLAN-016 | plan | Shipped thresholds hold on datasets they were not tuned on | COMPLETED | 2026-10-22 | 2026-10-23 | done: every §8 item checked; E11 fails (YouTube T4, accepted by the owner; B1 fails on all three datasets, judged by Claude at the owner's request); nothing retuned | `d66d39c` (A1 deployed); E11 FAIL ([record](../docs/records/2026-10-23-eval-e11-generalization.md)) | archive/plans/PLAN-016-threshold-generalization.md |
 | PLAN-017 | plan | Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments | COMPLETED | 2026-10-23 | 2026-10-23 | done: every §8 item checked; E12 and E13 pass, Hades U6 after the step-8 quote fix (Deviation 5) | `cfcf444` (UI), `e90f5ae` (quote fix); E12/E13 PASS ([record](../docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md)) | archive/plans/PLAN-017-unwrapped-and-ransom-note.md |
+| PLAN-018 | plan | The owner builds and opens a dataset for any Steam game or Google Play app from the UI | COMPLETED | 2026-10-23 | 2026-10-23 | done: every §8 item checked; H1–H7 pass; live Silksong build from the UI used 140 of 400 Gemini answers | `ecf53a9` (hub), `5db1f3c` (UI); H7 PASS ([record](../docs/records/2026-10-23-hub-live-build.md)) | archive/plans/PLAN-018-build-any-game-or-app-from-the-ui.md |
