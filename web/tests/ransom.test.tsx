@@ -21,7 +21,8 @@ it.each(['VERIFIED', 'PARTIAL', 'REJECTED'] as const)('shows %s fragments under 
     expect(tile.textContent).not.toContain('https://')
     expect(tile.querySelector('.sr-only')?.textContent).toContain('Oct 20, 2026')
     expect(tile.getAttribute('href')).toMatch(/^#\/records\//)
-    expect(tile.textContent?.includes('✓')).toBe(verdict === 'VERIFIED')
+    // Tiles carry no check mark; the date and topic remain.
+    expect(tile.textContent?.includes('✓')).toBe(false)
   }
   expect(container.querySelector('.ransom-fragments')?.tagName).toBe('OL')
   expect(container.querySelectorAll('.ransom-failures li')).toHaveLength(2)

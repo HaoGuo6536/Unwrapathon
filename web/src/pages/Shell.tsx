@@ -5,10 +5,8 @@ import type { HubMode } from '../api/hub'
 import { DatasetPicker } from '../components/DatasetPicker'
 import { Build } from './Build'
 import { useResource } from '../hooks/useResource'
-import { AskBox } from '../components/AskBox'
 import { BrandMark } from '../components/BrandMark'
 import { LoadState } from '../components/LoadState'
-import { LogoFlight } from '../components/LogoFlight'
 import { Themes } from './Themes'
 import { Emerging } from './Emerging'
 import { ThemeDetail } from './ThemeDetail'
@@ -57,6 +55,12 @@ function DatasetShell({ mode }: { mode: HubMode }) {
   const result = useResource(load)
   const meta = result.data?.meta ?? null
   const dataset = meta?.dataset
+  // The deck is a full-screen, sideways-scrolling view: the page itself never scrolls there.
+  const deckView = route.path === '/unwrapped' && canRead && !!result.data
+  useEffect(() => {
+    document.documentElement.classList.toggle('deck-view', deckView)
+    return () => document.documentElement.classList.remove('deck-view')
+  }, [deckView])
   useEffect(() => {
     let frame = 0
     const navigate = () => {
@@ -92,7 +96,7 @@ function DatasetShell({ mode }: { mode: HubMode }) {
         <section className="page"><h1 className="page-title">Add a game or app</h1><p className="page-lede">Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
       {canRead && <LoadState {...result} />}
       {result.data && <>
-        {deckVisited && <div hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} /></div>}
+        {deckVisited && <div className="deck-host" hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} meta={meta} /></div>}
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing} />}
         {route.path === '/emerging' && <Emerging meta={meta} />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
@@ -101,7 +105,6 @@ function DatasetShell({ mode }: { mode: HubMode }) {
         {route.path === '/not-found' && <section className="page"><h1 className="page-title">Page not found</h1><p className="page-lede">That address does not match a topic, theme or tab.</p><a className="back-link" href="#/topics">← Return to topics</a></section>}
       </>}
       </>}
-      {route.path !== '/build' && canRead && <><LogoFlight /><AskBox meta={meta} /></>}
     </main>
   </div></EvidenceLabels>
 }

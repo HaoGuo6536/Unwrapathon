@@ -4,16 +4,16 @@ import { evidenceHref, fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_T
 import { useEvidenceLabels } from './EvidenceLabels'
 import { VerdictBadge } from './VerdictBadge'
 
-export function RansomNote({ answer, showBadge = true }: { answer: RansomAnswer; showBadge?: boolean }) {
+export function RansomNote({ answer, showBadge = true, showTopics = true }: { answer: RansomAnswer; showBadge?: boolean; showTopics?: boolean }) {
   const labels = useEvidenceLabels()
   const { verification } = answer
   const empty = answer.error === 'NO_FRAGMENTS'
-  const topics = !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={evidenceHref(id, answer.theme_ids)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
+  // Each tile already links to its own review, so the deck's C8 card leaves the topic list out.
+  const topics = showTopics && !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={evidenceHref(id, answer.theme_ids)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
   if (empty) return <section className="ransom-note" aria-label="Ransom answer"><p className="note-question">{answer.question}</p><p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
   const rejected = verification.verdict === 'REJECTED'
   const fragments = rejected || answer.error ? [] : answer.fragments.filter((item) => !verification.failures.some(
     (failure) => failure.record_id === item.record_id && failure.quote === item.quote))
-  const mark = verification.verdict === 'VERIFIED' ? '✓ verified' : 'passed'
   return <section className={`ransom-note ${rejected ? 'is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
     <p className="note-question">{answer.question}</p>
     {showBadge && <p className="answer-meta"><VerdictBadge verdict={verification.verdict} /></p>}
@@ -25,7 +25,7 @@ export function RansomNote({ answer, showBadge = true }: { answer: RansomAnswer;
         <a className="ransom-tile" style={{ ...fragmentStyle(fragment.quote), '--i': index } as CSSProperties} href={`#/records/${encodeURIComponent(fragment.record_id)}`}>
           <span className="tile-quote">{fragment.quote}</span>
           <span className="sr-only"> · {humanDate(fragment.date)} · Topic: {labels[fragment.theme_id] ?? fragment.theme_id}</span>
-          <span className="fragment-provenance" aria-hidden="true">{mark} · {humanDate(fragment.date)} · Topic: {labels[fragment.theme_id] ?? fragment.theme_id}<br />
+          <span className="fragment-provenance" aria-hidden="true">{humanDate(fragment.date)} · Topic: {labels[fragment.theme_id] ?? fragment.theme_id}<br />
             {(() => { try { return new URL(fragment.source_uri).hostname } catch { return 'Source unavailable' } })()}</span>
         </a>
       </li>)}
