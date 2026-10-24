@@ -2,7 +2,8 @@
 
 PLAN-010 changes 1–5 and 8. Scaffolded non-interactively from Vite's react-ts
 template; direct dependencies are exact-pinned and package-lock.json is included.
-Tested with Node 24.14.1 and npm 11.11.0.
+Tested with Node 24.14.1 and npm 11.11.0; Node 20.19+ or 22.12+ is required (`engines` in
+package.json, `.nvmrc` says 24).
 
 ## Run locally
 
