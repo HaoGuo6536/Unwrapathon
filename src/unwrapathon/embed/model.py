@@ -1,10 +1,12 @@
-"""Lazy CPU sentence embeddings with a visible load-only fallback."""
+"""Lazy OpenAI or local CPU embeddings, with explicit model-space identity."""
 
 from threading import Lock
 
 import numpy as np
 
 from unwrapathon.config import Settings
+from unwrapathon.embed.openai_model import BATCH_SIZE as OPENAI_BATCH_SIZE
+from unwrapathon.embed.openai_model import MODEL as OPENAI_MODEL, OpenAIEncoder
 from unwrapathon.log import get_logger, log_fallback
 
 # The cache namespace. PLAN-020 D4 batches new texts (below), whose vectors differ from
@@ -39,9 +41,20 @@ class Embedder:
         self.batch_size = batch_size
         self.dim = 384
         self._model = None
+        self.offline = False
+        if model_name == OPENAI_MODEL:
+            self.fallback = None  # API errors must never switch vector spaces.
+            self.encoding_scheme = OpenAIEncoder.encoding_scheme
+            self.batch_size = OPENAI_BATCH_SIZE
 
     def load(self) -> None:
         """Resolve the model and any load-only fallback without encoding text."""
+        if self.model_name == OPENAI_MODEL:
+            if self._model is None:
+                self._model = OpenAIEncoder(offline=self.offline)
+            self._model.offline = self.offline
+            self._model.load()
+            return
         if self._model is None:
             from sentence_transformers import SentenceTransformer
 
@@ -68,7 +81,11 @@ class Embedder:
             self.dim = int(self._model.get_embedding_dimension())
 
     def encode(self, texts: list[str]) -> np.ndarray:
+        if not texts and self.model_name == OPENAI_MODEL:
+            return np.empty((0, self.dim), dtype=np.float32)
         self.load()
+        if self.model_name == OPENAI_MODEL:
+            return self._model.encode(texts)
         if not texts:
             return np.empty((0, self.dim), dtype=np.float32)
         if self.batch_size == 1:

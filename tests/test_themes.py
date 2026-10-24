@@ -119,7 +119,7 @@ def test_e2_blobs_fast(blob_run):
 def test_e2_synthetic_text():
     texts, truth = make_corpus()
     assert len(texts) == len(set(texts)) == 2000
-    embedder = Embedder(model_name=Settings().embed_model, fallback=None)
+    embedder = Embedder(model_name="BAAI/bge-small-en-v1.5", fallback=None)
     start = perf_counter()
     emb = embedder.encode(texts)
     encode_seconds = perf_counter() - start

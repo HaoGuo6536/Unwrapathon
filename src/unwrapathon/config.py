@@ -19,7 +19,7 @@ class Settings:
     near_dupe_cosine: float = 0.97
     near_dupe_non_latin_max: float = 0.5
     embedding_grid: float = 1e-4
-    embed_model: str = "BAAI/bge-small-en-v1.5"
+    embed_model: str = "text-embedding-3-small"
     embed_fallback: str = "sentence-transformers/all-MiniLM-L6-v2"
     knn_k: int = 15
     knn_min_sim: float = 0.5

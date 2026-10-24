@@ -428,6 +428,37 @@ def test_stage_rejects_wrong_embedder(group_inputs):
         run_stage("fixture", Settings(), offline=True, embedder=vectors)
 
 
+def test_openai_grouping_uses_run_namespace_and_replays_offline(group_inputs, monkeypatch):
+    from test_openai_embeddings import encoder
+    from unwrapathon.embed.model import Embedder
+    from unwrapathon.embed.openai_model import MODEL, ENCODING_SCHEME
+    from unwrapathon.group import stage
+
+    directory, _, _ = group_inputs
+    stats_path = directory / "embed_stats.json"
+    stats = json.loads(stats_path.read_text())
+    stats.update(model_used=MODEL, encoding_scheme=ENCODING_SCHEME, dim=384)
+    write_json_atomic(stats_path, stats)
+    corpus_path = directory / "block_embeddings.npy"
+    rows = np.load(corpus_path)
+    np.save(corpus_path, np.pad(rows, ((0, 0), (0, 384 - rows.shape[1]))))
+    api = encoder()
+    embedder = Embedder(MODEL)
+    embedder._model = api
+    async def no_labels(groups, *args, **kwargs):
+        return groups
+    monkeypatch.setattr(stage, "label_groups", no_labels)
+    first = run_stage("fixture", Settings(), embedder=embedder)
+    calls = api.requests
+    assert calls > 0 and first["encoding_scheme"] == ENCODING_SCHEME
+    second = run_stage("fixture", Settings(), offline=True, embedder=embedder)
+    assert api.requests == calls and second["groups"] == first["groups"]
+    stats["encoding_scheme"] = "single_text_v1"
+    write_json_atomic(stats_path, stats)
+    with pytest.raises(ValueError, match="encoding scheme"):
+        run_stage("fixture", Settings(), offline=True, embedder=embedder)
+
+
 def test_prompt_budget_and_failed_pairs_not_just_ids(group_inputs):
     _, themes, records = group_inputs
     theme = themes[0].model_copy(deep=True)
