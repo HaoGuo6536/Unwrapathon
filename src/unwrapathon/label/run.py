@@ -49,8 +49,9 @@ def resolve_model(settings: Settings, provider: str, model: str | None) -> str:
 async def label_themes(
     dataset: str, settings: Settings, model: str | None = None, *,
     provider: str | None = None, limit: int | None = None, offline: bool = False,
-    no_label_cache: bool = False, client=None,
+    no_label_cache: bool = False, client=None, on_final=None,
 ) -> list[LabelAttempt]:
+    """on_final(theme, final_attempt) runs as each labelled theme finishes (the purity prefetch)."""
     provider = resolve_provider(settings, provider)
     model = resolve_model(settings, provider, model)
     if limit is not None and limit < 0:
@@ -165,6 +166,12 @@ async def label_themes(
                           + "\n" + verification.explanation
                           + "\n" + correction)
             finals[theme.theme_id] = attempts[-1].label
+            if on_final is not None:
+                try:
+                    on_final(theme, attempts[-1])
+                except Exception as exc:  # noqa: BLE001 -- an early start is optional; labels are not.
+                    logger.warning("on_final for theme %s failed (%s); purity sends it later",
+                                   theme.theme_id, type(exc).__name__)
             return attempts
 
     by_parent = {}

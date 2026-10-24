@@ -285,7 +285,7 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
 **S3 Embedding**
 
 - Model (PLAN-021, user request 2026-10-24): OpenAI `text-embedding-3-small`, 384-d,
-  is the default for new runs. Up to four requests of 256 inputs run concurrently,
+  is the default for new runs. Up to sixteen requests of 256 inputs run concurrently,
   each bounded to 64,000 tokens; inputs use cl100k_base, truncated at 8,191 tokens
   with a visible fallback log. API errors propagate without changing vector spaces.
   `openai_v1_d384_cl100k_truncate8191` pins provider preprocessing and dimensions in
@@ -568,10 +568,14 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
   spanning two records, ≥ 25 characters.
 - **Prompt caching.** The system prompt and output schema are static; they go first (on the
   Anthropic path they are marked with `cache_control`). Theme content varies and goes after them.
-- **Batching.** Independent theme labels, topic labels and purity batches run concurrently,
-  at most `label_concurrency` (default 32; `None` removes the bound) in flight, so the hub's
-  answer cap and provider rate limits stay meaningful (PLAN-020 A, 2026-10-24; the unbounded
-  default of 2026-10-23 sent every purity batch at once). Each child label waits for its own
+- **Batching.** Independent theme labels and topic labels run concurrently, at most
+  `label_concurrency` (default 32; `None` removes the bound) in flight, so the hub's answer
+  cap and provider rate limits stay meaningful (PLAN-020 A, 2026-10-24; the unbounded default
+  of 2026-10-23 sent every purity batch at once). Purity batches have their own bound,
+  `theme_purity_concurrency` (default 64), so a typical build's batches go in one round
+  instead of two (PLAN-020 follow-up, 2026-10-24). Each theme's first-pass judge batches start
+  as soon as its final label lands, built by purity's own code and consumed by cache key, so
+  the judgements and outputs are unchanged. Each child label waits for its own
   parent's label only, and purity rechecks wait for the first pass. Purity workers share one SDK
   client and one request-start pacer, and send nothing more after a quota answer. There is no
   default request-start delay or serial prefix warmup (owner request, 2026-10-23). The Message

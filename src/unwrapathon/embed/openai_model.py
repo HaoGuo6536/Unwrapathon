@@ -13,7 +13,7 @@ DIMENSIONS = 384
 MAX_INPUT_TOKENS = 8191
 MAX_BATCH_TOKENS = 64000  # Below the API's 300k aggregate limit.
 BATCH_SIZE = 256
-CONCURRENCY = 4
+CONCURRENCY = 16  # About 35 requests for a 9,000-text build: three rounds instead of nine.
 ENCODING_SCHEME = "openai_v1_d384_cl100k_truncate8191"
 
 

@@ -80,8 +80,14 @@ def run_one(stage: str, args, settings, *, timings=None):
         if settings.theme_purity_rule == "off":
             return {"status": "off"}
         module = importlib.import_module("unwrapathon.themes.purity")
-        result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline,
-                                  provider=args.provider)
+        prefetch = getattr(args, "purity_prefetch", None)
+        try:
+            result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline,
+                                      provider=args.provider, prefetch=prefetch)
+        finally:
+            if prefetch is not None:
+                prefetch.close()
+                args.purity_prefetch = None
         if result["status"] == "quota_stop":
             return result
         # The ordinary stages own their contracts: recompute drift and counts, then
@@ -124,6 +130,8 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"bucket": args.bucket}
     elif stage in {"label", "group"}:
         kwargs = {"model": args.label_model, "provider": args.provider, "offline": args.offline}
+        if stage == "label" and getattr(args, "purity_prefetch", None) is not None:
+            kwargs["on_final"] = args.purity_prefetch.on_final
     elif stage == "report":
         kwargs = {"timings": timings}
     return module.run_stage(args.dataset, settings, **kwargs)
@@ -224,7 +232,18 @@ def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
         timings = dict.fromkeys(Timings.model_fields)
     pass_timings = {}
     split_enabled = True
+    # The label stage right before purity starts each theme's judge calls as its label lands.
+    position = selected.index("purity") if "purity" in selected else 0
+    prefetch_stage = (selected[position - 1] if position and selected[position - 1].removesuffix("2") == "label"
+                      and not args.offline and settings.theme_purity_rule != "off" else None)
     for stage in selected:
+        if stage == prefetch_stage:
+            from unwrapathon.themes.purity import JudgePrefetch
+            try:
+                args.purity_prefetch = JudgePrefetch(args.dataset, settings, args.purity_model,
+                                                     provider=args.provider)
+            except Exception as exc:  # noqa: BLE001 -- the early start is optional; purity sends later.
+                print(f"HINT: purity calls start after labelling ({type(exc).__name__})", flush=True)
         if stage in {"embed2", "themes2"}:
             if "split" not in selected:
                 # Checked before the loop: this slice starts at embed2 or themes2.
