@@ -27,9 +27,14 @@ export function humanDate(value: string | number | null, year = true): string {
 }
 export function windowText(window: UnwrappedData['window']): string {
   const sameYear = window.start?.slice(0, 4) === window.end?.slice(0, 4)
-  return `${humanDate(window.start, !sameYear)} – ${humanDate(window.end)} · ${window.days} days`
+  return `${humanDate(window.start, !sameYear)} – ${humanDate(window.end)}`
 }
 export function cardTitle(card: UnwrappedCardData, window: UnwrappedData['window']): string {
+  // The deck's own names; the artifact's titles stay as the pipeline wrote them.
+  if (card.card_id === 'C1') return 'Feedback Summary'
+  if (card.card_id === 'C2') return 'Top Complaints:'
+  if (card.card_id === 'C3') return 'Most Loved Feature:'
+  if (card.card_id === 'C5') return 'Most Dramatic'
   if (card.withheld && card.card_id === 'C4') return 'Nothing broke this window'
   if (!card.withheld && card.card_id === 'C4') {
     const start = String(card.numbers.period_start ?? card.parameters.period_start ?? '')
@@ -55,9 +60,9 @@ export function withheldText(card: UnwrappedCardData): string {
 export const shortLabel = (label: string) => label.length > 48 ? `${label.slice(0, 47).trimEnd()}…` : label
 
 export const metricLabels: Record<string, Record<string, string>> = {
-  C1: { reviews: 'reviews', negative: 'Negative reviews', positive: 'Positive reviews', neutral: 'Neutral reviews', negative_share: 'Negative', positive_share: 'Positive', busiest_day: 'Busiest day', busiest_day_reviews: 'Reviews that day', unrated: 'Unrated reviews' },
-  C2: { members: 'negative reviews about this topic', all_polarity_reviews: 'Negative reviews overall', share_of_all_polarity: 'Share of all negative reviews', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
-  C3: { members: 'positive reviews about this topic', all_polarity_reviews: 'Positive reviews overall', share_of_all_polarity: 'Share of all positive reviews', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
-  C4: {}, C5: { helpful_votes: 'helpful votes' }, C6: { playtime_hours: 'hours played before this review' },
-  C7: { growth_ratio: 'growth in review share', first_share: 'Share in the first third', last_share: 'Share in the last third', first_members: 'Topic reviews in the first third', last_members: 'Topic reviews in the last third' }, C8: {},
+  C1: { reviews: 'Reviews', negative: 'Negative reviews', positive: 'Positive reviews', neutral: 'Neutral reviews', negative_share: 'Negative', positive_share: 'Positive', busiest_day: 'Busiest day', busiest_day_reviews: 'Reviews that day', unrated: 'Unrated reviews' },
+  C2: { members: 'Negative Reviews', all_polarity_reviews: 'Negative reviews overall', share_of_all_polarity: 'Share of all negative reviews', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
+  C3: { members: 'Positive Reviews', all_polarity_reviews: 'Positive reviews overall', share_of_all_polarity: 'of Positive Reviews Mention It', topic_negative_share: 'Negative within this topic', topic_reviews: 'Reviews about this topic' },
+  C4: {}, C5: { helpful_votes: 'Helpful Votes' }, C6: { playtime_hours: 'Hours Played' },
+  C7: { growth_ratio: 'Review Share Growth', first_share: 'Share in the first third', last_share: 'Share in the last third', first_members: 'Topic reviews in the first third', last_members: 'Topic reviews in the last third' }, C8: {},
 }

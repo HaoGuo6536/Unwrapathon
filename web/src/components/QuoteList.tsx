@@ -14,7 +14,7 @@ function safeSource(uri: string): string | undefined {
 function Quote({ citation, mark, reason }: { citation: Citation; mark: string; reason?: string }) {
   const [record, setRecord] = useState<RecordDetail | null>(null)
   const [error, setError] = useState('')
-  const [shown, setShown] = useState(false)
+  const [shown, setShown] = useState(true)
   const [retry, setRetry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -32,7 +32,7 @@ function Quote({ citation, mark, reason }: { citation: Citation; mark: string; r
         <span className="quiet">{record ? 'Source link unavailable' : error ? 'Record unavailable' : 'Loading source…'}</span>}
       <button type="button" className="btn-link" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide record' : 'Show record'}</button>
     </div>
-    {shown && <div className="record-panel">
+    {shown && <div className="record-panel" tabIndex={0} role="region" aria-label="Original review">
       {error ? <><p role="alert" className="error">{error}</p><button className="btn-sm" onClick={() => setRetry(retry + 1)}>Retry record</button></> :
         record ? <><p className="record-meta">{humanDate(record.timestamp_source)}</p>
           <p className="raw-text">{record.content_raw}</p></> : <p role="status">Loading record…</p>}

@@ -61,9 +61,9 @@ try {
   const source = page.getByRole('link', { name: 'Source ↗' }).first()
   assert.equal(await source.getAttribute('target'), '_blank')
   assert.equal(await source.getAttribute('rel'), 'noopener noreferrer')
-  await page.getByRole('button', { name: 'Show record' }).first().click()
-  await page.locator('.raw-text').waitFor()
-  assert.match(await page.locator('.raw-text').textContent(), /downloads stop playing/)
+  assert.equal(await page.getByRole('button', { name: 'Hide record' }).first().getAttribute('aria-expanded'), 'true')
+  await page.locator('.raw-text').first().waitFor()
+  assert.match(await page.locator('.raw-text').first().textContent(), /downloads stop playing/)
   console.log('PASS real fixture: ranked topics, member counts, combined sparklines, lazy member disclosure, VERIFIED/PARTIAL/REJECTED, source attributes and raw record')
 
   // Secondary detail is removed, not hidden: no trust breakdown, confidence or model metadata.
@@ -121,11 +121,9 @@ try {
   assert.equal(await page.getByRole('button', { name: /^(Back|Next)$/ }).count(), 0)
   await page.locator('.unwrapped-deck').focus()
   await page.keyboard.press('ArrowRight')
-  await page.getByRole('heading', { name: 'Nothing broke this window' }).waitFor()
-  const withheld = page.locator('[data-card-id="C4"]')
-  assert.equal(await withheld.locator('.deck-number, .quote').count(), 0)
-  assert.equal(await withheld.getByText('Hidden candidate').count(), 0)
-  await page.getByRole('button', { name: /^Card 3:/ }).click()
+  assert.equal(await page.locator('[data-card-id="C4"]').count(), 0)
+  assert.equal(await page.locator('.yarn-stop').count(), 3)
+  await page.getByRole('button', { name: /^Card 2:/ }).click()
   await page.locator('.unwrapped-card .ransom-tile').first().waitFor()
   assert.equal(await page.locator('.unwrapped-card .ransom-tile').first().evaluate((el) => getComputedStyle(el).animationName), 'none')
   assert.equal(await page.getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 1)
@@ -158,7 +156,7 @@ try {
   await page.goBack()
   await page.getByRole('button', { name: 'Ask the reviews', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Ask the reviews', exact: true }).getAttribute('aria-current'), 'step')
-  console.log('PASS mocked UI contract: Unwrapped deck, withheld C4, C8 note, reduced motion, 3 viewport widths, Ask page, ransom mode and record route')
+  console.log('PASS mocked UI contract: Unwrapped deck, omitted C4, C8 note, reduced motion, 3 viewport widths, Ask page, ransom mode and record route')
   const failed = { ...fragments[1], reason: 'NOT_WORD_ALIGNED' }
   note.verification = { verdict: 'PARTIAL', checked: 3, passed: 2, explanation: '2/3 passed', failures: [failed] }
   await page.getByRole('button', { name: 'Ask', exact: true }).click()

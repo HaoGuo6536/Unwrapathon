@@ -64,25 +64,43 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   "No Unwrapped recap for this dataset, so here are its topics." Other errors offer retry.
   Pipeline fallbacks (meta.fallbacks, unwrapped.json fallbacks) are not displayed.
 - The story deck shows one card at a time as a full-bleed colour band under a
-  segmented progress bar, with the data's real window named once above it (so card
+  yarn progress line, with the data's real window named once above it (so card
   titles drop their repeated "from … to …"). Focus the deck to use arrow keys, swipe
-  horizontally, or use Back/Next and the progress segments; Back/Next stick to the
-  bottom of the screen while the deck is in view. No autoplay, and no animation has to
-  finish before content is usable. Each card shows its headline number, a legend that
-  labels its visual (for example "83.8% positive"), two quotes and one link to its
-  topic's evidence. Rule, parameters and raw numbers are not shown. Withheld cards make
-  no claim and show one plain line ("Not enough evidence for this card in this
-  window."); C4 reads "Nothing broke this window". C8 uses the same ransom-note renderer
-  as questions, in the card's right half.
-- Each card acts out its number (src/components/CardVisual.tsx): C1's reviews rain
-  into a grid sorted positive → neutral → negative; C2 and C3 grow the polarity as two
-  blocks and light up the one about the topic; C5's helpful votes drop onto one tower;
-  C4's bad period slams past the usual negative share; C6 fills one square per day
-  (or week) of play; C7 draws the topic's rise; C8's fragments stamp in. The tile
-  cards use one instanced three.js mesh (src/three/tiles.ts, cardLayouts.ts), loaded
-  on demand, playing once in view and rendering nothing after they settle. Headline
-  numbers count up once in view. Reduced motion, test DOMs and browsers without
-  WebGL get the final state: the card's text carries every number either way.
+  horizontally, or click a progress dot. The selected dot has a circular outline;
+  keyboard focus uses that same ring. No autoplay, and no animation has to
+  finish before content is usable. A ball of yarn (wound bands of strands, drawn once in
+  src/visuals/yarn.ts) rolls along the line as the deck scrolls, turning by the distance
+  it travels and laying its strand behind it; it loses about a third of its size by the
+  last page. Each checkpoint is a small dot just below the line. Scrolling back rewinds
+  it. Pages alternate sides: every other card puts its visual on the left. Cards are
+  named "Feedback Summary", "Top Complaints:", "Most Loved Feature:" (always one line)
+  and "Most Dramatic" in the deck, whatever the artifact's titles say. Each card shows
+  its headline number, a legend directly under its visual that labels it (for example
+  "83.8% positive"), one quote and one link to its
+  topic's evidence. Counts have short units alongside them (such as "51 Negative
+  Reviews"); topic labels wrap across the available column. The date range omits the
+  day count. Withheld cards and their progress stops are omitted, so the deck contains
+  only available insights, followed by Ask. If no cards qualify, Ask remains usable.
+  Non-withheld verification failures remain visible. C8 uses the ransom-note renderer.
+- Each card acts out its number with its own shapes (src/components/CardVisual.tsx):
+  C1 uses a dot disc, C2 a triangle pyramid, C3 a heart of hexagons, C4 and C7
+  comparison jars, C5 a stack of balls, and C6 a spiral of clocks, one per day of play.
+  Most Loved Feature's headline is the share of positive reviews that mention the topic;
+  the heart's cells rise from its tip, the share fills it from the bottom in ochre, and
+  it beats once. C6 opens on one big clock that spins, stops, shrinks into the spiral's
+  first slot and unspools the other days from it (src/visuals/clocks.ts); faint
+  wireframe clocks sit behind the card, and its topic reads "Why they quit: …".
+- Performance, for slow CPUs and browsers without GPU acceleration: the dense shapes
+  are drawn on one canvas per card (src/visuals/paint.ts), not as thousands of
+  animated SVG nodes. Geometry (src/visuals/shapes.ts) is computed once per card and
+  cached. A frame paints only the shapes still moving; finished shapes stay in the
+  bitmap (or an offscreen layer, for falling balls and landed clocks), so a
+  frame costs a few path fills. If frames still arrive slower than 20 a second, the
+  card skips to its finished picture. A page's entrance starts only once the sideways
+  scroll has settled on it, and a page left mid-entrance finishes at once. Once drawn,
+  a card is a static bitmap, and returning to it never replays. Headline numbers count
+  up once their page arrives, writing digits without re-rendering. The yarn ball moves
+  by transform only. Reduced motion shows the completed figures.
 - A scroll-flight divider sits above the question box (src/three/logoFlight.ts): the
   3D Unwrapathon mark (an original speech-bubble ring peeling into a ribbon,
   src/brand/markShape.ts) flies along the strip as the page scrolls, rolling and
@@ -101,8 +119,13 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   fetched from theme detail when list endpoints omit attempts. No evidence is
   truncated or filtered out of the display.
 - Quotes resolve original source_uri through /records/:id. HTTP(S) links open
-  in a new tab with noopener noreferrer. Show record exposes the original text and
-  date, or the retrieval error; failed requests can be retried.
+  in a new tab with noopener noreferrer. The original review text and date are expanded
+  by default and can be collapsed with Hide record. Retrieval errors remain visible and
+  failed requests can be retried.
+  In the deck, the divider and excerpt sit directly below the headline content; the
+  original review scrolls in its own bounded panel. Long text never expands the card
+  or its slide. Wheel gestures remain inside the review at either boundary, and a
+  focused review handles Page Up/Down and Home/End without turning the deck page.
 - Emerging reports (e + 1) times baseline. The share chart is a zero-based inline SVG:
   bars are the daily share (the last 7, which the headline averages, in coral) and the
   line is the smoothed share (EMA); bars grow and the line draws in on first view.
