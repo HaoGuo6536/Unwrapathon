@@ -106,15 +106,16 @@ try {
             await page.screenshot({ path: path.join(out, filename), fullPage: false })
             shots.push({ filename, ...viewport })
           }
+          const visibleCards = recap.cards.filter((card) => !card.withheld)
           for (const position of [0, 3, 7]) {
-            await page.getByRole('button', { name: new RegExp(`^Card ${position + 1}:`) }).click()
-            const card = recap.cards[position], article = page.locator('.deck-slide').nth(position).locator('.unwrapped-card')
+            const card = recap.cards[position]
             if (card.withheld) {
-              const text = await article.textContent()
-              if (card.topic_label) assert.ok(!text.includes(card.topic_label))
-              if (card.topic_id) assert.ok(!text.includes(card.topic_id))
-              assert.equal(await article.locator('.deck-number, .quote, .ransom-tile, .related-link').count(), 0)
+              assert.equal(await page.locator(`[data-card-id="${card.card_id}"]`).count(), 0)
+              continue
             }
+            const visibleIndex = visibleCards.indexOf(card)
+            await page.getByRole('button', { name: new RegExp(`^Card ${visibleIndex + 1}:`) }).click()
+            const article = page.locator(`[data-card-id="${card.card_id}"]`)
             if (position === 3 && !card.withheld) {
               assert.equal(await article.locator('h2').textContent(), 'Sep 29')
               assert.deepEqual(await article.locator('.jar-value, .jar-name').allTextContents(), ['34%', 'Usual', '70%', 'Sep 29'])
