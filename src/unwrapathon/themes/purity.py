@@ -5,7 +5,7 @@ import json
 import math
 import random
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 from threading import Lock
 
@@ -92,7 +92,7 @@ def select_candidates(themes, emb, block_ids, records, settings):
             for theme in sorted(themes, key=lambda t: t.theme_id)}
 
 
-def purify_themes(themes, emb, block_ids, records, settings, judgements=None):
+def purify_themes(themes, emb, block_ids, records, settings, judgements=None, *, context=None):
     """A false removes a block from the theme whose label judged it, and its children.
 
     Each theme is judged against its own frozen label. A parent's false sends the
@@ -104,9 +104,9 @@ def purify_themes(themes, emb, block_ids, records, settings, judgements=None):
     meta = {"removed_blocks": 0, "themes": {}}
     if settings.theme_purity_rule == "off":
         return themes, meta
-    mapping = block_records(records)
-    index = {bid: i for i, bid in enumerate(block_ids)}
-    unit = unit_embeddings(emb)
+    mapping, index, unit = (context if context is not None else
+                            (block_records(records), {bid: i for i, bid in enumerate(block_ids)},
+                             unit_embeddings(emb)))
     rejected = {tid: {bid for bid, belongs in decisions.items() if belongs is False}
                 for tid, decisions in (judgements or {}).items()}
     retained, output = {}, []
@@ -297,7 +297,7 @@ def empty_temporal(dataset, settings, bucket=None):
 
 
 def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, client=None, provider=None,
-              prefetch: JudgePrefetch | None = None):
+              prefetch: JudgePrefetch | None = None, relabel=None):
     from unwrapathon.label.cache import cache_key
     from unwrapathon.label.client import resolve_provider
     from unwrapathon.label.purity_judge import (
@@ -366,6 +366,8 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         nonlocal quota
         result, key, batch_quota = response
         quota |= batch_quota
+        if batch_quota and relabel is not None:
+            relabel.abort()
         decisions, diagnostic = parse_answer(result, {r["id"] for r in batch})
         meta["batches"].append({"theme_id": theme_id, "reask": reask, "cache_key": key,
                                  "model_served": result.model_served if result else None,
@@ -385,6 +387,27 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             kwargs = request_kwargs(by_id[tid], batch, settings, model, reask=reask, provider=provider)
             early = prefetch.take(cache_key(**kwargs)) if prefetched and not reask else None
             pending.append(early or executor.submit(judge.request, kwargs))
+        if relabel is not None and not reask:
+            # Release fast themes immediately, even when an earlier-submitted batch is
+            # slow. Keep the canonical processing below for diagnostics and re-asks.
+            remaining = {tid: len(batches(rows, settings.theme_purity_batch_size))
+                         for tid, rows in grouped.items()}
+            decisions_by_theme = defaultdict(dict)
+            for tid, count in remaining.items():
+                if not count:
+                    relabel.complete(tid, {})
+            positions = {future: i for i, future in enumerate(pending)}
+            for future in as_completed(pending):
+                tid, batch = work[positions[future]]
+                result, _, batch_quota = future.result()
+                if batch_quota:
+                    relabel.abort()
+                decisions, _ = parse_answer(result, {row["id"] for row in batch})
+                decisions_by_theme[tid].update({row["block_id"]: decisions[row["id"]]
+                                                for row in batch if row["id"] in decisions})
+                remaining[tid] -= 1
+                if not remaining[tid]:
+                    relabel.complete(tid, decisions_by_theme[tid])
         for (tid, batch), future in zip(work, pending):
             decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
             yield tid, batch, decisions, diagnostic
