@@ -62,7 +62,10 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
   function onScroll() {
     const element = track.current, pageWidth = width.current || element?.clientWidth
     if (!element || !pageWidth) return
-    const exact = element.scrollLeft / pageWidth, next = Math.round(exact)
+    // A resize can emit scroll before ResizeObserver restores the current page. Never
+    // divide a new scroll offset by the old width (which can select a nonexistent page).
+    if (width.current && element.clientWidth !== width.current) return
+    const exact = element.scrollLeft / pageWidth, next = Math.max(0, Math.min(pages - 1, Math.round(exact)))
     if (next !== current.current) select(next)
     // Pages passed on the way to a jump's target do not count as arrived.
     if (Math.abs(exact - next) < 0.005 && (heading.current === null || heading.current === next)) arrive(next)
