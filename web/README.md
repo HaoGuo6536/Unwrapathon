@@ -86,18 +86,16 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   C1 uses a dot disc (its reviews first drop into the disc's exact shape in a random order,
   then each moves at a random moment to its own place; src/visuals/disc.ts), C2 a triangle
   pyramid, C3 a heart of hexagons, C4 and C7 comparison jars, C5 a stack of balls, and C6 a
-  spiral of clocks, one per day of play.
+  grid of calendars, 12 hours of play per circled day (src/components/CalendarVisual.tsx).
   Most Loved Feature's headline is the share of positive reviews that mention the topic;
   the heart's cells rise from its tip, the share fills it from the bottom in ochre, and
-  it beats once. C6 opens on one big clock that spins, stops, shrinks into the spiral's
-  first slot and unspools the other days from it (src/visuals/clocks.ts); faint
-  wireframe clocks sit behind the card, and its topic reads "Why they quit: …". C2
+  it beats once. C6's topic reads "Why they quit: …". C2
   rounds to the nearest complete pyramid and lays it brick by brick, bottom row first.
 - Performance, for slow CPUs and browsers without GPU acceleration: the dense shapes
   are drawn on one canvas per card (src/visuals/paint.ts), not as thousands of
   animated SVG nodes. Geometry (src/visuals/shapes.ts) is computed once per card and
   cached. A frame paints only the shapes still moving; finished shapes stay in the
-  bitmap (or an offscreen layer, for falling balls and landed clocks), so a
+  bitmap (or an offscreen layer, for falling balls), so a
   frame costs a few path fills. If frames still arrive slower than 20 a second, the
   card skips to its finished picture. A page's entrance starts only once the sideways
   scroll has settled on it, and a page left mid-entrance finishes at once. Once drawn,

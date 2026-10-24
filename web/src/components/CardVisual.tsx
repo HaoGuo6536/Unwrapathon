@@ -3,14 +3,14 @@ import type { CSSProperties, ReactNode } from 'react'
 import type { UnwrappedCardData, UnwrappedData } from '../api/types'
 import { canAnimate } from '../motion'
 import { cardTitle } from '../presentation'
-import { ClockPainter } from '../visuals/clocks'
+import { CalendarVisual } from './CalendarVisual'
 import { DiscPainter } from '../visuals/disc'
 import { Painter } from '../visuals/paint'
-import { drawingFor, H, playUnit, W } from '../visuals/shapes'
+import { drawingFor, H, W } from '../visuals/shapes'
 import type { Drawing } from '../visuals/shapes'
 
 // Each Unwrapped card acts out its own number with its own shape: a disc of dots, a pyramid
-// of triangles, a heart of hexagons, two jars, a stack of balls, a spiral of clocks. The
+// of triangles, a heart of hexagons, two jars, a stack of balls, a grid of calendars. The
 // drawings are decorative and hidden from assistive tech; the legend or jar labels carry the
 // numbers. Shapes play once their page has arrived (`play`); reduced motion and test DOMs
 // get the final picture straight away.
@@ -25,15 +25,13 @@ function Stage({ children, className }: { children: ReactNode; className: string
 }
 
 // Dense shapes go on one canvas each (see visuals/paint.ts for how frames stay cheap); C1's
-// dots (visuals/disc.ts) and C6's clocks (visuals/clocks.ts) have their own painters for
-// their entrances.
+// dots (visuals/disc.ts) have their own painter for their entrance.
 function ShapeCanvas({ drawing, motion, play, active }: { drawing: Drawing; motion: boolean; play: boolean; active: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null), painter = useRef<Painter | ClockPainter | DiscPainter | null>(null)
+  const ref = useRef<HTMLCanvasElement>(null), painter = useRef<Painter | DiscPainter | null>(null)
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
-    const instance = drawing.kind === 'day-clocks' ? new ClockPainter(canvas, drawing, motion)
-      : drawing.kind === 'dot-disc' ? new DiscPainter(canvas, drawing, motion)
+    const instance = drawing.kind === 'dot-disc' ? new DiscPainter(canvas, drawing, motion)
       : new Painter(canvas, drawing, motion, drawing.beat ? () => canvas.classList.add('is-beating') : undefined)
     painter.current = instance
     return () => { instance.dispose(); painter.current = null }
@@ -80,37 +78,14 @@ export function CardVisual({ card, window, legend = [], play = true, active = tr
 }) {
   const [motion] = useState(canAnimate)
   const id = card.card_id
+  if (id === 'C6') return <CalendarVisual hours={card.numbers.playtime_hours} play={play} active={active} />
   const jars = id === 'C4' || id === 'C7' ? jarsFor(card, window) : null
   const drawing = jars ? null : drawingFor(card)
   const visual = jars ? <Jars jars={jars} /> : drawing ? <ShapeCanvas drawing={drawing} motion={motion} play={play} active={active} /> : null
-  const hours = num(card.numbers.playtime_hours)
-  const items = id === 'C6' && hours ? [{ tone: 'none', text: `One clock is ${playUnit(hours) === 24 ? 'a day' : 'a week'} of play` } as const] : legend
+  const items = legend
   if (!visual) return null
   return <figure className={`visual-stage${motion ? ' is-playing' : ''}`}>
     <div className="visual-box">{visual}</div>
     {!!items.length && <figcaption className="visual-legend">{items.map((item) => <span key={item.text} data-tone={item.tone}>{item.text}</span>)}</figcaption>}
   </figure>
-}
-
-// C6's backdrop: three large wireframe clocks behind the whole card, cropped by its edges and
-// faint enough to sit under the text. Their hands sweep round once when the card arrives.
-const BACKDROP = [{ x: 40, y: 880, r: 340 }, { x: 1480, y: 110, r: 230 }, { x: 1380, y: 800, r: 96 }]
-function dial(x: number, y: number, r: number) {
-  return Array.from({ length: 60 }, (_, k) => {
-    const a = k * Math.PI / 30, inner = r * (k % 5 ? 0.9 : 0.8), sin = Math.sin(a), cos = Math.cos(a)
-    return `M${(x + sin * inner).toFixed(1)} ${(y - cos * inner).toFixed(1)}L${(x + sin * r * 0.95).toFixed(1)} ${(y - cos * r * 0.95).toFixed(1)}`
-  }).join('')
-}
-const DIALS = BACKDROP.map(({ x, y, r }) => dial(x, y, r))
-export function ClockBackdrop({ play }: { play: boolean }) {
-  return <svg className={`clock-backdrop${play ? ' is-playing' : ''}`} viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-    {BACKDROP.map(({ x, y, r }, i) => <g key={i} style={{ '--o': `${x}px ${y}px`, '--d': `${i * 160}ms` } as CSSProperties}>
-      <circle cx={x} cy={y} r={r} />
-      <circle cx={x} cy={y} r={r * 0.97} />
-      <path d={DIALS[i]} />
-      <line className="clock-hour" x1={x} y1={y} x2={x - r * 0.4} y2={y - r * 0.23} />
-      <line className="clock-minute" x1={x} y1={y} x2={x + r * 0.37} y2={y - r * 0.64} />
-      <circle cx={x} cy={y} r={r * 0.035} />
-    </g>)}
-  </svg>
 }

@@ -1,8 +1,7 @@
 import type { UnwrappedCardData } from '../api/types'
 
 // The shapes each Unwrapped card counts in, as plain data: a disc of dots, a pyramid of
-// triangles, a heart of hexagons, a stack of balls, a spiral of clocks. paint.ts (clocks.ts for
-// the clocks) draws them on
+// triangles, a heart of hexagons, a stack of balls. paint.ts draws them on
 // one canvas per card, so a card costs one bitmap instead of hundreds of animated SVG nodes.
 // Geometry is in a fixed 600 × 500 box and is computed once per card object.
 export const W = 600, H = 500
@@ -10,8 +9,7 @@ const TAU = Math.PI * 2
 export type Tone = 'a' | 'ink' | 'lit' | 'base'
 export type Shape = 'circle' | 'hex' | 'up' | 'down'
 // `size` is the circle's radius, the hexagon's corner radius or the triangle's side.
-// `part` is the share of a day a clock shows, set only on a last, partial day.
-export interface Mark { x: number; y: number; size: number; shape: Shape; tone: Tone; delay: number; part?: number }
+export interface Mark { x: number; y: number; size: number; shape: Shape; tone: Tone; delay: number }
 export interface Drawing {
   kind: string
   // Sorted by delay. Every mark takes `duration` ms, popping in (or dropping, for balls).
@@ -20,8 +18,7 @@ export interface Drawing {
   duration: number
   // Paint order; a later tone may cover an earlier one (the heart's fill covers its cells).
   tones: Tone[]
-  // C6: the strand through the days, as x, y pairs, drawn in over `strandDuration` ms.
-  // (The clocks' painter times its own entrance and ignores the delays and durations.)
+  // Optional connecting path used by the shared shape painter.
   strand?: number[]
   strandDuration?: number
   // C3: the heart beats once it is full.
@@ -142,28 +139,7 @@ function ballStack(card: UnwrappedCardData): Drawing | null {
   return { kind: 'ball-stack', motion: 'drop', duration: 620, tones: ['lit'], marks }
 }
 
-// C6: playtime unspools as a spiral of clocks, one per day (or week) of play. A last,
-// partial day is a clock face filled to that share of a turn.
-export const playUnit = (hours: number) => hours <= 24 * 400 ? 24 : 168
-function dayClocks(card: UnwrappedCardData): Drawing | null {
-  const hours = num(card.numbers.playtime_hours)
-  if (!hours) return null
-  const unit = playUnit(hours), exact = Math.min(400, hours / unit), count = Math.ceil(exact)
-  // Turns sit 1.5 clock-spacings apart, so the strand threading the clocks reads as a spiral.
-  const radius = 232, pitch = radius * Math.sqrt(Math.PI / (1.5 * Math.max(count, 12))), gap = 1.5 * pitch / TAU
-  const marks: Mark[] = [], strand: number[] = []
-  for (let angle = 0, r = pitch * 0.8; marks.length < count; ) {
-    const last = marks.length === count - 1, x = W / 2 + r * Math.cos(angle - Math.PI / 2), y = H / 2 + r * Math.sin(angle - Math.PI / 2)
-    const part = last && exact < count ? exact - (count - 1) : undefined
-    marks.push({ x, y, size: pitch * 0.44, shape: 'circle', tone: 'ink', delay: 0, ...(part === undefined ? {} : { part }) })
-    strand.push(x, y)
-    const advance = pitch / Math.hypot(r, gap)
-    angle += advance; r += gap * advance
-  }
-  return { kind: 'day-clocks', motion: 'pop', duration: 0, tones: ['ink'], marks, strand }
-}
-
-const builders: Record<string, (card: UnwrappedCardData) => Drawing | null> = { C1: dotDisc, C2: pyramid, C3: hexHeart, C5: ballStack, C6: dayClocks }
+const builders: Record<string, (card: UnwrappedCardData) => Drawing | null> = { C1: dotDisc, C2: pyramid, C3: hexHeart, C5: ballStack }
 const cache = new WeakMap<UnwrappedCardData, Drawing | null>()
 // Cached per card object: a re-render or remount of the same deck reuses its geometry.
 export function drawingFor(card: UnwrappedCardData): Drawing | null {

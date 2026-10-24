@@ -13,6 +13,27 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes('/records/') ? json({ record_id: 'r', ...Object.values(run.records)[0] }) : json({}, 404)))
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+it('keeps the selected page when a resize scroll arrives before ResizeObserver', () => {
+  let resized: ResizeObserverCallback = () => {}
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: ResizeObserverCallback) { resized = callback }
+    observe() {}
+    disconnect() {}
+  })
+  render(<UnwrappedDeck data={deck()} meta={null} />)
+  const track = document.querySelector('.deck-track')!
+  Object.defineProperty(track, 'clientWidth', { value: 360, configurable: true })
+  act(() => resized([], {} as ResizeObserver))
+  fireEvent.click(screen.getByRole('button', { name: 'Ask the reviews' }))
+  Object.defineProperty(track, 'clientWidth', { value: 1440, configurable: true })
+  track.scrollLeft = 2880
+  fireEvent.scroll(track)
+  expect(screen.getByRole('button', { name: 'Ask the reviews' }).getAttribute('aria-current')).toBe('step')
+  act(() => resized([], {} as ResizeObserver))
+  fireEvent.scroll(track)
+  expect(track.scrollLeft).toBe(2880)
+  expect(screen.getByRole('button', { name: 'Ask the reviews' }).getAttribute('aria-current')).toBe('step')
+})
 it('pages sideways by keys, the wheel and yarn checkpoints, ending on the Ask page, with no Back or Next', () => {
   render(<UnwrappedDeck data={deck()} meta={null} />)
   // The deck names the real window once, above the yarn.
@@ -239,19 +260,17 @@ it('rounds Top Complaints to a complete pyramid laid bottom-up, keeping the shar
   expect(ys[0]).toBeGreaterThan(ys[ys.length - 1])
   expect(drawing.marks.slice(0, 18).every((mark) => mark.tone === 'lit')).toBe(true)
 })
-it('counts the longest goodbye in clocks, one per day, over a wireframe-clock backdrop, and says why they quit', () => {
+it('counts the longest goodbye in leap-year calendars with 12 hours per circled day, and says why they quit', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C6', topic_label: 'Punishing late bosses' }
   card.numbers = { playtime_hours: 140 }
   const { container } = render(<UnwrappedCard card={card} window={data.window} />)
   expect(container.querySelector('.summary')?.textContent).toBe('Why they quit: Punishing late bosses')
-  expect([...container.querySelectorAll('.visual-legend span')].map((item) => item.textContent)).toEqual(['One clock is a day of play'])
-  expect(container.querySelector('canvas.card-canvas.day-clocks')).toBeTruthy()
-  // 140 hours is five full days and a last clock filled to the remaining 5/6 of a day.
-  const marks = drawingFor(card)!.marks
-  expect(marks).toHaveLength(6)
-  expect(marks.slice(0, 5).every((mark) => mark.part === undefined)).toBe(true)
-  expect(marks[5].part).toBeCloseTo(140 / 24 - 5)
-  expect(container.querySelector('svg.clock-backdrop[aria-hidden="true"]')).toBeTruthy()
+  expect(container.querySelector('.calendar-stage figcaption')?.textContent).toBe('12 Hours per Day')
+  expect(container.querySelector('canvas.card-canvas.month-calendars[aria-hidden="true"]')).toBeTruthy()
+  // 140 hours is eleven complete 12-hour days and eight hours toward the twelfth.
+  expect(container.querySelector('.calendar-stage .sr-only')?.textContent).toContain('1 calendar in a 1 by 1 grid. 11 complete days circled.')
+  expect(container.querySelector('.calendar-stage .sr-only')?.textContent).toContain('8 remaining hours')
+  expect(container.querySelector('svg.clock-backdrop')).toBeNull()
 })
 it('names the cards Feedback Summary, Most Loved Feature: and Most Dramatic', () => {
   const data = deck(), card = data.cards[0]
