@@ -220,6 +220,25 @@ it('labels the C1 runs in a legend instead of a metric row', () => {
   expect(container.querySelector('.deck-metrics')).toBeNull()
   expect(screen.getAllByRole('link', { name: /^See the evidence/ })).toHaveLength(1)
 })
+it('rounds Top Complaints to a complete pyramid laid bottom-up, keeping the share, with a mention/other legend', () => {
+  const data = deck(), card = { ...data.cards[0], card_id: 'C2' }
+  // 62 reviews round to the nearest complete pyramid: 8 rows, 64 triangles, none missing at the top.
+  card.numbers = { members: 17, all_polarity_reviews: 62, share_of_all_polarity: 17 / 62 }
+  const { container } = render(<UnwrappedCard card={card} window={data.window} />)
+  expect([...container.querySelectorAll('.visual-legend span')].map((item) => item.textContent)).toEqual(['Mention this complaint', 'Other negative reviews'])
+  expect(container.querySelector('canvas.card-canvas.pyramid')).toBeTruthy()
+  const drawing = drawingFor(card)!
+  expect(drawing.marks).toHaveLength(64)
+  expect(drawing.marks.filter((mark) => mark.shape === 'up')).toHaveLength(36)
+  expect(drawing.marks.filter((mark) => mark.tone === 'lit')).toHaveLength(Math.round(64 * 17 / 62))
+  // Bricks are laid one at a time, the bottom row first, and the lit topic reviews first, so
+  // they are the foundation.
+  const delays = drawing.marks.map((mark) => mark.delay), ys = drawing.marks.map((mark) => mark.y)
+  expect(delays).toEqual([...delays].sort((x, y) => x - y))
+  expect(new Set(delays).size).toBe(64)
+  expect(ys[0]).toBeGreaterThan(ys[ys.length - 1])
+  expect(drawing.marks.slice(0, 18).every((mark) => mark.tone === 'lit')).toBe(true)
+})
 it('counts the longest goodbye in clocks, one per day, over a wireframe-clock backdrop, and says why they quit', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C6', topic_label: 'Punishing late bosses' }
   card.numbers = { playtime_hours: 140 }

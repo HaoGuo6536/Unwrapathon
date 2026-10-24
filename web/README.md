@@ -1,4 +1,4 @@
-# Attributable theme tracker — React UI
+# Unspooled — React UI for the attributable theme tracker
 
 PLAN-010 changes 1–5 and 8. Scaffolded non-interactively from Vite's react-ts
 template; direct dependencies are exact-pinned and package-lock.json is included.
@@ -83,13 +83,16 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   only available insights, followed by Ask. If no cards qualify, Ask remains usable.
   Non-withheld verification failures remain visible. C8 uses the ransom-note renderer.
 - Each card acts out its number with its own shapes (src/components/CardVisual.tsx):
-  C1 uses a dot disc, C2 a triangle pyramid, C3 a heart of hexagons, C4 and C7
-  comparison jars, C5 a stack of balls, and C6 a spiral of clocks, one per day of play.
+  C1 uses a dot disc (its reviews first drop into the disc's exact shape in a random order,
+  then each moves at a random moment to its own place; src/visuals/disc.ts), C2 a triangle
+  pyramid, C3 a heart of hexagons, C4 and C7 comparison jars, C5 a stack of balls, and C6 a
+  spiral of clocks, one per day of play.
   Most Loved Feature's headline is the share of positive reviews that mention the topic;
   the heart's cells rise from its tip, the share fills it from the bottom in ochre, and
   it beats once. C6 opens on one big clock that spins, stops, shrinks into the spiral's
   first slot and unspools the other days from it (src/visuals/clocks.ts); faint
-  wireframe clocks sit behind the card, and its topic reads "Why they quit: …".
+  wireframe clocks sit behind the card, and its topic reads "Why they quit: …". C2
+  rounds to the nearest complete pyramid and lays it brick by brick, bottom row first.
 - Performance, for slow CPUs and browsers without GPU acceleration: the dense shapes
   are drawn on one canvas per card (src/visuals/paint.ts), not as thousands of
   animated SVG nodes. Geometry (src/visuals/shapes.ts) is computed once per card and
@@ -101,13 +104,9 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   a card is a static bitmap, and returning to it never replays. Headline numbers count
   up once their page arrives, writing digits without re-rendering. The yarn ball moves
   by transform only. Reduced motion shows the completed figures.
-- A scroll-flight divider sits above the question box (src/three/logoFlight.ts): the
-  3D Unwrapathon mark (an original speech-bubble ring peeling into a ribbon,
-  src/brand/markShape.ts) flies along the strip as the page scrolls, rolling and
-  leaving wireframe copies built from the model's real edges that draw in tail to tip.
-  The picture depends only on scroll progress and renders only when that changes;
-  reduced motion shows the finished trail; without WebGL the strip is blank spacing.
-  Rebuilt from the Hedron³ site's loadLogoFlight() as its author described it.
+- The app is called Unspooled. Its mark (src/components/BrandMark.tsx) is the deck's ball
+  of yarn at rest, drawn from the same geometry as the progress bar's ball
+  (src/visuals/yarn.ts); public/favicon.svg is the same drawing in fixed colours.
 - /topics 404 alone triggers the ranked /themes fallback, with an inline notice.
   Other failures remain visible with retry. The future Topic shape follows
   PLAN-012 change 7; all lists retain server order. Topic members mount only

@@ -4,6 +4,7 @@ import type { UnwrappedCardData, UnwrappedData } from '../api/types'
 import { canAnimate } from '../motion'
 import { cardTitle } from '../presentation'
 import { ClockPainter } from '../visuals/clocks'
+import { DiscPainter } from '../visuals/disc'
 import { Painter } from '../visuals/paint'
 import { drawingFor, H, playUnit, W } from '../visuals/shapes'
 import type { Drawing } from '../visuals/shapes'
@@ -23,14 +24,16 @@ function Stage({ children, className }: { children: ReactNode; className: string
   return <svg className={`card-visual ${className}`} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">{children}</svg>
 }
 
-// Dense shapes go on one canvas each (see visuals/paint.ts for how frames stay cheap); C6's
-// clocks have their own painter (visuals/clocks.ts) for their spin-and-unspool entrance.
+// Dense shapes go on one canvas each (see visuals/paint.ts for how frames stay cheap); C1's
+// dots (visuals/disc.ts) and C6's clocks (visuals/clocks.ts) have their own painters for
+// their entrances.
 function ShapeCanvas({ drawing, motion, play, active }: { drawing: Drawing; motion: boolean; play: boolean; active: boolean }) {
-  const ref = useRef<HTMLCanvasElement>(null), painter = useRef<Painter | ClockPainter | null>(null)
+  const ref = useRef<HTMLCanvasElement>(null), painter = useRef<Painter | ClockPainter | DiscPainter | null>(null)
   useEffect(() => {
     const canvas = ref.current
     if (!canvas) return
     const instance = drawing.kind === 'day-clocks' ? new ClockPainter(canvas, drawing, motion)
+      : drawing.kind === 'dot-disc' ? new DiscPainter(canvas, drawing, motion)
       : new Painter(canvas, drawing, motion, drawing.beat ? () => canvas.classList.add('is-beating') : undefined)
     painter.current = instance
     return () => { instance.dispose(); painter.current = null }
