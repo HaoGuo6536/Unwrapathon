@@ -2,7 +2,7 @@
 id: PLAN-023
 type: plan
 title: Reviews split by topic with fixed rules, compared by eye against length splitting
-status: LIVE
+status: CANCELLED
 created: 2026-10-24
 updated: 2026-10-24
 owner: Leifeng Chen
@@ -77,3 +77,5 @@ Splits tab with a by-eye tally. Case studies built live from identical raw files
 335 of 1,477 reviews (22.7%) get a rule cut; cues: paragraph 558, but 376, bullet 99,
 however 18, transition 16, header 4; blocks 2,638 → 2,980. First samples already show
 "but" splitting one point ("hardly a flawless game, but still one of the best RPGs").
+
+2026-10-24: CANCELLED by Leifeng Chen, who judged that neither rule-based nor model splitting improves quality enough to adopt. Reverted on `day2-backend-branch`; the code stays on the `keyword-split` branch (`7412845`), and length splitting remains the only segmenter.

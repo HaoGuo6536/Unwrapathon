@@ -241,12 +241,6 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
   sentences until each block is 40–300 chars. Keep `char_start/char_end` into `content` so
   a block can always be shown in context.
 - Target: 1–6 blocks per record; log the distribution.
-- **Rule-based topic cuts** (PLAN-023, opt-in `segmenter = "rules"`, default `"length"`):
-  cut first at paragraph breaks, Pros/Cons/Edit/TL;DR headers, bullet glyphs and explicit
-  transitions ("My only complaint", "Other than that"), merging parts under 40 characters
-  into a neighbour; "but"/"however" cut only when both sides keep 40 characters. The
-  length packing above then runs inside each part, so blocks never cross a topic cut.
-  `ingest_stats.json` records the segmenter; `GET /splits` compares both per review.
 - **Learned review splitting** (PLAN-012, implemented but not promoted):
   `ingest/split.py` scores word gaps without word lists, using separate half encodings,
   group-fit gain and contextual token features. The legacy student is logistic regression;

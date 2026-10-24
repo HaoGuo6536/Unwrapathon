@@ -155,19 +155,6 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
         return {"meta": meta, "themes": [summaries[t.theme_id] for t in by_emergence
                                          if all or (t.state is not None and t.state.emerging)]}
 
-    @app.get("/splits")
-    def splits(view: str = "sample"):
-        """PLAN-023: each review's length cuts and rule cuts, computed from records.jsonl."""
-        from unwrapathon.report.splits import split_comparison
-
-        directory = Path(run_path).parent
-        if not (directory / "records.jsonl").exists():
-            raise HTTPException(404, "No records.jsonl beside this run")
-        try:
-            return split_comparison(directory, view)
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from None
-
     @app.get("/records/{record_id}")
     def record_detail(record_id: str):
         if record_id not in payload["records"]:

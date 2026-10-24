@@ -138,14 +138,3 @@ export interface BuildJob {
   summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number>; pulled_days?: number | null }
   error: string | null; hint: string | null; log_tail?: string[]
 }
-// PLAN-023: length cuts against rule cuts per review (Python code-point offsets into `text`).
-export interface SplitReview {
-  record_id: string; text: string; length_cuts: number[]; rule_cuts: number[]
-  topic_cuts: { offset: number; cue: string }[]; sample: boolean
-}
-export interface SplitComparison {
-  dataset_segmenter: string; view: string
-  summary: { reviews: number; reviews_with_topic_cuts: number; topic_cuts: number; cuts_by_cue: Record<string, number>
-    reviews_split_differently: number; blocks_length: number; blocks_rules: number; sample_size: number }
-  reviews: SplitReview[]
-}

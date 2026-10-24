@@ -19,7 +19,7 @@ def test_settings_match_spec() -> None:
     settings = config.Settings()
     assert asdict(settings) == {
         "min_record_chars": 20, "single_block_max_chars": 280,
-        "block_min_chars": 40, "block_max_chars": 300, "segmenter": "length", "near_dupe_cosine": 0.97,
+        "block_min_chars": 40, "block_max_chars": 300, "near_dupe_cosine": 0.97,
         "near_dupe_non_latin_max": 0.5, "embedding_grid": 1e-4,
         "embed_model": "text-embedding-3-small",
         "embed_fallback": "sentence-transformers/all-MiniLM-L6-v2",

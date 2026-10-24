@@ -99,7 +99,6 @@ def run_stage(
     )):
         raise RuntimeError(f"Ingest accounting mismatch: {stats}")
     stats.update(block_distribution(result.records))
-    stats["segmenter"] = settings.segmenter  # PLAN-023: which splitter made these blocks.
     ratings_path = directory / "ratings.json"
     previous_ratings = json.loads(ratings_path.read_text(encoding="utf-8")) if ratings_path.exists() else {}
     ratings = join_ratings(result.records, raw_items, previous_ratings)
