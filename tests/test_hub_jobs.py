@@ -112,7 +112,8 @@ def test_h3_argv_is_list_and_title_never_enters_command():
     request = BuildRequest(source="gplay", app_id="com.Example_app", lang="en-US", country="gb",
                            title='; $(whoami) " --rebuild', rebuild=True, offline=True)
     assert request.argv(["python", "fake.py"]) == ["python", "fake.py", "--gplay", "com.Example_app",
-        "--no-serve", "--ui", "none", "--days", "90", "--max-items", "10000", "--lang", "en-US",
+        "--no-serve", "--ui", "none", "--days", "90", "--max-items", "10000",
+        "--chunk-days", "30", "--min-topics", "5", "--lang", "en-US",
         "--country", "gb", "--rebuild", "--offline"]
 
 
@@ -619,3 +620,54 @@ def test_hub_cli_contains_itself_before_serving(monkeypatch):
     monkeypatch.setattr(namespace["uvicorn"], "run", lambda *a, **k: calls.append("serve"))
     assert namespace["main"](["--ui", "none", "--offline", "--no-ask-model", "--port", "8799"]) == 0
     assert calls == ["contain", "create", "serve"]
+
+
+WARM = Path(__file__).parent / "fixtures/fake_warm_worker.py"
+
+
+def warm_hub(setup, **kwargs):
+    return make_hub(setup, warm_worker=True, worker_command=[sys.executable, str(WARM)], **kwargs)
+
+
+def alive(pid):
+    from unwrapathon.hub.jobs import process_created
+    return process_created(pid) is not None
+
+
+def test_warm_worker_ready_at_start_runs_the_build_and_is_replaced(setup):
+    hub = warm_hub(setup, build_command=fake_command(setup, answers=2))
+    with TestClient(hub, base_url=URL) as client:
+        first = json.loads((setup[2] / "spare.json").read_text())["pid"]
+        assert alive(first)  # PLAN-020 D5: warming before any build is requested.
+        job = wait_job(client, start(client, rehearse_c8=True))
+        assert job["state"] == "succeeded" and job["child_pid"] == first, job
+        argv = json.loads((setup[1] / "worker.argv").read_text())
+        # In-process: the rehearsal runs inside the build, with the cap for its reservation.
+        assert "--in-process" in argv and argv[argv.index("--call-cap") + 1] == "400"
+        assert "--rehearse-question" in argv and job["gemini_answers"] == 2
+        assert "attempts=" not in (setup[2] / job["job_id"] / "log.txt").read_text()
+        second = json.loads((setup[2] / "spare.json").read_text())["pid"]
+        assert second != first and alive(second)
+    deadline = time.monotonic() + 5
+    while alive(second) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not alive(second)  # Hub shutdown stops the idle spare.
+
+
+def test_warm_worker_cancel_stops_it_and_next_build_gets_a_fresh_one(setup):
+    hub = warm_hub(setup, build_command=fake_command(setup, "sleep"))
+    with TestClient(hub, base_url=URL) as client:
+        used = json.loads((setup[2] / "spare.json").read_text())["pid"]
+        job_id = start(client)
+        wait_job(client, job_id, lambda j: j["raw"]["records"] == 12 and j.get("child_pid") == used)
+        assert client.request("DELETE", "/builds/" + job_id, json={}).json()["state"] == "cancelled"
+        assert not alive(used)
+        assert json.loads((setup[2] / "spare.json").read_text())["pid"] != used
+
+
+def test_offline_warm_build_has_no_rehearsal_flags(setup):
+    hub = warm_hub(setup, offline=True, build_command=fake_command(setup))
+    with TestClient(hub, base_url=URL) as client:
+        job = wait_job(client, start(client, offline=True, rehearse_c8=True))
+        argv = json.loads((setup[1] / "worker.argv").read_text())
+        assert job["state"] == "succeeded" and "--offline" in argv and "--rehearse-question" not in argv

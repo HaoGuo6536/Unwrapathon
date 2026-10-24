@@ -74,7 +74,7 @@ def test_second_run_zero_encodes(fake_stage):
     assert set(second) == {"model_used", "dim", "n_blocks", "n_records", "new_vectors", "cache_hits",
                            "blocks_per_s", "near_duplicates", "knn_edges", "mean_degree",
                            "isolated_blocks", "fallbacks", "encoding_scheme", "embedding_grid",
-                           "embedding_sha256"}
+                           "embedding_sha256", "batch_size"}
 
 
 def test_single_block_record_shares_vector(fake_stage):
@@ -401,7 +401,7 @@ def test_lazy_model_load_and_encode_options(monkeypatch):
     assert embedder.encode(["text"]).dtype == np.float32
     assert loaded == [(Settings().embed_model, "cpu")]
     assert embedder.encode([]).shape == (0, 384) and len(loaded) == 1
-    assert options == [{"batch_size": 1, "normalize_embeddings": True,
+    assert options == [{"batch_size": 12, "normalize_embeddings": True,
                         "convert_to_numpy": True, "show_progress_bar": False}]
     import os
     assert "HF_HUB_OFFLINE" not in os.environ

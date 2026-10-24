@@ -226,15 +226,15 @@ def answer_question(question: str, run: RunArtifact, embedder, client, settings:
     def call():
         try:
             # Keep provider SDK imports off the read-only API startup path.
-            from unwrapathon.label.client import call_structured
+            from unwrapathon.label.client import call_structured, request_effort, resolve_provider
+            from unwrapathon.label.run import resolve_model
 
+            provider = resolve_provider(settings)  # The same rule that built the live client.
             result = call_structured(
-                _single_attempt_client(client, settings.label_provider, timeout_s),
-                provider=settings.label_provider,
-                model=(settings.gemini_label_model if settings.label_provider == "gemini"
-                       else settings.label_model),
+                _single_attempt_client(client, provider, timeout_s),
+                provider=provider, model=resolve_model(settings, provider, None),
                 system=ASK_SYSTEM_PROMPT, user=prompt, schema=THEME_LABEL_SCHEMA,
-                effort=settings.label_effort, thinking_level=settings.gemini_thinking_level,
+                effort=request_effort(settings, provider), thinking_level=settings.gemini_thinking_level,
             )
         except Exception as exc:  # noqa: BLE001 -- never return sensitive exception bodies.
             future.set_exception(exc)

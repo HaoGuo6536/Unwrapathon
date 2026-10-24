@@ -15,36 +15,46 @@ from unwrapathon.embed.stage import embedding_sha256, round_embeddings
 from unwrapathon.graph.knn import knn_graph
 
 
-def test_encode_forces_single_text_forward_pass():
+def test_encode_uses_canonical_batches():
     calls = []
 
     def encode(texts, **options):
-        calls.append(options)
-        return np.ones((len(texts), 384), dtype=np.float32)
+        calls.append((list(texts), options))
+        return np.asarray([[len(text)] + [0.0] * 383 for text in texts], dtype=np.float32)
 
     embedder = Embedder(batch_size=128)
     embedder._model = SimpleNamespace(encode=encode)
-    embedder.encode(["a", "different length"])
-    assert calls[0]["batch_size"] == 1
+    out = embedder.encode(["a different length", "b", "a"])
+    # PLAN-020 D4: batches are formed in (length, text) order and results come back in input order.
+    assert calls[0][0] == ["a", "b", "a different length"] and calls[0][1]["batch_size"] == 128
+    assert out[:, 0].tolist() == [18, 1, 1]
+    single = Embedder(batch_size=1)
+    single._model = SimpleNamespace(encode=encode)
+    single.encode(["x", "yy"])
+    assert calls[1] == (["x", "yy"], calls[1][1]) and calls[1][1]["batch_size"] == 1
     assert embedder.encoding_scheme == "single_text_v1"
+    with pytest.raises(ValueError, match="batch_size"):
+        Embedder(batch_size=0)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("model_name", [Settings().embed_model, Settings().embed_fallback])
-def test_text_bytes_independent_of_batch_and_order(model_name):
+def test_text_bytes_independent_of_order_and_close_to_single_passes(model_name):
     assert os.environ["HF_HUB_OFFLINE"] == "1"
     texts = ["Offline playback stops when the screen locks.", "Too many ads!",
              "I enjoy discovering music on my commute every morning.",
              "यह ऐप कई दिनों से ठीक से काम नहीं कर रहा है।"]
-    embedder = Embedder(model_name=model_name, fallback=None)
+    embedder = Embedder(model_name=model_name, fallback=None, batch_size=1)
     alone = np.concatenate([embedder.encode([text]) for text in texts])
     for order in ([0, 1, 2, 3], [3, 1, 0, 2], [2, 0, 3, 1]):
-        for batch_size in (1, 2, 64):
-            embedder.batch_size = batch_size
-            encoded = embedder.encode([texts[index] for index in order])
-            assert encoded.tobytes() == alone[order].tobytes()
-    for index in range(len(texts)):
-        assert embedder.encode([texts[index], texts[index]])[0].tobytes() == alone[index].tobytes()
+        # One text at a time stays bitwise independent of order.
+        assert embedder.encode([texts[index] for index in order]).tobytes() == alone[order].tobytes()
+    embedder.batch_size = 16
+    batched = embedder.encode(texts)
+    for order in ([3, 1, 0, 2], [2, 0, 3, 1]):
+        # A fixed set of texts forms the same batches in any input order.
+        assert embedder.encode([texts[index] for index in order]).tobytes() == batched[order].tobytes()
+    np.testing.assert_allclose(batched, alone, atol=1e-5)
 
 
 def test_rounding_idempotent_and_not_renormalised():

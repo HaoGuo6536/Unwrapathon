@@ -48,7 +48,7 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
   return <section className="insight-card build-progress" aria-labelledby="build-progress-heading">
     <h2 id="build-progress-heading">{title}</h2>
     <p aria-live="polite" aria-atomic="true">{stateNames[job.state]}{active ? ` · ${stages.find(([key]) => key === job.stage)?.[1] ?? job.stage}` : ''}</p>
-    <p>{Math.floor(job.elapsed_s)} s elapsed · Gemini answers: {job.gemini_answers} / {job.call_cap}</p>
+    <p>{Math.floor(job.elapsed_s)} s elapsed · Model answers: {job.gemini_answers} / {job.call_cap}</p>
     {job.raw.records !== null && <p>Raw records: {job.raw.records.toLocaleString('en-US')}</p>}
     <ol className="build-stages">{stages.map(([key, name]) => {
       const done = job.stages_done.includes(key)
@@ -65,6 +65,10 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
       <p>{job.summary.records} records · {job.summary.themes} themes · {job.summary.topics} topics</p>
       <ul>{Object.entries(job.summary.verdicts).map(([verdict, count]) => <li key={verdict}>{verdict}: {count}</li>)}</ul>
       <button className="btn-primary" onClick={() => openDataset(job.slug)}>Open {title}</button>
+      {job.summary.pulled_days != null && job.summary.pulled_days < 365 && <button disabled={busy}
+        onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
+          days: Math.min(365, (job.summary.pulled_days ?? 0) + 30) })}>
+        Add 30 more days (now {job.summary.pulled_days})</button>}
     </>}
     {active ? <button disabled={cancelling} onClick={() => setCancelling(true)}>{cancelling ? 'Cancelling…' : 'Cancel'}</button> :
       job.state !== 'succeeded' && <button disabled={busy} onClick={() => onResume({ ...job.request, rebuild: true })}>Resume</button>}

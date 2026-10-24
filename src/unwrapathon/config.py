@@ -53,9 +53,10 @@ class Settings:
     theme_purity_rule: str = "llm_judge"
     theme_purity_percent: float = 25.0  # [assumed] candidate share, not a removal quota
     theme_purity_batch_size: int = 40
-    theme_purity_reask_percent: float = 10.0
+    # PLAN-020 A: the re-ask only measures κ; evaluation runs pass --purity-reask-percent 10.
+    theme_purity_reask_percent: float = 0.0
     theme_purity_seed: int = 42
-    theme_purity_min_interval: float = 0.0  # No artificial delay between requests.
+    theme_purity_min_interval: float = 0.0  # Shared request-start spacing; 0 adds no delay.
     # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
     # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {
@@ -74,17 +75,25 @@ class Settings:
     label_effort: str = "medium"
     label_top_n: int = 25
     label_prompt_tokens: int = 6000
-    label_concurrency: int | None = None  # None sends every independent request concurrently.
+    # PLAN-020 A: bounded, so the hub's answer cap and provider rate limits stay meaningful.
+    # None sends every independent request at once.
+    label_concurrency: int | None = 32
     citations_min: int = 3
     citations_max: int = 5
     quote_min_chars: int = 25
     label_max_words: int = 8
     summary_max_words: int = 60
-    # Provider switch (SPEC-001 S7, amended 2026-10-21): Gemini by default, Anthropic selectable.
-    label_provider: str = "gemini"
+    # Provider switch (SPEC-001 S7, amended 2026-10-24 by PLAN-020 D1): OpenAI by default, with
+    # Gemini used when no OPENAI_API_KEY is set (label.client.resolve_provider); Anthropic selectable.
+    label_provider: str = "openai"
+    openai_label_model: str = "gpt-6-luna"
+    openai_reasoning_effort: str = "low"  # Matches Gemini's thinking level.
     gemini_label_model: str = "gemini-3.8-flash"
     gemini_bulk_model: str = "gemini-3.5-flash-lite"
     gemini_thinking_level: str = "low"
+    # PLAN-020 D2: topics above the cap merge (no model call) or are set aside, never erased.
+    topic_cap: int = 10
+    topic_merge_floor: float = 0.40  # [assumed] centred dual-view cosine; below it, no merge.
     # steam matches app_store: both are store reviews from account holders (Steam adds
     # ownership and playtime), offset by Steam's joke reviews and review bombs (SPEC-001 S9).
     source_reliability: dict[str, float] = field(default_factory=lambda: {

@@ -7,7 +7,7 @@ import { configureDataset } from '../src/api/client'
 import type { BuildJob, BuildRequest } from '../src/api/types'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_10' }
-const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true }
+const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30 }
 const makeJob = (patch: Partial<BuildJob> = {}): BuildJob => ({ job_id: 'job1', slug: 'steam_30', request: body, state: 'running', stage: 'embed', stages_done: ['pull', 'ingest'], started_at: 1, elapsed_s: 5, gemini_answers: 7, call_cap: 321, raw: { cached_today: false, records: 12 }, summary: { records: 12, themes: 3, topics: 2, verdicts: { VERIFIED: 1, PARTIAL: 1, REJECTED: 1 } }, error: null, hint: null, log_tail: Array.from({ length: 30 }, (_, i) => `line ${i}`), ...patch })
 const fetchMock = vi.fn<typeof fetch>()
 let postStatus: number
@@ -42,7 +42,7 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(screen.getByLabelText('Days').getAttribute('max')).toBe('365')
   expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('100')
   expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
-  expect(screen.getByText('Usually 80–350 Gemini answers; stops at 321')).toBeTruthy()
+  expect(screen.getByText('Usually 80–350 model answers; stops at 321')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Running · Embed text')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
@@ -166,6 +166,13 @@ it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as con
   expect(resume).toHaveBeenCalledWith({ ...body, rebuild: true })
   expect(document.querySelector('[aria-live="polite"]')).toBeTruthy()
 })
+it('a finished chunked build offers 30 more days as a whole-window rebuild (PLAN-020 D3)', () => {
+  const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
+  const resume = vi.fn()
+  render(<BuildProgress initial={done} onResume={resume} busy={false} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Add 30 more days (now 30)' }))
+  expect(resume).toHaveBeenCalledWith({ ...body, rebuild: true, chunk_days: 0, days: 60 })
+})
 it('Cancel sends JSON DELETE and renders the cancelled hint', async () => {
   render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -226,8 +233,8 @@ it('Google Play build preserves chosen title and explicit window, locale and cac
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '500' } })
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
   fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
-  fireEvent.click(screen.getByLabelText('Use cached data only (no Gemini calls)'))
-  fireEvent.click(screen.getByLabelText('Rehearse the note card (1–2 Gemini calls)'))
+  fireEvent.click(screen.getByLabelText('Use cached data only (no model calls)'))
+  fireEvent.click(screen.getByLabelText('Rehearse the note card (1–2 model calls)'))
   fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: 'com.example.app' } })
   fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
   await screen.findByText('Example', { selector: 'strong' })

@@ -117,6 +117,7 @@ def run_stage(dataset: str, settings: Settings, embed_model: str | None = None) 
         "model_used": cache.model_name,
         "encoding_scheme": cache.encoding_scheme,
         "embedding_grid": settings.embedding_grid,
+        "batch_size": getattr(embedder, "batch_size", None),
         "embedding_sha256": embedding_sha256(block_emb, [block.block_id for block in blocks]),
         "dim": int(block_emb.shape[1]) if len(block_emb) else embedder.dim,
         "n_blocks": len(blocks), "n_records": len(records),

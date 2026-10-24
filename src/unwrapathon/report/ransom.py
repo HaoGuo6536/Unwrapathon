@@ -279,16 +279,20 @@ def _provider_attempt(prompt, client, settings, timeout_s):
 
     def call():
         try:
-            from unwrapathon.label.client import call_structured
+            from unwrapathon.label.client import call_structured, request_effort, resolve_provider
+            from unwrapathon.label.run import resolve_model
 
-            single = _single_attempt_client(client, settings.label_provider, timeout_s)
+            provider = resolve_provider(settings)  # The same rule that built the live client.
+            single = _single_attempt_client(client, provider, timeout_s)
             captured = []
 
             def capture(create):
                 def invoke(**kwargs):
                     response = create(**kwargs)
-                    if settings.label_provider == "gemini":
+                    if provider == "gemini":
                         captured.append(getattr(response, "text", None))
+                    elif provider == "openai":
+                        captured.append(getattr(response, "output_text", None))
                     else:
                         content = getattr(response, "content", [])
                         captured.append(next((getattr(b, "text", None) for b in content
@@ -296,18 +300,19 @@ def _provider_attempt(prompt, client, settings, timeout_s):
                     return response
                 return invoke
 
-            if settings.label_provider == "gemini":
+            if provider == "gemini":
                 facade = SimpleNamespace(models=SimpleNamespace(generate_content=capture(single.models.generate_content)))
+            elif provider == "openai":
+                facade = SimpleNamespace(responses=SimpleNamespace(create=capture(single.responses.create)))
             else:
                 create = (single.beta.messages.create if settings.label_model.startswith("claude-opus-")
                           else single.messages.create)
                 messages = SimpleNamespace(create=capture(create))
                 facade = SimpleNamespace(messages=messages, beta=SimpleNamespace(messages=messages))
             result = call_structured(
-                facade, provider=settings.label_provider,
-                model=settings.gemini_label_model if settings.label_provider == "gemini" else settings.label_model,
+                facade, provider=provider, model=resolve_model(settings, provider, None),
                 system=RANSOM_SYSTEM_PROMPT, user=prompt, schema=RANSOM_SCHEMA,
-                effort=settings.label_effort, thinking_level=settings.gemini_thinking_level,
+                effort=request_effort(settings, provider), thinking_level=settings.gemini_thinking_level,
             )
             text = captured[0] if captured else None
             error, fragments = None, []

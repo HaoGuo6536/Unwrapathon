@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from unwrapathon.config import Settings
 from unwrapathon.hub.jobs import BuildRequest, JobManager
 from unwrapathon.hub.search import StoreSearch
+from unwrapathon.ingest.cache import pulled_days
 from unwrapathon.ingest.targets import PROTECTED, SLUG
 from unwrapathon.log import get_logger
 from unwrapathon.report.api import create_app
@@ -45,7 +47,8 @@ def _created(value):
 class Hub:
     def __init__(self, processed_root, *, client=None, settings=None, offline=False, max_loaded=3,
                  call_cap=400, default_dataset=None, builds_root=None, labels_cache=None,
-                 build_command=None, rehearsal_command=None, port=8000, no_ask_model=False):
+                 build_command=None, rehearsal_command=None, port=8000, no_ask_model=False,
+                 warm_worker=False, worker_command=None):
         if max_loaded < 1 or call_cap < 1 or not 1 <= port <= 65535:
             raise ValueError("max_loaded and call_cap must be positive; port must be in [1, 65535]")
         if default_dataset is not None and SLUG.fullmatch(default_dataset) is None:
@@ -68,7 +71,8 @@ class Hub:
         self.jobs = JobManager(self.root, offline=offline, call_cap=call_cap, builds_root=builds_root,
                                labels_cache=labels_cache, build_command=build_command,
                                rehearsal_command=rehearsal_command, on_terminal=self.evict, lock=self.lock,
-                               environment=build_environment)
+                               environment=build_environment, warm_worker=warm_worker,
+                               worker_command=worker_command)
         self.search = StoreSearch(self.root, offline=offline)
 
         @asynccontextmanager
@@ -145,7 +149,8 @@ class Hub:
                         continue
                     days = [datetime.fromtimestamp(r.timestamp_source, UTC).date() for r in run.records.values()]
                     summary = {"source_type": run.source_type.value,
-                               "records": run.meta.counts.records, "topics": len(run.topics),
+                               "records": run.meta.counts.records,
+                               "topics": sum(not topic.set_aside for topic in run.topics),
                                "window": (max(days) - min(days)).days + 1 if days else None}
                     with self.lock:
                         if self.generations.get(directory.name, 0) == generations.get(directory.name, 0):
@@ -160,6 +165,7 @@ class Hub:
                 rows.append(dict(slug=directory.name, title=title if isinstance(title, str) else directory.name,
                                  **{**summary, "window": window if window is not None else summary["window"]},
                                  created_at=manifest.get("created_at"), protected=directory.name in PROTECTED,
+                                 pulled_days=pulled_days(manifest.get("raw_files") or [], time.time()),
                                  loaded=loaded, has_unwrapped=(directory / "unwrapped.json").is_file()))
             except (HTTPException, OSError, ValueError, OverflowError):
                 continue
@@ -285,8 +291,10 @@ class Hub:
 
 def create_hub(processed_root, *, client=None, settings=None, offline=False, max_loaded=3,
                call_cap=400, default_dataset=None, builds_root=None, labels_cache=None,
-               build_command=None, rehearsal_command=None, port=8000, no_ask_model=False):
+               build_command=None, rehearsal_command=None, port=8000, no_ask_model=False,
+               warm_worker=False, worker_command=None):
     return Hub(processed_root, client=client, settings=settings, offline=offline, max_loaded=max_loaded,
                call_cap=call_cap, default_dataset=default_dataset, builds_root=builds_root,
                labels_cache=labels_cache, build_command=build_command, rehearsal_command=rehearsal_command,
-               port=port, no_ask_model=no_ask_model)
+               port=port, no_ask_model=no_ask_model, warm_worker=warm_worker,
+               worker_command=worker_command)

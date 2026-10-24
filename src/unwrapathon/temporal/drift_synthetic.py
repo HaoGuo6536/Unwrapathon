@@ -37,7 +37,7 @@ def encoded_templates(directory: Path):
             if json.loads(str(cache["metadata"])) != meta:
                 raise ValueError("template cache provenance mismatch; do not overwrite")
             return cache["vectors"].copy(), meta
-    vectors = Embedder(meta["model"], fallback=None).encode(texts).reshape(8, 5, 40, -1)
+    vectors = Embedder(meta["model"], fallback=None, batch_size=1).encode(texts).reshape(8, 5, 40, -1)
     np.savez_compressed(target, vectors=vectors, texts=np.asarray(texts),
                         metadata=np.asarray(json.dumps(meta, sort_keys=True)))
     return vectors, meta

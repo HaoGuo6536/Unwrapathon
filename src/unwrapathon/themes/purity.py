@@ -222,11 +222,13 @@ def empty_temporal(dataset, settings, bucket=None):
     })
 
 
-def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, client=None):
+def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, client=None, provider=None):
+    from unwrapathon.label.client import resolve_provider
     from unwrapathon.label.purity_judge import (
         Judge,
         agreement,
         batches,
+        judge_provider,
         parse_answer,
         reask_sample,
         request_kwargs,
@@ -239,7 +241,8 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         return {"rule": "off", "status": "off", "removed_blocks": 0}
     directory, original, labelled, emb, ids, records, settings, theme_meta = load_inputs(dataset, settings)
     params = parameters(settings)
-    model = resolve_model(settings, "gemini", model)
+    provider = judge_provider(resolve_provider(settings, provider))
+    model = resolve_model(settings, provider, model)
     pins = {name: file_hash(directory / name) for name in
             ("records.jsonl", "block_embeddings.npy", "block_ids.txt")}
     current_hash = file_hash(directory / "themes.jsonl")
@@ -265,7 +268,7 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
     candidates = select_candidates(labelled, emb, ids, records, settings)
     by_id = {t.theme_id: t for t in labelled}
     meta = {"rule": "llm_judge", "version": 2, "parameters": params, "model": model,
-            "provider": "gemini", "id_policy": "stable_founding_ids", "status": "judging",
+            "provider": provider, "id_policy": "stable_founding_ids", "status": "judging",
             "input_sha256": snapshot["themes_sha256"], "themes": {}, "batches": [], "fallbacks": []}
     for theme_id, rows in candidates.items():
         meta["themes"][theme_id] = {
@@ -273,11 +276,11 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             "unknown_id_count": 0, "duplicate_id_count": 0, "unparseable_count": 0,
             "judgements": [],
         }
-    # Each worker owns its transport facade, pacing and response/counter state.
+    # One judge shares its SDK client, pacer and counters across a bounded pool (PLAN-020 A).
     batch_count = sum(len(batches(rows, settings.theme_purity_batch_size)) for rows in candidates.values())
     concurrency = min(settings.label_concurrency or max(1, batch_count), max(1, batch_count))
-    judges = [Judge(settings, offline=offline, client=client) for _ in range(concurrency)]
-    executor = ThreadPoolExecutor(max_workers=len(judges))
+    judge = Judge(settings, offline=offline, client=client, provider=provider)
+    executor = ThreadPoolExecutor(max_workers=concurrency)
     first, comparisons, rechecks = [], [], []
     quota = False
 
@@ -294,18 +297,17 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         return decisions, diagnostic
 
     def ask_batches(grouped, reask=False):
+        # The pool keeps `concurrency` requests in flight; results are consumed in
+        # submission order, so purity.json is deterministic. After a quota answer the
+        # judge sends nothing more, and later batches come back unresolved.
         work = [(tid, batch) for tid, rows in grouped.items()
                 for batch in batches(rows, settings.theme_purity_batch_size)]
-        for start in range(0, len(work), len(judges)):
-            chunk = work[start:start + len(judges)]
-            pending = [executor.submit(judge.request, request_kwargs(by_id[tid], batch, settings, model,
-                                                                    reask=reask))
-                       for judge, (tid, batch) in zip(judges, chunk)]
-            for (tid, batch), future in zip(chunk, pending):
-                decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
-                yield tid, batch, decisions, diagnostic
-            if quota:
-                break
+        pending = [executor.submit(judge.request, request_kwargs(by_id[tid], batch, settings, model,
+                                                                reask=reask, provider=provider))
+                   for tid, batch in work]
+        for (tid, batch), future in zip(work, pending):
+            decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
+            yield tid, batch, decisions, diagnostic
 
     try:
         for theme_id, batch, decisions, diagnostic in ask_batches(candidates):
@@ -331,12 +333,10 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
                                  "first_belongs": r["belongs"], "reask_belongs": decisions.get(r["id"])}
                                 for r in batch)
     finally:
-        executor.shutdown(wait=True)
-        for judge in judges:
-            judge.close()
-    offline_misses = sum(judge.offline_misses for judge in judges)
-    meta.update(api_calls=sum(judge.api_calls for judge in judges), cache_hits=sum(judge.cache_hits for judge in judges),
-                offline_misses=offline_misses,
+        executor.shutdown(wait=True, cancel_futures=True)
+        judge.close()
+    offline_misses = judge.offline_misses
+    meta.update(api_calls=judge.api_calls, cache_hits=judge.cache_hits, offline_misses=offline_misses,
                 agreement=agreement(comparisons), rechecks=rechecks)
     if offline_misses:
         message = f"offline judge cache misses: {offline_misses}; unresolved blocks kept"

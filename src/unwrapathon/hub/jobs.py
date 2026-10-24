@@ -19,6 +19,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from unwrapathon.ingest.cache import pulled_days
 from unwrapathon.ingest.targets import (
     PROTECTED,
     SLUG,
@@ -63,6 +64,10 @@ class BuildRequest(BaseModel):
     offline: bool = False
     rehearse_c8: bool = True
     title: str | None = Field(default=None, max_length=120)
+    # PLAN-020 D3: pull the newest chunk first and extend while there are too few topics;
+    # 0 pulls the whole window at once (the "Add 30 more days" control sends 0).
+    chunk_days: int = Field(default=30, ge=0, le=365)
+    min_topics: int = Field(default=5, ge=0, le=50)
 
     @model_validator(mode="after")
     def target(self):
@@ -85,7 +90,8 @@ class BuildRequest(BaseModel):
 
     def argv(self, prefix):
         command = [*prefix, "--" + self.source, self.app_id, "--no-serve", "--ui", "none",
-                   "--days", str(self.days), "--max-items", str(self.max_items)]
+                   "--days", str(self.days), "--max-items", str(self.max_items),
+                   "--chunk-days", str(self.chunk_days), "--min-topics", str(self.min_topics)]
         if self.source == "steam":
             command.extend(["--language", self.language])
         else:
@@ -234,7 +240,8 @@ def stop_tree(child):
 class JobManager:
     def __init__(self, processed_root, *, offline=False, call_cap=400, builds_root=None,
                  labels_cache=None, build_command=None, rehearsal_command=None,
-                 on_terminal=None, lock=None, environment=None):
+                 on_terminal=None, lock=None, environment=None, warm_worker=False,
+                 worker_command=None):
         self.processed_root = Path(processed_root).resolve()
         self.builds_root = Path(builds_root) if builds_root is not None else cache_dir("builds")
         self.labels_cache = Path(labels_cache) if labels_cache is not None else cache_dir("labels")
@@ -252,6 +259,12 @@ class JobManager:
         self.closed = False
         self.cleanup_failed = False
         self.saved = {}
+        # PLAN-020 D5: one spare worker, already warm, runs the next build in-process.
+        self.warm_worker = warm_worker
+        self.worker_command = list(worker_command) if worker_command is not None else [
+            sys.executable, "-m", "unwrapathon.hub.worker"]
+        self.spare = None
+        self._stop_orphan_spare()
         for path in self.builds_root.glob("*/job.json"):
             try:
                 job = json.loads(path.read_text(encoding="utf-8"))
@@ -272,6 +285,72 @@ class JobManager:
                 self.jobs[job["job_id"]] = job
             except (OSError, ValueError, KeyError, TypeError):
                 continue
+        self._spawn_spare()
+
+    def _child_environment(self):
+        return {**self.environment, "PYTHONUNBUFFERED": "1",
+                "UNWRAPATHON_DATA_DIR": str(self.processed_root.parent)}
+
+    def _stop_orphan_spare(self):
+        """A spare left by a hub that died without its Job Object (POSIX) is stopped here."""
+        path = self.builds_root / "spare.json"
+        try:
+            spare = json.loads(path.read_text(encoding="utf-8"))
+            if spare["created"] is not None and process_created(spare["pid"]) == spare["created"]:
+                stop_pid_tree(spare["pid"])
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
+            pass
+
+    def _spawn_spare(self):
+        """Start warming the next worker; a failure only means the next build runs cold."""
+        if not self.warm_worker or self.closed or self.cleanup_failed or self.spare is not None:
+            return
+        options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+                   else {"start_new_session": True})
+        try:
+            child = subprocess.Popen(self.worker_command, cwd=ROOT, env=self._child_environment(),
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     text=True, encoding="utf-8", errors="replace", **options)
+        except OSError as exc:
+            logger.warning("Could not start a warm build worker (%s); builds run cold", exc)
+            return
+        custody = None
+        if os.name == "nt":
+            try:
+                custody = _WindowsJob(int(child._handle))
+            except OSError as exc:
+                logger.warning("Warm worker Job Object assignment failed (%s)", exc)
+        self.spare = child, custody
+        try:
+            self.builds_root.mkdir(parents=True, exist_ok=True)
+            write_json_atomic(self.builds_root / "spare.json",
+                              {"pid": child.pid, "created": process_created(child.pid)})
+        except OSError:
+            pass
+
+    def _take_spare(self):
+        spare, self.spare = self.spare, None
+        if spare is not None and spare[0].poll() is None:
+            return spare
+        if spare is not None:
+            self._discard_spare(spare)
+        return None
+
+    def _discard_spare(self, spare):
+        child, custody = spare
+        try:
+            if child.poll() is None:
+                stop_tree(child)
+        except Exception:  # noqa: BLE001 -- an unstoppable spare disables further builds.
+            self.cleanup_failed = True
+        finally:
+            for stream in (child.stdin, child.stdout):
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+            if custody is not None:
+                custody.close()
 
     def _save(self, job, *, clock=True):
         now = time.monotonic()
@@ -374,8 +453,11 @@ class JobManager:
             self.closed = True
             self.cancel_event.set()
             thread = self.thread
+            spare, self.spare = self.spare, None
         if thread is not None:
             thread.join(timeout=5)
+        if spare is not None:
+            self._discard_spare(spare)
 
     def _done(self, job, stage):
         index = STAGES.index(stage)
@@ -425,11 +507,12 @@ class JobManager:
             pass
         return count
 
-    def _execute(self, command, job, request, count_answers, *, build=True):
+    def _execute(self, command, job, request, count_answers, *, build=True, spare=None):
         if self.cancel_event.is_set():
+            if spare is not None:
+                self._discard_spare(spare)
             return "cancelled"
-        environment = {**self.environment, "PYTHONUNBUFFERED": "1",
-                       "UNWRAPATHON_DATA_DIR": str(self.processed_root.parent)}
+        environment = self._child_environment()
         # build_dataset.py owns --offline behaviour. Model-loader mutations made
         # after hub creation must never leak into live builds or resumes.
         if not build:
@@ -440,12 +523,20 @@ class JobManager:
                 return "cancelled"
         options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
                    else {"start_new_session": True})
-        child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                                 **options)
-        custody = None
+        if spare is not None:
+            # The warm worker runs build_dataset.py's argv in-process (the interpreter and
+            # script path are its own); it was already in its own group and Job Object.
+            child, custody = spare
+        else:
+            child = subprocess.Popen(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                                     **options)
+            custody = None
         try:
-            if os.name == "nt":
+            if spare is not None:
+                child.stdin.write(json.dumps({"argv": command[2:]}) + "\n")
+                child.stdin.close()
+            elif os.name == "nt":
                 try:
                     custody = _WindowsJob(int(child._handle))
                 except OSError as exc:
@@ -556,8 +647,18 @@ class JobManager:
             audit = self.processed_root / request.slug / "ransom_rehearsals.jsonl"
             audit_offset = audit.stat().st_size if audit.exists() else 0
             count_answers = lambda: self._answer_count(baseline, audit, audit_offset)
-            state = self._execute(request.argv(self.build_command), job, request, count_answers)
-            if state == "succeeded" and request.rehearse_c8 and not request.offline:
+            with self.lock:
+                spare = self._take_spare()
+            command = request.argv(self.build_command)
+            if spare is not None:
+                # In-process: the note card is rehearsed beside Unwrapped (PLAN-020 D6), and
+                # the worker applies the same two-answer reservation against the cap.
+                command += ["--in-process"]
+                if request.rehearse_c8 and not request.offline:
+                    command += ["--rehearse-question", FIXED_QUESTION, "--call-cap", str(self.call_cap)]
+            state = self._execute(command, job, request, count_answers, spare=spare)
+            if (state == "succeeded" and request.rehearse_c8 and not request.offline
+                    and spare is None):
                 # The existing rehearsal publishes its audit only after BOTH possible answers.
                 # Reserve that worst case before launching, so it cannot overspend the cap.
                 if self.call_cap - count_answers() < 2:
@@ -584,8 +685,10 @@ class JobManager:
                     if self.cancel_event.is_set():
                         state = "cancelled"
                     else:
-                        job["summary"] = {"records": run.meta.counts.records, "themes": run.meta.counts.themes,
-                                          "topics": len(run.topics), "verdicts": dict(Counter(
+                        manifest = json.loads((directory / "dataset.json").read_text(encoding="utf-8"))
+                        job["summary"] = {"pulled_days": pulled_days(manifest.get("raw_files", []), time.time()),
+                                          "records": run.meta.counts.records, "themes": run.meta.counts.themes,
+                                          "topics": sum(not t.set_aside for t in run.topics), "verdicts": dict(Counter(
                                               t.verification.verdict.value if t.verification else "UNLABELLED"
                                               for t in run.themes))}
                         display = directory / "display.json"
@@ -603,6 +706,7 @@ class JobManager:
                 job["error"] = f"FAILED runner: {type(exc).__name__}: {exc}"
         finally:
             with self.lock:
+                self._spawn_spare()  # Warm the next build's worker once this one is done.
                 job["state"] = state
                 if state in HINTS:
                     job["hint"] = HINTS[state]

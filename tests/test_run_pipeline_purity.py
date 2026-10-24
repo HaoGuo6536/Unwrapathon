@@ -117,7 +117,7 @@ def test_planner_writes_prompts_but_not_dataset(tmp_path, monkeypatch):
     before = {p.name: p.read_bytes() for p in directory.iterdir()}
     planner = load_script("purity_plan")
     output = tmp_path / "prompts"
-    result = planner.plan("purity", output, Settings(min_records=3))
+    result = planner.plan("purity", output, Settings(min_records=3, theme_purity_reask_percent=10.0))
     assert result["candidates"] == 10 and result["judge_batches"] == 3
     assert result["reask_batches"] == 1 and result["expected_calls_no_retries"] == 7
     assert {p.name: p.read_bytes() for p in directory.iterdir()} == before

@@ -192,7 +192,8 @@ def test_topics_shape_ranking_detail_and_unknown(client):
     assert {tuple(topic["theme_ids"]) for topic in topics} == {("partial", "verified"), ("rejected",)}
     assert topics == sorted(topics, key=lambda topic: (-topic["state"]["rank_score"], topic["topic_id"]))
     for topic in topics:
-        assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust"}
+        assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust",
+                              "merged_by_cap", "set_aside"}
         assert topic["state"] is not None
         assert client.get(f"/topics/{topic['topic_id']}").json() == topic
     assert client.get("/topics/unknown").status_code == 404
