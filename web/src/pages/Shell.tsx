@@ -11,12 +11,13 @@ import { Themes } from './Themes'
 import { Emerging } from './Emerging'
 import { ThemeDetail } from './ThemeDetail'
 import { Unwrapped } from './Unwrapped'
+import { Splits } from './Splits'
 import { RecordView, TopicDetail } from './EvidenceDetail'
 import { EvidenceLabels } from '../components/EvidenceLabels'
 
 function readRoute() {
   const hash = window.location.hash.slice(1) || '/unwrapped'
-  if (hash === '/unwrapped' || hash === '/topics' || hash === '/emerging' || hash === '/build') return { path: hash }
+  if (hash === '/unwrapped' || hash === '/topics' || hash === '/emerging' || hash === '/splits' || hash === '/build') return { path: hash }
   for (const kind of ['topics', 'records']) {
     if (hash.startsWith(`/${kind}/`)) {
       try { return { path: `/${kind}/detail`, id: decodeURIComponent(hash.slice(kind.length + 2)) } } catch { /* Show not found. */ }
@@ -84,7 +85,7 @@ function DatasetShell({ mode }: { mode: HubMode }) {
     }}>Skip to content</a>
     <header className="site-header">
       {brand}
-      <nav className="site-nav" aria-label="Main navigation">{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}{tab('/emerging', 'Emerging')}</nav>
+      <nav className="site-nav" aria-label="Main navigation">{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}{tab('/emerging', 'Emerging')}{tab('/splits', 'Splits')}</nav>
       {mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
         <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>}
     </header>
@@ -99,6 +100,7 @@ function DatasetShell({ mode }: { mode: HubMode }) {
         {deckVisited && <div className="deck-host" hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} meta={meta} /></div>}
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing} />}
         {route.path === '/emerging' && <Emerging meta={meta} />}
+        {route.path === '/splits' && <Splits />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
         {route.path === '/topics/detail' && route.id && <TopicDetail key={route.id} id={route.id} themes={result.data.themes} meta={meta} />}
         {route.path === '/records/detail' && route.id && <RecordView key={route.id} id={route.id} backHref={recordBack} />}

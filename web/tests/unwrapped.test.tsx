@@ -86,7 +86,7 @@ it('lands on Unwrapped without pipeline diagnostics and opens topic and record e
   expect(screen.getAllByRole('heading', { name: 'Ask the reviews' })).toHaveLength(1)
   expect(screen.queryByText('deck diagnostic')).toBeNull()
   const nav = screen.getByRole('navigation', { name: 'Main navigation' })
-  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Unwrapped', 'Topics', 'Emerging'])
+  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Unwrapped', 'Topics', 'Emerging', 'Splits'])
   await act(async () => { window.location.hash = '/topics/grp_fixture'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
   expect(await screen.findByText('Topic evidence')).toBeTruthy()
   // Asking lives only on the deck's last page.

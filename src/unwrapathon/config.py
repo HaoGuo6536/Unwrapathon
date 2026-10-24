@@ -17,6 +17,8 @@ class Settings:
     single_block_max_chars: int = 280
     block_min_chars: int = 40
     block_max_chars: int = 300
+    # "length" packs sentences by size; "rules" first cuts at topic cues (PLAN-023, opt-in).
+    segmenter: str = "length"
     near_dupe_cosine: float = 0.97
     near_dupe_non_latin_max: float = 0.5
     embedding_grid: float = 1e-4

@@ -157,6 +157,8 @@ def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
     parser.add_argument("--theme-purity-rule", choices=("off", "llm_judge"), default="llm_judge")
     parser.add_argument("--embed-model")
     parser.add_argument("--round0", choices=("umap_hdbscan", "labelprop"), default="umap_hdbscan")
+    parser.add_argument("--segmenter", choices=("length", "rules"), default="length",
+                        help="how ingest splits reviews into blocks (rules: topic cues first, PLAN-023)")
     parser.add_argument("--bucket", choices=("day", "week"))
     parser.add_argument("--provider", choices=("openai", "gemini", "anthropic"))
     args = parser.parse_args(argv)
@@ -170,7 +172,7 @@ def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
     from unwrapathon.paths import processed_dir
     from unwrapathon.report.run_artifact import Timings
     directory = processed_dir(args.dataset)
-    settings = replace(config.Settings(), theme_purity_rule=args.theme_purity_rule)
+    settings = replace(config.Settings(), theme_purity_rule=args.theme_purity_rule, segmenter=args.segmenter)
     if args.purity_reask_percent is not None:
         settings = replace(settings, theme_purity_reask_percent=args.purity_reask_percent)
     if args.offline and args.provider is None:

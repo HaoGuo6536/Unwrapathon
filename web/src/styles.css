@@ -465,3 +465,21 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   .ask-controls { flex-direction: column; }
   .ask-controls button { margin: -2px 0 0; }
 }
+
+/* Splits (PLAN-023): length cuts against rule-based topic cuts, compared by eye */
+.split-views { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
+.split-views button[aria-pressed="true"], .split-judge button[aria-pressed="true"] { background: var(--fg); color: var(--ground); }
+.split-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 2px; margin: 0 0 28px; }
+.split-summary > div { padding: 12px 16px; background: var(--panel); }
+.split-summary dt { font-family: var(--font-ui); font-size: .8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--fg-3); }
+.split-summary dd { margin: 4px 0 0; font-family: var(--font-ui); font-size: 1rem; }
+.split-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.split-card { padding: 16px 18px; border: 2px solid var(--rule); }
+.split-text { margin: 0 0 12px; max-width: 90ch; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.split-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; font-family: var(--font-ui); font-size: .875rem; color: var(--fg-2); }
+.split-judge { display: inline-flex; gap: 8px; margin-left: auto; }
+.cut { display: inline-block; margin: 0 4px; padding: 0 6px; font-family: var(--font-ui); font-size: .75rem; font-weight: 600; line-height: 1.5; letter-spacing: .04em; vertical-align: 1px; }
+.cut-topic { background: var(--signal-fill); color: var(--on-signal); }
+.cut-length { border: 1px dashed var(--fg-3); color: var(--fg-3); }
+.cut-rules { border: 1px dashed var(--ok); color: var(--ok); }
+.cut-both { padding: 0 2px; color: var(--fg-3); }
