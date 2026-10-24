@@ -75,7 +75,7 @@ class CanonicalPool:
 
     def _encode(self, texts):
         if not hasattr(self.state, "embedder"):
-            self.state.embedder = Embedder(model_name=self.model_name, fallback=None)
+            self.state.embedder = Embedder(model_name=self.model_name, fallback=None, batch_size=1)
         return self.state.embedder.encode(texts)
 
     def encode(self, texts):

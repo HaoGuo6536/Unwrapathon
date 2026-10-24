@@ -280,7 +280,7 @@ def run(api, args):
         fingerprint = identity(api, sources)
         loaded = api.load_sources(sources)
         token.configure(token.RECIPE)
-        memo = SplitCache(api.Embedder(model_name=fingerprint["model_name"], fallback=None), args.output_dir / "v3_cache")
+        memo = SplitCache(api.Embedder(model_name=fingerprint["model_name"], fallback=None, batch_size=1), args.output_dir / "v3_cache")
         if args.train:
             train(api, args, sources, fingerprint, loaded, memo)
         else:

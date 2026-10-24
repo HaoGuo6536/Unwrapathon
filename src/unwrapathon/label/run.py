@@ -17,7 +17,14 @@ from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl
 from unwrapathon.label.cache import cache_key, read_cached, write_cached
-from unwrapathon.label.client import CallResult, acall_structured, make_client
+from unwrapathon.label.client import (
+    PROVIDERS,
+    CallResult,
+    acall_structured,
+    make_client,
+    request_effort,
+    resolve_provider,
+)
 from unwrapathon.label.models import LabelAttempt
 from unwrapathon.label.prompt import (
     SYSTEM_PROMPT,
@@ -33,9 +40,10 @@ logger = get_logger(__name__)
 
 
 def resolve_model(settings: Settings, provider: str, model: str | None) -> str:
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
-    return model or (settings.gemini_label_model if provider == "gemini" else settings.label_model)
+    return model or {"gemini": settings.gemini_label_model, "openai": settings.openai_label_model,
+                     "anthropic": settings.label_model}[provider]
 
 
 async def label_themes(
@@ -43,7 +51,7 @@ async def label_themes(
     provider: str | None = None, limit: int | None = None, offline: bool = False,
     no_label_cache: bool = False, client=None,
 ) -> list[LabelAttempt]:
-    provider = provider or settings.label_provider
+    provider = resolve_provider(settings, provider)
     model = resolve_model(settings, provider, model)
     if limit is not None and limit < 0:
         raise ValueError("limit must be nonnegative")
@@ -76,14 +84,14 @@ async def label_themes(
     parent_ids = {theme.theme_id for theme in parents}
     children = sorted((theme for theme in themes if theme.parent_theme_id in parent_ids),
                       key=lambda theme: theme.theme_id)
-    semaphore = asyncio.Semaphore(settings.label_concurrency or max(1, len(parents), len(children)))
+    semaphore = asyncio.Semaphore(settings.label_concurrency or max(1, len(parents) + len(children)))
     finals: dict[str, ThemeLabel | None] = {}
     owned_client = False
 
     async def request(prompt):
         nonlocal client, owned_client
         kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT, "user": prompt,
-                  "schema": THEME_LABEL_SCHEMA, "effort": settings.label_effort,
+                  "schema": THEME_LABEL_SCHEMA, "effort": request_effort(settings, provider),
                   "thinking_level": settings.gemini_thinking_level}
         key = cache_key(**kwargs)
         if not no_label_cache and (cached := read_cached(key)) is not None:
@@ -159,14 +167,24 @@ async def label_themes(
             finals[theme.theme_id] = attempts[-1].label
             return attempts
 
+    by_parent = {}
+    for theme in children:
+        by_parent.setdefault(theme.parent_theme_id, []).append(theme)
+
+    async def family(parent):
+        # A child waits for its own parent's label only, not for every parent (PLAN-020 A).
+        first = await one_theme(parent)
+        return first, await asyncio.gather(*(one_theme(child) for child in by_parent.get(parent.theme_id, [])))
+
     output = []
     try:
-        for phase in (parents, children):
-            if not phase:
-                continue
-            groups = await asyncio.gather(*(one_theme(theme) for theme in phase))
-            for group in groups:
-                output.extend(group)
+        families = await asyncio.gather(*(family(parent) for parent in parents))
+        done = {child.theme_id: attempts for parent, (_, kids) in zip(parents, families, strict=True)
+                for child, attempts in zip(by_parent.get(parent.theme_id, []), kids, strict=True)}
+        for attempts, _ in families:
+            output.extend(attempts)
+        for child in children:  # Same output order as before: parents, then children.
+            output.extend(done[child.theme_id])
     finally:
         if owned_client:
             if provider == "gemini":
@@ -187,7 +205,7 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
     """
     from unwrapathon.themes.groups import union_theme
 
-    provider = provider or settings.label_provider
+    provider = resolve_provider(settings, provider)
     model = resolve_model(settings, provider, model)
     by_id = {theme.theme_id: theme for theme in themes}
     raw = {rid: record.content_raw for rid, record in records.items()}
@@ -211,7 +229,8 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
             group.label_attempts = []
             for number in (1, 2):
                 kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT,
-                          "user": prompt, "schema": THEME_LABEL_SCHEMA, "effort": settings.label_effort,
+                          "user": prompt, "schema": THEME_LABEL_SCHEMA,
+                          "effort": request_effort(settings, provider),
                           "thinking_level": settings.gemini_thinking_level}
                 key = cache_key(**kwargs)
                 result = read_cached(key) if not no_label_cache else None

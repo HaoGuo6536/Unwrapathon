@@ -31,7 +31,8 @@ def data(tmp_path, monkeypatch):
 
 @pytest.fixture
 def settings():
-    return Settings(min_records=3, theme_purity_min_interval=0)
+    # The evaluation setting: production skips the agreement re-ask (PLAN-020 A).
+    return Settings(min_records=3, theme_purity_min_interval=0, theme_purity_reask_percent=10.0)
 
 
 def test_off_is_byte_identical_to_prechange_fixture(tmp_path):
@@ -181,9 +182,11 @@ def test_labels_for_another_themes_build_are_refused(data, settings):
 
 def test_seeded_reask_and_kappa():
     rows = [{"theme_id": f"t{i % 3}", "block_id": f"b{i}"} for i in range(100)]
-    first = reask_sample(rows, Settings())
-    assert len(first) == 10 and first == reask_sample(rows[::-1], Settings())
-    assert first != reask_sample(rows, Settings(theme_purity_seed=19))
+    evaluation = Settings(theme_purity_reask_percent=10.0)
+    first = reask_sample(rows, evaluation)
+    assert len(first) == 10 and first == reask_sample(rows[::-1], evaluation)
+    assert first != reask_sample(rows, Settings(theme_purity_reask_percent=10.0, theme_purity_seed=19))
+    assert reask_sample(rows, Settings()) == []  # Production default: no agreement re-ask.
     assert agreement([(False, False), (False, True), (True, True), (True, False)]) == {
         "compared": 4, "agreement": .5, "cohen_kappa": 0}
     assert agreement([(True, True)])["cohen_kappa"] is None  # Degenerate marginal, not perfect kappa.
@@ -220,6 +223,7 @@ def test_quota_stop_leaves_membership_and_resumes_cached_batches(data, settings,
                 raise errors.ClientError(429, {"error": {"message": "daily quota"}})
             return super().generate_content(**kwargs)
     before = (data[0] / "themes.jsonl").read_bytes()
+    settings = replace(settings, label_concurrency=1)  # Serial: exactly one answer before the stop.
     stopped = run_stage("purity", settings, client=Quota())
     assert stopped["status"] == "quota_stop"
     assert (data[0] / "themes.jsonl").read_bytes() == before
@@ -227,6 +231,65 @@ def test_quota_stop_leaves_membership_and_resumes_cached_batches(data, settings,
     resumed = run_stage("purity", settings, client=fake)
     assert resumed["status"] == "complete" and resumed["cache_hits"] == 1
     assert len(fake.calls) == 3
+
+
+def test_judge_sends_nothing_after_a_quota_answer(data, settings, monkeypatch):
+    from google.genai import errors
+
+    from unwrapathon.label import client as transport
+    from unwrapathon.label.purity_judge import Judge
+    monkeypatch.setattr(transport.time, "sleep", lambda _: None)
+    attempts = []
+
+    class Quota(FakeJudge):
+        def generate_content(self, **kwargs):
+            attempts.append(1)
+            raise errors.ClientError(429, {"error": {"message": "daily quota"}})
+
+    judge = Judge(settings, client=Quota())
+    kwargs = {"provider": "gemini", "model": "m", "system": "s", "user": "u", "schema": {},
+              "effort": "medium", "thinking_level": "low"}
+    _, _, quota = judge.request(kwargs)
+    assert quota and judge.stopped and len(attempts) == 5
+    result, _, quota = judge.request({**kwargs, "user": "another batch"})
+    assert quota and result.error == "not sent: quota stop" and len(attempts) == 5
+
+
+def test_purity_workers_share_one_client(data, settings, monkeypatch):
+    from unwrapathon.label import purity_judge
+    made = []
+    shared = FakeJudge()
+    shared.close = lambda: None
+    monkeypatch.setattr(purity_judge, "make_sync_client", lambda provider, _: made.append(provider) or shared)
+    meta = run_stage("purity", replace(settings, label_concurrency=None, theme_purity_batch_size=1))
+    assert meta["status"] == "complete" and made == ["gemini"]
+
+
+def test_pacer_spaces_request_starts_across_threads():
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+
+    from unwrapathon.label.purity_judge import _Pacer
+    pacer, starts = _Pacer(0.05), []
+
+    def start(_):
+        pacer.wait()
+        starts.append(monotonic())
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(start, range(4)))
+    gaps = [b - a for a, b in zip(sorted(starts), sorted(starts)[1:])]
+    assert len(gaps) == 3 and min(gaps) >= 0.045
+
+
+def test_openai_judge_matches_gemini_membership(data, settings, monkeypatch):
+    from fixtures.purity_judge_corpus import FakeOpenAIJudge
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    fake = FakeOpenAIJudge()
+    meta = run_stage("purity", settings, client=fake, provider="openai")
+    assert meta["status"] == "complete" and meta["provider"] == "openai" and meta["model"] == "gpt-6-luna"
+    assert meta["removed_blocks"] == 2
+    assert {call["reasoning"]["effort"] for call in fake.calls} == {"low"}
 
 
 @pytest.mark.parametrize("kwargs", [{"theme_purity_rule": "capped_mad"},

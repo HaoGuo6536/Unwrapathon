@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import anthropic
+import openai
 from google import genai
 from google.genai import errors, types
 
@@ -18,6 +19,9 @@ from unwrapathon.contracts import ThemeLabel
 from unwrapathon.log import get_logger, log_fallback
 
 logger = get_logger(__name__)
+PROVIDERS = {"gemini", "anthropic", "openai"}
+# Keywords OpenAI's strict JSON schema mode may reject; every caller validates them locally.
+_OPENAI_DROPPED_KEYWORDS = {"minLength", "maxLength", "minItems", "maxItems"}
 
 
 @dataclass
@@ -32,22 +36,57 @@ class CallResult:
     api_calls: int = 0
 
 
+def resolve_provider(settings: Settings, provider: str | None = None) -> str:
+    """OpenAI by default (PLAN-020 D1); without OPENAI_API_KEY, the existing Gemini path.
+
+    That is configuration, not degradation, so it logs at INFO; stats record the provider.
+    """
+    provider = provider or settings.label_provider
+    if provider not in PROVIDERS:
+        raise ValueError(f"Unknown label provider: {provider}")
+    if provider == "openai":
+        load_env()
+        if not os.environ.get("OPENAI_API_KEY"):
+            logger.info("label provider: OPENAI_API_KEY is not set; using Gemini")
+            return "gemini"
+    return provider
+
+
+def request_effort(settings: Settings, provider: str) -> str:
+    """The per-provider effort that both the request and its cache key carry."""
+    return settings.openai_reasoning_effort if provider == "openai" else settings.label_effort
+
+
 def make_client(provider: str, settings: Settings):
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
     load_env()
     if provider == "gemini":
         return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    if provider == "openai":
+        return openai.AsyncOpenAI(max_retries=5)  # Retries 429/5xx, honouring Retry-After.
     return anthropic.AsyncAnthropic()
 
 
 def make_sync_client(provider: str, settings: Settings):
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
     load_env()
     if provider == "gemini":
         return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+    if provider == "openai":
+        return openai.OpenAI(max_retries=5)
     return anthropic.Anthropic()
+
+
+def openai_schema(schema):
+    """Drop keywords strict mode may reject; nested objects keep their required/extra rules."""
+    if isinstance(schema, dict):
+        return {key: openai_schema(value) for key, value in schema.items()
+                if key not in _OPENAI_DROPPED_KEYWORDS}
+    if isinstance(schema, list):
+        return [openai_schema(value) for value in schema]
+    return schema
 
 
 def _get(obj, key, default=None):
@@ -103,8 +142,16 @@ def _parse(text, schema) -> ThemeLabel:
 
 def _request(client, *, provider, model, system, user, schema, effort, max_tokens,
              thinking_level, asynchronous):
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
+    if provider == "openai":
+        # The async and sync clients expose the same responses.create signature.
+        return client.responses.create, {
+            "model": model, "instructions": system, "input": user,
+            "text": {"format": {"type": "json_schema", "name": "output",
+                                "schema": openai_schema(schema), "strict": True}},
+            "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
+        }
     if provider == "gemini":
         models = client.aio.models if asynchronous else client.models
         return models.generate_content, {
@@ -148,7 +195,25 @@ def _api_error(result, exc):
 
 def _map_response(result, response, *, provider, model, schema):
     try:
-        if provider == "gemini":
+        if provider == "openai":
+            result.model_served = _get(response, "model")
+            usage = _get(response, "usage")
+            result.usage = {
+                "input_tokens": _get(usage, "input_tokens", 0) or 0,
+                "output_tokens": _get(usage, "output_tokens", 0) or 0,
+                "thoughts_tokens": _get(_get(usage, "output_tokens_details"), "reasoning_tokens", 0) or 0,
+                "cache_read_input_tokens": _get(_get(usage, "input_tokens_details"), "cached_tokens", 0) or 0,
+            }
+            status = _get(response, "status")
+            reason = _get(_get(response, "incomplete_details"), "reason")
+            result.stop_reason = reason or status
+            refusals = [_get(part, "refusal") for item in _get(response, "output", []) or []
+                        for part in _get(item, "content", []) or [] if _get(part, "type") == "refusal"]
+            if refusals or reason == "content_filter":
+                result.refusal_category = "refusal" if refusals else "content_filter"
+                return result
+            text = None if reason == "max_output_tokens" else _get(response, "output_text")
+        elif provider == "gemini":
             result.model_served = _get(response, "model_version")
             usage = _get(response, "usage_metadata")
             result.usage = {
@@ -196,7 +261,7 @@ async def acall_structured(
     effort: str = "medium", max_tokens: int = 16000, thinking_level: str = "low",
 ) -> CallResult:
     """Capture provider errors per call; only transient Gemini errors are retried."""
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
     result = CallResult()
     for attempt in range(5 if provider == "gemini" else 1):
@@ -227,7 +292,7 @@ def call_structured(
 
     In an event loop prefer acall_structured to avoid blocking.
     """
-    if provider not in {"gemini", "anthropic"}:
+    if provider not in PROVIDERS:
         raise ValueError(f"Unknown label provider: {provider}")
     result = CallResult()
     for attempt in range(5 if provider == "gemini" else 1):

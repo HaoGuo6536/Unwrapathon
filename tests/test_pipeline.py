@@ -469,9 +469,9 @@ def test_unwrapped_stage_writes_three_identical_sidecars_in_builder_order(tmp_pa
     directory, _, _ = make_unwrapped_dataset(processed_dir("fixture"))
     monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("network forbidden"))
     expected = tmp_path / "expected"
-    names = ("review_meta.json", "unwrapped.json", "fragments.json")
-    builders = (stage.build_review_meta, stage.build_unwrapped, stage.build_fragment_pool)
-    writers = (stage.write_review_meta, stage.write_unwrapped, stage.write_fragment_pool)
+    names = ("review_meta.json", "fragments.json", "unwrapped.json")
+    builders = (stage.build_review_meta, stage.build_fragment_pool, stage.build_unwrapped)
+    writers = (stage.write_review_meta, stage.write_fragment_pool, stage.write_unwrapped)
     for name, builder, writer in zip(names, builders, writers, strict=True):
         writer(builder(directory), expected / name)
     order = []
@@ -489,6 +489,40 @@ def test_unwrapped_stage_writes_three_identical_sidecars_in_builder_order(tmp_pa
         assert all((directory / name).read_bytes() == (expected / name).read_bytes() for name in names)
     assert order == list(names) * 2
     assert (directory / "run.json").read_bytes() == before
+
+
+def test_rehearsal_starts_after_fragments_and_reports_after_unwrapped(tmp_path, monkeypatch, capsys):
+    from test_unwrapped import make_dataset as make_unwrapped_dataset
+
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    directory, _, _ = make_unwrapped_dataset(processed_dir("fixture"))
+    seen = []
+
+    def rehearsal(dataset):
+        # PLAN-020 D6: starts from the published fragment pool, beside the recap build.
+        seen.append((dataset, (directory / "fragments.json").exists()))
+        return ["rehearse: 0.001s"]
+
+    runner = load_script("run_pipeline")
+    monkeypatch.setattr(runner.config, "load_env", lambda: None)
+    assert runner.main(["--dataset", "fixture", "--from", "unwrapped", "--until", "unwrapped",
+                        "--offline"], rehearsal=rehearsal) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert seen == [("fixture", True)]
+    assert [line.split(":")[0] for line in lines if line.endswith("s")][-2:] == ["unwrapped", "rehearse"]
+
+
+def test_rehearsal_without_fragment_pool_is_a_hint(tmp_path, monkeypatch, capsys):
+    from unwrapathon.report import unwrapped_stage as stage
+
+    runner = load_script("run_pipeline")
+    monkeypatch.setattr(runner.config, "load_env", lambda: None)
+    monkeypatch.setattr(stage, "run_stage", lambda *a, **kw: {"written": [], "fallbacks": []})
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    processed_dir("fixture").mkdir(parents=True)
+    assert runner.main(["--dataset", "fixture", "--from", "unwrapped", "--until", "unwrapped",
+                        "--offline"], rehearsal=lambda dataset: pytest.fail("must not start")) == 0
+    assert "HINT: the note card was not rehearsed; it stays withheld" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("missing", ["block_embeddings.npy", "records.jsonl", "run.json", "raw.jsonl"])

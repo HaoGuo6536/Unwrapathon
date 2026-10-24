@@ -310,7 +310,7 @@ def test_parallel_canonical_encoder_is_bitwise_serial():
              "Café music with curly ‘quotes’ and unicode.", "Short text", "A longer text. " * 30]
     pool = aspects.CanonicalPool("BAAI/bge-small-en-v1.5", workers=4)
     try:
-        serial = aspects.Embedder(model_name=pool.model_name, fallback=None).encode(texts)
+        serial = aspects.Embedder(model_name=pool.model_name, fallback=None, batch_size=1).encode(texts)
         np.testing.assert_array_equal(pool.encode(texts), serial)
         np.testing.assert_array_equal(pool.encode(texts[::-1])[::-1], serial)
     finally:

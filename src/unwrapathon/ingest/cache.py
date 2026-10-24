@@ -1,12 +1,75 @@
-"""Write-once raw JSONL cache with cooperative concurrent-writer exclusion."""
+"""Write-once raw JSONL cache with cooperative concurrent-writer exclusion.
 
+PLAN-020 D3: a day's file can also be extended with an older window. A sidecar
+`<date>.window.json` records the oldest instant the file covers.
+"""
+
+import json
 from collections.abc import Iterable, Iterator
 from datetime import date as Date
+from pathlib import Path
 
 from unwrapathon.contracts import RawItem, SourceType
-from unwrapathon.io import write_jsonl_atomic
+from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.log import get_logger
 from unwrapathon.paths import raw_path
+
+
+def coverage_path(target: Path) -> Path:
+    return target.with_name(target.stem + ".window.json")
+
+
+def read_coverage(target: Path) -> dict | None:
+    """{"since": unix seconds, "days": requested window} or None (older, whole-window pulls)."""
+    try:
+        data = json.loads(coverage_path(target).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) and isinstance(data.get("since"), (int, float)) else None
+    except (OSError, ValueError):
+        return None
+
+
+def pulled_days(raw_files, now: float) -> int | None:
+    """Whole days back from now that every windowed raw file covers; None if any is a whole pull."""
+    days = []
+    for name in raw_files:
+        coverage = read_coverage(Path(name))
+        if coverage is None:
+            return None
+        days.append((now - coverage["since"]) / 86400)
+    return int(min(days)) if days else None
+
+
+def write_coverage(target: Path, since: float, days: float) -> None:
+    write_json_atomic(coverage_path(target), {"since": since, "days": days})
+
+
+def extend_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str,
+                     app: str | None = None) -> int:
+    """Merge an older window into an existing day file; existing items always win."""
+    target = raw_path(SourceType(source).value, date, app=app)
+    lock = target.with_suffix(".jsonl.lock")
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise FileExistsError(
+            f"pull lock {lock} is held; delete it if no other pull is running"
+        ) from None
+    try:
+        existing = read_jsonl(target, RawItem)
+        seen = {item.external_id for item in existing}
+        added = []
+        for item in items:
+            if item.source_type != SourceType(source):
+                raise ValueError("Raw item source_type does not match cache source")
+            if item.external_id not in seen:
+                seen.add(item.external_id)
+                added.append(item)
+        if added:
+            write_jsonl_atomic(target, existing + added)
+    finally:
+        lock.unlink()
+    get_logger(__name__).info("extended %s with %d older items", target, len(added))
+    return len(added)
 
 
 def write_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str,

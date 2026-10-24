@@ -22,9 +22,9 @@ writes its own.
 | embed | Embeds blocks with `BAAI/bge-small-en-v1.5` (cached by exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
 | themes | UMAP + HDBSCAN with a 10% cluster-size cap, then up to five centroid-merge rounds in mean-centred space (τ = 0.6) that refuse chained merges. Pre-merge clusters stay as child themes; theme IDs hash their founding blocks. |
 | temporal | Each theme's daily share of reviews feeds a gated, decaying memory. **Emerging** means at least 2× the decayed baseline with n ≥ 5 on two consecutive days; **Fading** and a separate **Shifting** (content drift) readout are written too. |
-| label | The LLM (Gemini by default, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
-| purity | Gemini judges each verified theme's least typical 25% of members; off-topic blocks go to noise, then temporal and label run again on what remains. |
-| group | Merges labelled themes into **topics** (τ = 0.53, plus per-dataset owner overrides) and verifies each topic's label against its members' records. |
+| label | The LLM (OpenAI `gpt-6-luna` by default, Gemini without an OpenAI key, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
+| purity | The same provider judges each verified theme's least typical 25% of members; off-topic blocks go to noise, then temporal and label run again on what remains. |
+| group | Merges labelled themes into **topics** (τ = 0.53, plus per-dataset owner overrides) and verifies each topic's label against its members' records. Above 10 topics, the most similar merge without a model call (cosine ≥ 0.40); any still beyond 10 are shown under **Other topics**. |
 | report | Adds hand-set trust scores and writes `run.json`, which FastAPI serves read-only to the React UI (Streamlit fallback). Only `POST /ask` calls a model at request time. |
 
 `scripts/run_pipeline.py --dataset <name> --no-split --from <stage> --until <stage>` re-runs
@@ -54,7 +54,8 @@ Commands below are for Git Bash on Windows, from the repository root.
        npm ci --prefix web
 
 3. **Secrets.** Copy `.env.example` to `.env` (the dot matters: only `.env` is gitignored) and
-   fill in `GEMINI_API_KEY` and `AUTHOR_HASH_SALT`. Fresh live builds need both.
+   fill in `OPENAI_API_KEY` (or `GEMINI_API_KEY`, used while the OpenAI key is empty) and
+   `AUTHOR_HASH_SALT`. Fresh live builds need a model key and the salt.
 4. **Embedding model.** Download `BAAI/bge-small-en-v1.5` (about 400 MB) into the Hugging
    Face cache once. Tests marked `slow` run offline and fail without it; after this, set
    `HF_HUB_OFFLINE=1` in `.env` for offline demos.
@@ -76,10 +77,13 @@ anything to show, or use the fixture run in [`web/README.md`](web/README.md).
 With the Python environment and web dependencies installed, this starts the loopback hub and
 React UI at http://127.0.0.1:5173. Pick an existing dataset in the header, or choose **Add a game
 or app**. Search Steam or Google Play by name, or paste a store link or ID; choose the review
-window, limit and language, then press Build. A build usually uses 80–350 Gemini answers;
+window, limit and language, then press Build. A build pulls the newest 30 days first and adds
+30 more while it has fewer than 5 topics (untick the option to pull the whole window); a
+finished build offers **Add 30 more days**. The hub keeps a warm build worker ready, so a
+build pays no start-up imports. A build usually uses 80–350 model answers;
 the default cap is 400 (`--call-cap` changes it). The counter measures cached answers, not
 every HTTP retry. Note-card rehearsal is optional and uses 1–2 answers. Cached-data-only
-builds make no Gemini calls; an `--offline` hub also disables name search, but still parses IDs.
+builds make no model calls; an `--offline` hub also disables name search, but still parses IDs.
 
 Progress shows stages, elapsed time, answers, logs and Cancel. Cap, quota, cancellation and
 interruption hints explain how to Resume: it resubmits the same request with rebuild enabled,
@@ -103,7 +107,7 @@ with `--no-split`, reports counts, verdicts, label calls/cache hits and every fa
 starts the API and React UI. Open http://127.0.0.1:5173 once ready; Ctrl+C stops both and exits 0.
 Interrupting a pull or build exits 130 instead.
 The first live build normally uses one label call per theme plus group labels and the purity
-judge's batched calls (at most 40 blocks each), under the configured free Gemini tier;
+judge's batched calls (at most 40 blocks each), up to 32 at a time;
 verification retries, relabelling after purity and quota retries can add calls.
 
 - Repeat `--steam` or `--gplay` to combine apps from one source; mixing sources is refused.

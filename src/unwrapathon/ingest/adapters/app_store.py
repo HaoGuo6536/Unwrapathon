@@ -60,7 +60,9 @@ class GooglePlayAdapter:
         )
 
     def fetch(self, app_id: str, since: float, lang: str = "en", country: str = "us",
-              max_items: int | None = None) -> Iterator[RawItem]:
+              max_items: int | None = None, until: float | None = None) -> Iterator[RawItem]:
+        """Newest first from `until` (default now) back to `since`; there is no date filter
+        upstream, so an older window pages through newer reviews without keeping them."""
         if max_items is not None and max_items < 0:
             raise ValueError("max_items must be non-negative")
         if max_items == 0:
@@ -115,6 +117,8 @@ class GooglePlayAdapter:
                 timestamp = review["at"].timestamp()
                 if timestamp < since:
                     return
+                if until is not None and timestamp >= until:
+                    continue  # Newer than this window: already pulled by an earlier chunk.
                 if not (review.get("content") or "").strip():
                     continue
                 oldest = timestamp if oldest is None else min(oldest, timestamp)

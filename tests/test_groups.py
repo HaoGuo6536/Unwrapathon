@@ -627,3 +627,47 @@ def test_ema_deployment_drops_legacy_group_pins(group_inputs):
     run = build_run("fixture")
     assert all(topic.state is None for topic in run.topics)
     assert "FALLBACK: topic state: temporal changed since the group stage; rerun group" in run.meta.fallbacks
+
+
+def singletons(themes):
+    return [ThemeGroup(group_id=group_id_for([t.theme_id]), theme_ids=[t.theme_id], label=t.label,
+                       verification=t.verification) for t in themes if t.parent_theme_id is None]
+
+
+def test_topic_cap_merges_similar_topics_with_a_reverified_member_label(group_inputs):
+    from time import perf_counter
+
+    from unwrapathon.themes.groups import cap_topics
+    _, themes, records = group_inputs
+    started = perf_counter()
+    groups, stats = cap_topics(singletons(themes), themes, records, Vectors([[0, 1], [0, 1]]),
+                               corpus_embeddings=corpus(), cap=2, floor=.4)
+    assert perf_counter() - started < 3  # PLAN-020 D2: merge only when it is this cheap.
+    merged = next(g for g in groups if g.merged_by_cap)
+    assert merged.theme_ids == ["partial", "verified"] and not any(g.set_aside for g in groups)
+    # The larger member's label, verified against the union (no model call).
+    assert merged.label == next(t for t in themes if t.theme_id == "verified").label
+    assert merged.verification.verdict is Verdict.VERIFIED
+    assert stats["before"] == 3 and stats["after"] == 2 and stats["merged"][0]["label_from"] == group_id_for(
+        ["verified"])
+
+
+def test_topic_cap_sets_aside_what_cannot_merge(group_inputs):
+    from unwrapathon.themes.groups import cap_topics
+    _, themes, records = group_inputs
+    groups, stats = cap_topics(singletons(themes), themes, records, Vectors([[0, 1], [0, -1]]),
+                               corpus_embeddings=corpus(), cap=1, floor=.4)
+    # Dissimilar topics never merge; unverified and then the smallest are set aside, not dropped.
+    assert len(groups) == 3 and not stats["merged"] and stats["after"] == 1
+    assert [g.theme_ids for g in groups if not g.set_aside] == [["verified"]]
+    unchanged, _ = cap_topics(singletons(themes), themes, records, Vectors([]), corpus_embeddings=corpus(),
+                              cap=10, floor=.4)
+    assert not any(g.set_aside or g.merged_by_cap for g in unchanged)
+
+
+def test_group_stage_applies_the_cap_and_report_keeps_set_aside_topics(group_inputs):
+    directory, _, _ = group_inputs
+    stats = run_stage("fixture", Settings(topic_cap=1), offline=True, embedder=Vectors([[0, 1], [0, -1]]))
+    assert stats["topic_cap"]["after"] == 1 and stats["topic_cap"]["seconds"] < 3
+    run = build_run("fixture")
+    assert len(run.topics) == 3 and sum(not t.set_aside for t in run.topics) == 1

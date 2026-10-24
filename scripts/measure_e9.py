@@ -106,7 +106,7 @@ def benchmark(dataset: str, output: Path) -> list[dict]:
         encoding="utf-8").splitlines() for block in json.loads(line)["blocks"]][:2000]
     if len(texts) != 2000:
         raise ValueError("Timing comparison requires 2,000 real block texts")
-    embedder = Embedder(model_name=Settings().embed_model, fallback=None)
+    embedder = Embedder(model_name=Settings().embed_model, fallback=None, batch_size=1)
     embedder.load()
     model = embedder._model
     options = {"normalize_embeddings": True, "convert_to_numpy": True, "show_progress_bar": False}

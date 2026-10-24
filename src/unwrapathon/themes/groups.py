@@ -47,6 +47,10 @@ class ThemeGroup(BaseModel):
     bucket_counts: dict[int, int] = Field(default_factory=dict)
     state: TemporalState | None = None
     label_attempts: list[LabelAttempt] = Field(default_factory=list)
+    # PLAN-020 D2: merged by the topic cap (its label is a member's, re-verified on the
+    # union, with no model call), or set aside beyond the cap (kept, shown under "Other topics").
+    merged_by_cap: bool = False
+    set_aside: bool = False
 
 
 def group_inputs(directory: Path) -> dict[str, str | None]:
@@ -104,6 +108,28 @@ def _centroid_groups(vectors: np.ndarray, tau: float) -> list[list[int]]:
     return groups
 
 
+def label_vectors(themes: Sequence[Theme], embedder, corpus_embeddings: np.ndarray) -> tuple:
+    """Centred dual-view label vectors and a mask of rows with a usable direction."""
+    corpus = np.asarray(corpus_embeddings, dtype=np.float64)
+    if (corpus.ndim != 2 or not len(corpus) or not corpus.shape[1]
+            or not np.isfinite(corpus).all() or np.any(np.linalg.norm(corpus, axis=1) <= 1e-12)):
+        raise ValueError("corpus vectors (block_embeddings.npy) must be finite, nonzero and nonempty")
+    reference = _unit(corpus).mean(axis=0)
+    titles = [theme.label.label for theme in themes]
+    full = [theme.label.label + ". " + theme.label.summary for theme in themes]
+    views, has_direction = [], np.ones(len(themes), dtype=bool)
+    for texts in (titles, full):
+        vectors = np.asarray(embedder.encode(texts), dtype=np.float64)
+        if vectors.shape != (len(themes), corpus.shape[1]) or not np.isfinite(vectors).all():
+            raise ValueError("label vectors must be finite and row-aligned with the corpus dimension")
+        raw_norms = np.linalg.norm(vectors, axis=1)
+        centered = _unit(vectors) - reference
+        has_direction &= (raw_norms > 1e-12) & (np.linalg.norm(centered, axis=1) > 1e-12)
+        views.append(_unit(centered))
+    return np.column_stack([math.sqrt(TITLE_WEIGHT) * views[0],
+                            math.sqrt(1 - TITLE_WEIGHT) * views[1]]), has_direction
+
+
 def group_themes(themes: Sequence[Theme], embedder, *, corpus_embeddings: np.ndarray,
                  tau: float = TAU_GROUP) -> list[ThemeGroup]:
     """Group only labelled roots; canonical input order also fixes linkage ties.
@@ -126,24 +152,7 @@ def group_themes(themes: Sequence[Theme], embedder, *, corpus_embeddings: np.nda
     if len(eligible) < 2:
         memberships.extend([theme.theme_id] for theme in eligible)
     else:
-        corpus = np.asarray(corpus_embeddings, dtype=np.float64)
-        if (corpus.ndim != 2 or not len(corpus) or not corpus.shape[1]
-                or not np.isfinite(corpus).all() or np.any(np.linalg.norm(corpus, axis=1) <= 1e-12)):
-            raise ValueError("corpus vectors (block_embeddings.npy) must be finite, nonzero and nonempty")
-        reference = _unit(corpus).mean(axis=0)
-        titles = [theme.label.label for theme in eligible]
-        full = [theme.label.label + ". " + theme.label.summary for theme in eligible]
-        views, has_direction = [], np.ones(len(eligible), dtype=bool)
-        for texts in (titles, full):
-            vectors = np.asarray(embedder.encode(texts), dtype=np.float64)
-            if vectors.shape != (len(eligible), corpus.shape[1]) or not np.isfinite(vectors).all():
-                raise ValueError("label vectors must be finite and row-aligned with the corpus dimension")
-            raw_norms = np.linalg.norm(vectors, axis=1)
-            centered = _unit(vectors) - reference
-            has_direction &= (raw_norms > 1e-12) & (np.linalg.norm(centered, axis=1) > 1e-12)
-            views.append(_unit(centered))
-        vectors = np.column_stack([math.sqrt(TITLE_WEIGHT) * views[0],
-                                   math.sqrt(1 - TITLE_WEIGHT) * views[1]])
+        vectors, has_direction = label_vectors(eligible, embedder, corpus_embeddings)
         usable = np.flatnonzero(has_direction)
         memberships.extend([eligible[i].theme_id] for i in np.flatnonzero(~has_direction))
         memberships.extend([eligible[usable[i]].theme_id for i in members]
@@ -249,3 +258,92 @@ def group_bucket_counts(member_ids: Sequence[str], records: Mapping[str, Evidenc
                 raise ValueError("Topic record predates the bucket origin")
             counts[index] += 1
     return dict(sorted(counts.items()))
+
+
+def cap_topics(groups: Sequence[ThemeGroup], themes: Sequence[Theme], records: Mapping[str, EvidenceRecord],
+               embedder, *, corpus_embeddings: np.ndarray, cap: int, floor: float) -> tuple[list, dict]:
+    """Merge the most similar labelled topics until `cap` remain, then set the rest aside.
+
+    PLAN-020 D2, model-free so it stays well under a few seconds: groups merge on the same
+    centred dual-view label vectors, at `floor` instead of TAU_GROUP, and only when every
+    founding theme stays within `floor` of the union centre. The merged topic keeps a
+    member's label (VERIFIED first, then the larger topic's) that verifies against the
+    union; otherwise the pair is skipped. Topics still beyond the cap are set aside
+    (unverified first, then the smallest), never dropped.
+    """
+    from unwrapathon.ingest.spans import build_member_spans
+    from unwrapathon.verify.verifier import verify
+
+    stats = {"cap": cap, "floor": floor, "before": len(groups), "merged": [], "set_aside": []}
+    groups = [group.model_copy(deep=True) for group in groups]
+    if cap < 1 or len(groups) <= cap:
+        stats["after"] = len(groups)
+        return groups, stats
+    by_id = {theme.theme_id: theme for theme in themes}
+    raw = {rid: record.content_raw for rid, record in records.items()}
+    labelled = {Verdict.VERIFIED, Verdict.PARTIAL}
+
+    def mergeable(group):
+        return (group.label is not None and group.verification is not None
+                and group.verification.verdict in labelled
+                and all(by_id[tid].label is not None for tid in group.theme_ids))
+
+    def size(group):
+        return sum(is_countable(records[rid]) for rid in union_theme(group, by_id).member_record_ids
+                   if rid in records)
+
+    founders = sorted({tid for group in groups if mergeable(group) for tid in group.theme_ids})
+    vectors, usable = (label_vectors([by_id[tid] for tid in founders], embedder, corpus_embeddings)
+                       if founders else (np.zeros((0, 0)), np.zeros(0, dtype=bool)))
+    row = {tid: index for index, tid in enumerate(founders) if usable[index]}
+    skipped = set()
+    while len(groups) > cap:
+        best = None
+        candidates = [group for group in groups
+                      if mergeable(group) and all(tid in row for tid in group.theme_ids)]
+        centres = {group.group_id: _unit(vectors[[row[t] for t in group.theme_ids]].mean(axis=0))
+                   for group in candidates}
+        for index, first in enumerate(candidates):
+            for second in candidates[index + 1:]:
+                pair = tuple(sorted((first.group_id, second.group_id)))
+                similarity = float(centres[first.group_id] @ centres[second.group_id])
+                if pair in skipped or similarity < floor:
+                    continue
+                members = [row[t] for t in first.theme_ids + second.theme_ids]
+                if not np.all(vectors[members] @ _unit(vectors[members].mean(axis=0)) >= floor):
+                    continue  # Every founding theme keeps a vote, as in group_themes.
+                key = (-similarity, pair)
+                if best is None or key < best[0]:
+                    best = key, first, second
+        if best is None:
+            break
+        _, first, second = best
+        merged = ThemeGroup(group_id=group_id_for(first.theme_ids + second.theme_ids),
+                            theme_ids=sorted(first.theme_ids + second.theme_ids), merged_by_cap=True)
+        union = union_theme(merged, by_id)
+        spans = build_member_spans(union, records)
+        keep = verification = None
+        # A VERIFIED member label first, then the larger topic's; it must verify on the union.
+        for option in sorted((first, second), key=lambda group: (
+                group.verification.verdict is Verdict.VERIFIED, size(group), group.group_id), reverse=True):
+            result = verify(option.label, union.member_record_ids, raw, member_spans=spans)
+            if result.verdict is Verdict.VERIFIED:
+                keep, verification = option, result
+                break
+        if keep is None:
+            skipped.add(tuple(sorted((first.group_id, second.group_id))))
+            continue
+        merged.label, merged.verification = keep.label, verification
+        stats["merged"].append({"group_id": merged.group_id, "from": [first.group_id, second.group_id],
+                                "similarity": -best[0][0], "label_from": keep.group_id})
+        groups = [group for group in groups if group.group_id not in {first.group_id, second.group_id}]
+        groups.append(merged)
+    if len(groups) > cap:
+        ranked = sorted(groups, key=lambda group: (
+            not (group.verification is not None and group.verification.verdict in labelled),
+            -size(group), group.group_id))
+        for group in ranked[cap:]:
+            group.set_aside = True
+            stats["set_aside"].append(group.group_id)
+    stats["after"] = sum(not group.set_aside for group in groups)
+    return sorted(groups, key=lambda group: group.group_id), stats

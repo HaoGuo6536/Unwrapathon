@@ -11,10 +11,17 @@ import random
 import time
 from collections import Counter
 from dataclasses import replace
+from threading import Lock
 from types import SimpleNamespace
 
 from unwrapathon.label.cache import cache_key, read_cached, write_cached
-from unwrapathon.label.client import call_structured, make_sync_client
+from unwrapathon.label.client import (
+    CallResult,
+    call_structured,
+    make_sync_client,
+    openai_schema,
+    request_effort,
+)
 from unwrapathon.label.run import resolve_model
 from unwrapathon.label.schema import THEME_LABEL_SCHEMA
 from unwrapathon.log import get_logger
@@ -41,14 +48,23 @@ SCHEMA = {
 logger = get_logger(__name__)
 
 
-def request_kwargs(theme, candidates, settings, model=None, *, reask=False):
+JUDGE_PROVIDERS = {"gemini", "openai"}
+
+
+def judge_provider(provider):
+    """The judge speaks Gemini or OpenAI; an Anthropic label run keeps the Gemini judge."""
+    return provider if provider in JUDGE_PROVIDERS else "gemini"
+
+
+def request_kwargs(theme, candidates, settings, model=None, *, reask=False, provider="gemini"):
     payload = {"label": theme.label.label, "summary": theme.label.summary,
                "blocks": [{"id": row["id"], "text": row["text"]} for row in candidates],
                # A neutral marker keeps re-asks in separate cache entries without priming the answer.
                "batch": "B" if reask else "A"}
-    return {"provider": "gemini", "model": resolve_model(settings, "gemini", model),
+    provider = judge_provider(provider)
+    return {"provider": provider, "model": resolve_model(settings, provider, model),
             "system": SYSTEM_PROMPT, "user": json.dumps(payload, ensure_ascii=False, sort_keys=True),
-            "schema": SCHEMA, "effort": settings.label_effort,
+            "schema": SCHEMA, "effort": request_effort(settings, provider),
             "thinking_level": settings.gemini_thinking_level}
 
 
@@ -103,34 +119,57 @@ def parse_answer(result, ids):
                    "duplicate_id_count": sum(n - 1 for n in counts.values()), "unparseable_count": 0}
 
 
-class _SDKFacade:
-    def __init__(self, client, interval):
-        self.client, self.interval = client, interval
+class _Pacer:
+    """One request-start spacing shared by every judge thread; 0 adds no delay."""
+
+    def __init__(self, interval):
+        self.interval, self.lock, self.next_start = interval, Lock(), None
+
+    def wait(self):
+        if self.interval <= 0:
+            return
+        with self.lock:
+            now = time.monotonic()
+            start = now if self.next_start is None else max(now, self.next_start)
+            self.next_start = start + self.interval
+        time.sleep(max(0.0, start - now))
+
+
+def _envelope(text):
+    return json.dumps({"label": "purity transport envelope v1", "summary": text or "",
+                       "citations": [], "confidence": 0.0}, ensure_ascii=False)
+
+
+def _is_quota(exc):
+    # Inspect quota, never log SDK bodies/keys.
+    return (getattr(exc, "code", None) in {429, "insufficient_quota", "rate_limit_exceeded"}
+            or getattr(exc, "status_code", None) == 429
+            or any(s in str(exc).lower() for s in ("quota", "resource_exhausted")))
+
+
+class _GeminiFacade:
+    """One request: swap in the judge schema, keep the raw answer, wrap it for the cache."""
+
+    def __init__(self, client, pacer):
+        self.client, self.pacer = client, pacer
         self.models = self
-        self.last_start = None
         self.quota = False
         self.raw_response = None
 
     def generate_content(self, **kwargs):
-        # Same request-start pacing as annotate_aspects, including transport retries.
-        if self.last_start is not None:
-            time.sleep(max(0, self.interval - (time.monotonic() - self.last_start)))
-        self.last_start = time.monotonic()
+        self.pacer.wait()  # Same request-start pacing as annotate_aspects, including retries.
         self.raw_response = None
         kwargs["config"] = kwargs["config"].model_copy(update={"response_json_schema": SCHEMA})
         try:
             response = self.client.models.generate_content(**kwargs)
-        except Exception as exc:  # Inspect quota, never log SDK bodies/keys.
-            self.quota = (getattr(exc, "code", None) == 429
-                          or any(s in str(exc).lower() for s in ("quota", "resource_exhausted")))
+        except Exception as exc:
+            self.quota = _is_quota(exc)
             raise
         self.quota = False
         text = getattr(response, "text", None)
         self.raw_response = text
-        envelope = {"label": "purity transport envelope v1", "summary": text or "",
-                    "citations": [], "confidence": 0.0}
         return SimpleNamespace(
-            text=json.dumps(envelope, ensure_ascii=False),
+            text=_envelope(text),
             model_version=getattr(response, "model_version", None),
             usage_metadata=getattr(response, "usage_metadata", None),
             candidates=getattr(response, "candidates", None),
@@ -138,37 +177,83 @@ class _SDKFacade:
         )
 
 
+class _OpenAIFacade:
+    """The same contract over the Responses API."""
+
+    def __init__(self, client, pacer):
+        self.client, self.pacer = client, pacer
+        self.responses = self
+        self.quota = False
+        self.raw_response = None
+
+    def create(self, **kwargs):
+        self.pacer.wait()
+        self.raw_response = None
+        kwargs["text"] = {"format": {**kwargs["text"]["format"], "schema": openai_schema(SCHEMA)}}
+        try:
+            response = self.client.responses.create(**kwargs)
+        except Exception as exc:
+            self.quota = _is_quota(exc)
+            raise
+        self.quota = False
+        text = getattr(response, "output_text", None)
+        self.raw_response = text
+        return SimpleNamespace(
+            output_text=_envelope(text), model=getattr(response, "model", None),
+            usage=getattr(response, "usage", None), status=getattr(response, "status", None),
+            incomplete_details=getattr(response, "incomplete_details", None),
+            output=getattr(response, "output", None),
+        )
+
+
 class Judge:
-    """Lazy Gemini client; cache misses offline cannot construct an SDK client."""
-    def __init__(self, settings, *, offline=False, client=None):
+    """Thread-safe: one lazy SDK client and one pacer shared by every worker thread.
+
+    Cache misses offline never construct a client. After a quota answer, later
+    requests are not sent; their blocks stay, and the stage stops resumably.
+    """
+
+    def __init__(self, settings, *, offline=False, client=None, provider="gemini"):
         self.settings, self.offline, self.client = settings, offline, client
+        self.provider = judge_provider(provider)
         self.owned = False
-        self.facade = None
+        self.lock = Lock()
+        self.pacer = _Pacer(settings.theme_purity_min_interval)
+        self.stopped = False
         self.api_calls = self.cache_hits = self.offline_misses = 0
+
+    def _client(self):
+        with self.lock:
+            if self.client is None:
+                self.client = make_sync_client(self.provider, self.settings)
+                self.owned = True
+            return self.client
 
     def request(self, kwargs):
         key = cache_key(**kwargs)
         result = read_cached(key)
         if result is not None:
-            self.cache_hits += 1
+            with self.lock:
+                self.cache_hits += 1
             return result, key, False
         if self.offline:
-            self.offline_misses += 1
+            with self.lock:
+                self.offline_misses += 1
             return None, key, False
-        if self.client is None:
-            self.client = make_sync_client("gemini", self.settings)
-            self.owned = True
-        if self.facade is None:
-            self.facade = _SDKFacade(self.client, self.settings.theme_purity_min_interval)
-        result = call_structured(self.facade, **{**kwargs, "schema": THEME_LABEL_SCHEMA})
-        result.usage["purity_raw_response"] = self.facade.raw_response
-        self.api_calls += result.api_calls
+        if self.stopped:
+            return CallResult(error="not sent: quota stop"), key, True
+        facade = (_OpenAIFacade if self.provider == "openai" else _GeminiFacade)(self._client(), self.pacer)
+        result = call_structured(facade, **{**kwargs, "schema": THEME_LABEL_SCHEMA})
+        result.usage["purity_raw_response"] = facade.raw_response
+        with self.lock:
+            self.api_calls += result.api_calls
+            self.stopped |= facade.quota
         write_cached(key, result)
         if result.error and result.error != "unparseable output":
             # Preserve the failure receipt without poisoning the resumable request key.
             receipt = replace(result, error=None, usage={**result.usage, "error": result.error})
             write_cached(key + "-failure", receipt)
-        return result, key, self.facade.quota
+        return result, key, facade.quota
 
     def close(self):
         if self.owned:

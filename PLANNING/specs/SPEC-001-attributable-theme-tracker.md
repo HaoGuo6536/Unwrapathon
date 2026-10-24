@@ -286,7 +286,12 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
 - Model: `BAAI/bge-small-en-v1.5` (384-d) by default; `all-MiniLM-L6-v2` as the fallback if
   loading the primary model fails. Both are English-only, so near-duplicate marking skips
   mostly non-Latin text (S1 step 3).
-- **Canonical encoding:** `single_text_v1`, one text per forward pass (`batch_size=1`),
+- **Canonical encoding:** `single_text_v1` names the cache namespace. Since PLAN-020 D4
+  (2026-10-24) new texts are encoded in batches of 16, formed in (length, text) order so a given
+  set of texts always forms the same batches; their vectors differ from one-text passes by at
+  most a few 1e-7, and existing cached rows are reused unchanged (`Embedder(batch_size=1)` keeps
+  the one-text pass). Measured on a 16-thread laptop: 105 texts/s against about 26. Before, one
+  text per forward pass (`batch_size=1`),
   independent of companions or order. Cache unrounded L2-normalised float32 rows by model,
   encoding scheme and exact-text SHA-256 in `data/cache/embeddings/`; old namespaces do
   not mix. Measured 2,000 texts in 13.2 s, not the former > 500 blocks/s batched claim
@@ -365,6 +370,14 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
     Multi-member labels use only members' passing citations, with their labels as context,
     follow S7's cached structured call and one retry, and are verified against union member
     records/spans. They never inherit members' badges; singletons reuse their theme result.
+  - **Topic cap** (PLAN-020 D2, 2026-10-24). After topic labels, while more than
+    `topic_cap` (10) topics remain, the most similar pair of labelled topics merges on the
+    same centred dual-view label vectors, at `topic_merge_floor` (cosine 0.40 [assumed]) with
+    the every-founder guard. No model call: the merged topic keeps a member's label (VERIFIED
+    first, then the larger topic's) that S8 verifies against the union, or the pair is skipped.
+    Topics still beyond the cap are set aside (`set_aside`, unverified first, then the
+    smallest): they stay in `run.json` and the UI shows them under "Other topics".
+    `group_stats.json` records `topic_cap` with its merges, set-asides and seconds.
   - **Owner granularity override** (amended 2026-10-22, PLAN-012 change 21, R15).
     `themes/group_overrides.py` holds per-dataset `split` and `merge` sets of founding
     theme IDs, each naming its owner decision. `group/stage.py` applies them after the
@@ -401,7 +414,8 @@ across two runs on the same cache.
   identity. Temporal and labels then re-run on the purified membership. The stage refuses
   labels written for another `themes.jsonl` (`label_stats.json` `themes_sha256`). It writes
   `purity.json`, a frozen `purity_input.json` and a 30-judgement `purity_spotcheck.md`, and
-  a seeded 10% re-ask measures agreement (κ). The verifier stays model-free. On Spotify,
+  a seeded re-ask measures agreement (κ): 10% in evaluation runs (`--purity-reask-percent 10`),
+  0% by default since PLAN-020 A, because it never changes membership. The verifier stays model-free. On Spotify,
   1,342 (`spotify_6w`) and 3,095 (`spotify_90d`) blocks went to noise, with κ 0.79 and
   0.74. E9 passed again on both, and the owner approved the spot-check (R22). Google Play
   and Steam are not purified yet (`docs/records/2026-10-22-theme-purity.md`).
@@ -505,9 +519,14 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
 
 **S7 LLM labelling**
 
-- **Provider switch.** `Settings.label_provider ∈ {gemini, anthropic}`. **Gemini is the
-  default** (owner decision, 2026-10-21: the project has a Gemini API key on the Google free
-  developer tier and no Anthropic key).
+- **Provider switch.** `Settings.label_provider ∈ {openai, gemini, anthropic}`. **OpenAI
+  `gpt-6-luna` is the default** (PLAN-020 D1, Leifeng Chen, 2026-10-24: less expensive), with
+  `reasoning.effort` low, strict JSON-schema structured output over the Responses API, and the
+  SDK's retries on 429/5xx. Without `OPENAI_API_KEY` the Gemini path below is used, and
+  offline replays use the provider a dataset was labelled with, so its cached answers still
+  hit. E5 has not yet been re-run on Luna. (Earlier, owner decision 2026-10-21: Gemini was the
+  default because the project had a Gemini key on the Google free developer tier and no
+  Anthropic key.)
   - **Gemini (default).** `google-genai` SDK; `gemini-3.8-flash` for labelling and
     `gemini-3.5-flash-lite` for bulk relabelling passes. Thinking level `low` by default.
     Structured output via `response_mime_type="application/json"` plus `response_json_schema`
@@ -531,10 +550,13 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
   spanning two records, ≥ 25 characters.
 - **Prompt caching.** The system prompt and output schema are static; they go first (on the
   Anthropic path they are marked with `cache_control`). Theme content varies and goes after them.
-- **Batching.** All independent theme labels, topic labels and purity batches run concurrently
-  by default (`label_concurrency=None`); an explicit positive value sets a cap. Child labels
-  wait for parent labels, and purity rechecks wait for the first pass. There is no default
-  request-start delay or serial prefix warmup (owner request, 2026-10-23). The Message
+- **Batching.** Independent theme labels, topic labels and purity batches run concurrently,
+  at most `label_concurrency` (default 32; `None` removes the bound) in flight, so the hub's
+  answer cap and provider rate limits stay meaningful (PLAN-020 A, 2026-10-24; the unbounded
+  default of 2026-10-23 sent every purity batch at once). Each child label waits for its own
+  parent's label only, and purity rechecks wait for the first pass. Purity workers share one SDK
+  client and one request-start pacer, and send nothing more after a quota answer. There is no
+  default request-start delay or serial prefix warmup (owner request, 2026-10-23). The Message
   Batches API halves cost for one-shot overnight runs over many datasets; not needed for the
   demo.
 - **Auxiliary signal only.** The API's `citations` feature (document blocks with
@@ -658,6 +680,18 @@ total "heuristic trust (hand-set weights)".
   looks up Steam and Google Play products by name, link or ID. Read endpoints stay model-free;
   builds change no pipeline rule. State-changing requests need JSON and a loopback Host and
   Origin. Protected datasets, including the E11–E13 evaluation sets, cannot be rebuilt.
+  - **Fast builds** (amended 2026-10-24, PLAN-020 D3, D5, D6). The hub keeps one spare build
+    worker (`unwrapathon.hub.worker`) that has already imported torch, sentence-transformers,
+    UMAP and HDBSCAN, loaded the embedding model and compiled UMAP; a build runs
+    `build_dataset.py --in-process` inside it (cancel and the cap still kill its tree), and the
+    hub starts the next spare when the build ends. A build pulls the newest 30 days first
+    (Steam in four parallel date sub-windows), counts themes before any model call, and adds
+    30 more days while there are fewer than 5 topics, up to the requested window. A raw day
+    file's `<date>.window.json` records how far back it covers; "Add 30 more days" rebuilds
+    with the window extended, pulling only the older part. The note card is rehearsed in a
+    thread once `fragments.json` exists, beside the Unwrapped recap, with the same two-answer
+    reservation against the cap. `POST /builds` takes `chunk_days` (default 30; 0 pulls the
+    whole window) and `min_topics` (default 5).
 
 ### 2.6 Evaluation pass bars (E1–E9)
 
@@ -909,3 +943,4 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | S10 amended (PLAN-018, approved by Hao Guo): the hub serves every dataset from one loopback process and adds build, progress and search endpoints; the per-dataset API and every pipeline rule are unchanged. PLAN-018 LIVE. | Claude |
 | 2026-10-23 | §2.6 E12 and E13 results recorded (PLAN-017, archived): both pass on every dataset with a denominator; Hades' E12 quote bar passes after a model-free quote-choice fix (owner option b). | Claude |
 | 2026-10-23 | PLAN-018 completed and archived: `scripts/hub.py` and the React build page build and open any Steam game or Google Play app; the H7 live build of Hollow Knight: Silksong used 140 of 400 Gemini answers. No E-number (a feature, not a quality claim). | Claude |
+| 2026-10-24 | S5.3, S5.4, S7 and S10 amended (PLAN-020, approved by Leifeng Chen; for Hao Guo's review): OpenAI `gpt-6-luna` default provider with Gemini when no key is set; bounded concurrency (32) with a shared purity client and pacer; re-ask 0% by default; a model-free 10-topic cap with "Other topics"; batched embedding of new texts; hub builds pull the newest 30 days first and extend while there are fewer than 5 topics, in a warm in-process worker that rehearses the note card beside Unwrapped. | Claude |

@@ -11,7 +11,7 @@ export function Build({ info }: { info: HubInfo }) {
   const [paste, setPaste] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
-  const [options, setOptions] = useState({ days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true })
+  const [options, setOptions] = useState({ days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -114,15 +114,16 @@ export function Build({ info }: { info: HubInfo }) {
           <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
           <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
         </>}
-        <label className="check-option"><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Use cached data only (no Gemini calls)</label>
-        <label className="check-option"><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse the note card (1–2 Gemini calls)</label>
+        <label className="check-option"><input type="checkbox" checked={options.chunk_days > 0} onChange={(event) => update('chunk_days', event.target.checked ? 30 : 0)} /> Start with the newest 30 days (adds 30 more while there are fewer than 5 topics)</label>
+        <label className="check-option"><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Use cached data only (no model calls)</label>
+        <label className="check-option"><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse the note card (1–2 model calls)</label>
       </fieldset>
       {info.offline && <p className="muted">Offline hub: builds use cached data only; note-card rehearsal is skipped.</p>}
-      <p>Usually 80–350 Gemini answers; stops at {info.call_cap}</p>
+      <p>Usually 80–350 model answers; stops at {info.call_cap}</p>
       {!info.builds_enabled && <p>Builds are disabled on this hub.</p>}
       {selected?.protected && <p>Protected dataset: it cannot be rebuilt.</p>}
       <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
-      {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more Gemini calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+      {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
     </form>
     {error && <p role="alert" className="error">{error}</p>}
     {exists && <div className="build-actions">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}

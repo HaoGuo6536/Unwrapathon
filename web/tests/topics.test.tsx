@@ -33,6 +33,15 @@ describe('served topic list', () => {
     expect([...region.querySelectorAll('h2')].map((node) => node.textContent))
       .toEqual(['Partial downloads', 'Verified downloads'])
   })
+  it('collapses topics set aside by the cap under Other topics (PLAN-020 D2)', () => {
+    const topics = structuredClone(run.topics!)
+    topics[1].set_aside = true
+    const { container } = render(<TopicList topics={topics} themes={run.themes} meta={run.meta} />)
+    const others = container.querySelector('details.other-topics') as HTMLElement
+    expect(within(others).getByText('Other topics (1)')).toBeTruthy()
+    expect(within(others).getByText(topics[1].label!.label)).toBeTruthy()
+    expect(container.querySelectorAll(':scope > .card-list > .topic-card').length).toBe(1)
+  })
   it('shows the exact empty state', () => {
     render(<TopicList topics={[]} themes={run.themes} meta={run.meta} />)
     expect(screen.getByText('No topics in this run.')).toBeTruthy()
