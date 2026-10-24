@@ -2,7 +2,7 @@
 id: PLAN-017
 type: plan
 title: Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments
-status: LIVE
+status: COMPLETED
 created: 2026-10-23
 updated: 2026-10-23
 owner: Hao Guo
@@ -11,15 +11,18 @@ direction_ids: n/a
 supersedes: none
 superseded_by: none
 source: owner request 2026-10-23 ("Unwrapped" as the main presenter; the "ransom-note bot" as a variation of /ask)
-evidence: none yet
+evidence: docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md (E12 and E13 pass on every dataset with a denominator; Hades U6 passes 19/20 after step 8, Deviation 5)
+archived: 2026-10-23
 ---
 
 # PLAN-017 — Unwrapped presents the verified topics, and a ransom-note bot answers only in verified fragments
 
-> Status: LIVE from 2026-10-23 (approved by Hao Guo with the recommended answers to Q1–Q8;
-> §6 and §9 record them). Relates to [SPEC-001](../specs/SPEC-001-attributable-theme-tracker.md)
+> Status: COMPLETED 2026-10-23 and archived (LIVE from 2026-10-23, approved by Hao Guo with the
+> recommended answers to Q1–Q8; §6 and §9 record them). **E12 and E13 pass** on every dataset
+> with a denominator. Hades' U6 passes 19/20 only after the step-8 quote fix (Deviation 5, owner
+> option b), so that pass is not blind. Relates to [SPEC-001](../../specs/SPEC-001-attributable-theme-tracker.md)
 > D5, S8, S9, S10, §3.4 and the frontend row of §3.2; follows the archived
-> [PLAN-010](../archive/plans/PLAN-010-insight-card-frontend.md). See [../index.md](../index.md).
+> [PLAN-010](PLAN-010-insight-card-frontend.md). See [../index.md](../../index.md).
 
 ## 1. Objective
 
@@ -213,8 +216,12 @@ Part E, every card names its real 90-day window.
    Model-free, no Gemini calls, in `report/unwrapped.py` only:
    - rank fill quotes by cosine to the mean embedding of the blocks behind the topic's passing
      citations, falling back to the topic centroid;
-   - skip fill quotes under 6 words;
-   - on C5 and C6, show a whole sentence of 25–200 characters rather than a mid-phrase cut.
+   - skip quotes under 6 words (as built: on C1–C7, citations included; never on C8);
+   - show a whole sentence of 25–200 characters rather than a mid-phrase cut (as built: in the
+     shared `cut_quote`, so on every card; a mid-phrase cut remains only when a span has no such
+     sentence);
+   - on C5 and C6, take the claim-nearest member block of the review (as built: this replaces
+     §3.1's "longest member span"), never a citation.
 
    Rebuild `unwrapped.json` with the `unwrapped` stage alone on the four datasets, re-run U1–U5
    by script, re-judge every changed quote, Opus review. Commit.
@@ -305,7 +312,7 @@ landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
 - [x] React (Part C) and, if Q7 says yes, Streamlit (Part D) render the deck and notes under the
   S8 rule.
 - [x] E12 U1–U5 and E13 R1, R2 and R4 pass by script on both datasets.
-- [ ] The owner's batched review (U6, R3, deck sign-off) recorded, with the Opus review, in
+- [x] The owner's batched review (U6, R3, deck sign-off) recorded, with the Opus review, in
   `docs/records/`.
 
 ## 9. Execution log
@@ -335,3 +342,6 @@ landing route, with basic Streamlit parity; the SPEC-001 amendments and E12/E13.
 | 2026-10-23 | Owner decisions (Hao Guo) | The U1 wording amendment is approved and applied in §5: the independent script may read the theme, group and label membership files. With it, U1 passes on all four datasets (150/150 card numbers exact), so §8 box 4 closes. Deviations 1–4 and SPEC-001 S10's C8 note are acknowledged. §8 box 5 (U6, R3 and the deck sign-offs) waits for the owner's pack | `docs/records/2026-10-23-owner-review.md` |
 | 2026-10-23 | Owner pack judged (Claude, at the owner's request) | Hao Guo asked Claude to score the U6, deck, R3 and humour columns. An Opus judge (high) filled them, reading every R3 fragment against its full source review; Claude checked that only judgement cells changed and recounted the tallies. **U6:** Spotify 21/21, Monster Hunter Wilds 22/22 and YouTube 13/13 pass with their decks approved; **Hades fails at 16/20 = 80%** (bar 90%) and its deck is not approved. The misses: two C2 quotes (combat; generic repetition) under "RNG and Grind In Dialogue and Questlines", C5's quote cut mid-phrase by `cut_quote`'s word-boundary fallback, and C7's generic "I highly recommend this game." Two are borderline; with only the clear misses Hades would be 18/20. **R3:** 16/16, 14/14 and 1/1 faithful, all pass. Humour means 1.38, 1.36 and 2 (reported). §8 box 5 stays open: Hades' U6 fail waits on the owner's decision (record it, or fix the model-free quote choice and re-judge) | `docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md` (Owner judgements), `docs/records/2026-10-23-owner-review-e12-e13.md`; `unwrap2-owner-judge-e12/judgements.json` (`7a64742a…`) |
 | 2026-10-23 | Owner decision (Hao Guo): Hades U6, option (b) | Fix the model-free card-quote choice before closing: rank fill quotes by closeness to the topic's verified citations rather than its centre, skip short generic sentences, and show whole sentences on the single-quote cards (C5, C6). This is **step 8** below, and it will be **Deviation 5** (a change to the frozen A3 quote rule after scoring, made to fix what U6 found, so its re-judged U6 is not a blind measurement). Then rebuild `unwrapped.json` on all four datasets with the `unwrapped` stage alone, re-run U1–U5 by script, and re-judge every changed quote. §8 box 5 closes on that record | `docs/records/2026-10-23-owner-review.md` |
+| 2026-10-23 | Step 8, implementation (Sol, high) | The four rules in `report/unwrapped.py`, with 8 new test functions; impact LOW on every symbol. The `unwrapped` stage alone was rerun on the four datasets: only `unwrapped.json` (and timings) changed; `fragments.json` and `review_meta.json` are byte-identical. **Only four Hades quotes changed** (C2 ×2, C5, C7); Spotify, Monster Hunter Wilds and YouTube quotes are unchanged. U1–U5 re-scored with copies of the step-7 scripts: PASS on all four (U1 44/44 fields each, U2 every span, U5 byte-identical with 49/49 stale pins dropped) | `~/.claude/delegations/unwrap2-p017-step8-sol-1/` |
+| 2026-10-23 | Step 8, a refinement tried and reverted (orchestrator) | Ranking whole-sentence fill quotes ahead of mid-phrase cuts brought back Hades C2's combat quote (judged off-topic) in place of an on-topic grind quote cut mid-phrase. On-topic beats a clean cut, so it was reverted; the code and all four decks were confirmed byte-identical to the worker's | `~/.claude/delegations/unwrap2-p017-step8b/` |
+| 2026-10-23 | Step 8, reviews (Opus, high) and fixes (orchestrator) | **Code review: ACCEPT WITH CORRECTIONS.** Its own scripts confirmed each rule, every shown quote verifying against rebuilt scopes, byte-identical in-memory rebuilds, and the old code reproducing the earlier decks. Applied: a `cut_quote` bug (a whole sentence that shrank below 25 characters after whitespace folding returned nothing instead of trying the next one) and tests for the six mutants that survived its mutation run; all seven mutants are now killed, and the decks are unchanged. The step-8 wording above now says how far the rules reach (citations, every card, the C5/C6 block choice), as the review asked. **Re-judge (Opus, high, at the owner's request): Hades 19/20 = 95%, PASS; deck approved.** Three new quotes are on-topic; C2's "I really don't know why people think this game is as great as they say it is." is not. The 16 carried-over quotes are byte-identical to judged ones. Narrow margin: flipping both quotes the first judge called borderline would give 17/20. Polish noted, not blocking: C2's label overstates its topic; one C2 quote is still cut mid-phrase (its span has no whole sentence); C5's sentence hides the review's complaint. **Deviation 5:** the A3 quote rule changed after U6 was scored, to fix what U6 found, so the re-judged U6 is not a blind measurement. §8 box 5 closes: every box is ticked and the plan is archived as COMPLETED | `e90f5ae`; `unwrap2-owner-judge-e12-rejudge/judgements.json` (`0cf2250c…`); `docs/records/2026-10-23-eval-e12-e13-unwrapped-ransom.md` |

@@ -785,3 +785,17 @@ No eligible note: the sole rehearsed C8 answer is PARTIAL, so it is withheld fro
 The independent numbers match, but topic membership and VERIFIED-label eligibility are not encoded in records/raw alone. Proposed wording: permit `dataset.json`, `themes.jsonl`, `groups.jsonl` and final `labels.jsonl` for raw-file resolution, membership and eligibility, while deriving counts and metadata independently from records/raw. `run.json` is only an auxiliary check that eligible C5/C6 members are actually served; `review_meta.json` is only a comparison target, never the oracle input. No numeric rule or threshold changes.
 
 U1 wording amendment (approve / do not approve): approve (Hao Guo's own decision, recorded in `docs/records/2026-10-23-owner-review.md` and commit `688dee0`; not judged by Claude)  Owner/date: Hao Guo, 2026-10-23
+
+## Re-judge after PLAN-017 step 8 (2026-10-23)
+
+Judged by Claude (Opus) at the owner's request, 2026-10-23. The step-8 quote fix replaced four
+Hades quotes. The other 16 are unchanged and keep their verdicts above.
+
+| Card | Record ID · UTC date | New quote, verbatim | on-topic? | notes |
+|---|---|---|---|---|
+| C2 | cafa724a-f37b-54d6-ba61-eb9caabd5a27 · 2026-10-12 | Furthermore, even though the story is not that bad, it's not good enough to make me want to finish it and, to be fair, I'm not sure that grinding to complete the main story is great game design to | yes | Grind in the main questline. Cut mid-phrase: the span has no whole sentence of 25–200 characters. |
+| C2 | a809abcb-a259-5248-98be-7d02e3caa260 · 2026-08-29 | I really don't know why people think this game is as great as they say it is. | no | Generic dissent; nothing about RNG, grind, dialogue or quests. |
+| C5 | 9f322af4-80d2-5a69-8e3a-7bf023b1d244 · 2026-08-10 | Obviously, that loop isn't for everyone, but this game is way more focused on you getting better skill-wise. | yes | Skill-based difficulty. "That loop" has no referent on the card. |
+| C7 | 8280ef6c-80f9-5661-85e0-e4388b5103f2 · 2026-10-11 | One of the best and most replayable games of all time | yes | States replayability directly; it is the whole review. |
+
+Hades: 19/20 on-topic (95%), PASS. Deck sign-off: approve (Claude (Opus) for Hao Guo, 2026-10-23).

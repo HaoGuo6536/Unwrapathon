@@ -39,8 +39,8 @@ Paths beginning `RUN/` below mean that absolute directory.
 | U3 — synthetic withholding | PASS 4/4 scenarios, 3 tests, shared | PASS same suite | PASS same suite | PASS same suite |
 | U4 — window honesty | PASS 8/8 titles; 90 days | PASS 8/8; 92 days | PASS 8/8; 91 days | PASS 8/8; 30 days |
 | U5 — byte rebuild / changed pins | PASS identical; 12/12 mutations dropped | PASS identical; 13/13 dropped | PASS identical; 12/12 dropped | PASS identical; 12/12 dropped |
-| U6 — owner quote relevance (judged by Claude for the owner, see the last section) | PASS 21/21 on-topic | **FAIL 16/20 = 80%** (needs ≥18) | PASS 22/22 | PASS 13/13 |
-| Deck sign-off, part of U6 | approve | **do not approve** | approve | approve |
+| U6 — owner quote relevance (judged by Claude for the owner, see the last section) | PASS 21/21 on-topic | **PASS 19/20 = 95% after step 8** (was FAIL 16/20; Deviation 5, not blind) | PASS 22/22 | PASS 13/13 |
+| Deck sign-off, part of U6 | approve | approve after step 8 (was do not approve) | approve | approve |
 | R1 — deployed fragment adversaries | PASS 24/24 bad, 11/11 good, shared | PASS same suite | PASS same suite | PASS same suite |
 | R2 — frozen answerable questions | PASS 15/16 = 93.75% | PASS 13/16 = 81.25% | N/A: no frozen R2 set | N/A: no frozen R2 set |
 | R3 — owner whole-note faithfulness (judged by Claude for the owner) | PASS 16/16 faithful | PASS 14/14 | PASS 1/1 | N/A: 0 VERIFIED notes; not a pass |
@@ -315,3 +315,37 @@ against their sources and judged not to add a claim.
 **E12 result:** U1–U5 pass on all four datasets; U6 passes on Spotify, Monster Hunter Wilds and
 YouTube and **fails on Hades**. **E13 result:** R1, R2, R3 and R4 pass on every dataset that has
 a denominator. The owner decides how to close Hades' U6 (`2026-10-23-owner-review.md`).
+
+## Step 8 and the Hades re-judge (2026-10-23)
+
+The owner chose option (b) for Hades' U6 fail: fix the model-free quote choice, then re-judge.
+PLAN-017 step 8 (`e90f5ae`) ranks fill quotes by closeness to the topic's verified citations,
+requires 6 words with letters on C1–C7, prefers whole sentences in `cut_quote`, and has C5/C6
+show the claim-nearest member block. Rerunning the `unwrapped` stage changed only four Hades
+quotes. Every other deck's quotes, and every number, scope, title and verdict, are unchanged.
+
+**U1–U5, re-scored** with copies of this record's scripts
+(`~/.claude/delegations/unwrap2-p017-step8-sol-1/`): PASS on all four datasets. An Opus code
+review (ACCEPT WITH CORRECTIONS) recomputed the quotes, scopes and byte-identical rebuilds with
+its own scripts. Its one code bug and six test gaps were fixed, with the decks unchanged.
+
+**U6, Hades, re-judged** by an Opus agent at the owner's request, on the same strict standard
+(`unwrap2-owner-judge-e12-rejudge/judgements.json`, SHA-256
+`0cf2250c0bdd67543c76e4ed18d3faf375abcc7f7634949b7e0385643db359c1`):
+
+| Card | New quote (record) | On-topic? |
+|---|---|---|
+| C2 | "…I'm not sure that grinding to complete the main story is great game design to" (`cafa724a`) | yes (cut mid-phrase: its span has no whole sentence) |
+| C2 | "I really don't know why people think this game is as great as they say it is." (`a809abcb`) | no (generic) |
+| C5 | "Obviously, that loop isn't for everyone, but this game is way more focused on you getting better skill-wise." (`9f322af4`) | yes |
+| C7 | "One of the best and most replayable games of all time" (`8280ef6c`) | yes |
+
+The other 16 quotes are byte-identical to quotes judged on the same card, so their verdicts
+carry over: **19/20 = 95%, PASS; deck approved.** The margin is narrow: two carried-over quotes
+were borderline in the first judgement, and flipping both would give 17/20.
+
+**Deviation 5.** The quote rule was changed after U6 was scored, to fix what U6 found, so this
+pass is not a blind measurement. The change is model-free and touches no number.
+
+**Final result.** E12: U1–U6 pass on all four datasets, with Hades' U6 after Deviation 5. E13:
+R1–R4 pass on every dataset with a denominator (YouTube has no VERIFIED note for R3).

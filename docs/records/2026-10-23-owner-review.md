@@ -73,3 +73,10 @@ Hao Guo approved option (b) for Hades' U6 in chat: fix the model-free quote choi
 four decks with the `unwrapped` stage alone, re-run U1–U5 by script and re-judge every changed
 quote. PLAN-017 records it as step 8 and Deviation 5. In the same message the owner approved
 PLAN-018's Q1–Q7 as written and left the live-build product to Claude.
+
+## Outcome of option (b) (2026-10-23)
+
+PLAN-017 step 8 (`e90f5ae`) changed four Hades quotes and nothing else. U1–U5 still pass on all
+four datasets. The re-judge gives Hades 19/20 = 95% on-topic and approves its deck. PLAN-017 has
+every §8 box ticked and is archived as COMPLETED. The U6 pass on Hades is recorded as Deviation 5
+(the rule changed after scoring), not as a blind result.
