@@ -24,7 +24,7 @@ function Quote({ citation, mark, reason }: { citation: Citation; mark: string; r
   }, [citation.record_id, retry])
   const source = record && safeSource(record.source_uri)
   return <li className={`quote ${reason ? 'quote-failed' : ''}`}>
-    <span className="quote-mark">{reason ? <Icon name="x-circle" /> : mark === '✓ verified' ? null : <Icon name="dot" />}{mark}</span>
+    {mark && <span className="quote-mark"><Icon name={reason ? 'x-circle' : 'dot'} />{mark}</span>}
     <blockquote>{citation.quote}</blockquote>
     {reason && <p className="failure-reason"><code>{reason}</code></p>}
     <div className="quote-actions">
@@ -45,7 +45,8 @@ export function QuoteList({ label, verification }: { label: ThemeLabel | null; v
   const isFailed = (citation: Citation) => failures.some((failure) => failure.record_id === citation.record_id && failure.quote === citation.quote)
   // Match the entire pair, never record_id alone. Failed quotes are rendered below, not dropped.
   const remaining = label.citations.filter((citation) => !isFailed(citation))
-  const mark = verification?.verdict === 'VERIFIED' ? '✓ verified' : verification?.verdict === 'PARTIAL' ? 'passed' : 'not verified'
+  // Quotes that passed carry no mark; only quotes that failed or were never checked say so.
+  const mark = verification?.verdict === 'VERIFIED' || verification?.verdict === 'PARTIAL' ? '' : 'not verified'
   return <section className="evidence" aria-label="Citation evidence">
     <ol className="quotes">
       {remaining.map((citation, i) => <Quote key={`citation-${i}`} citation={citation} mark={mark} />)}

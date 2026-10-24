@@ -5,13 +5,6 @@ export const reducedMotion = () => typeof window.matchMedia === 'function' && wi
 // Motion runs only where it can be observed and is wanted. Everywhere else (reduced motion,
 // test DOMs, old browsers) content renders in its final state from the first paint.
 export const canAnimate = () => typeof IntersectionObserver === 'function' && !reducedMotion()
-export function webglAvailable(): boolean {
-  if (typeof WebGLRenderingContext === 'undefined') return false
-  try {
-    const canvas = document.createElement('canvas')
-    return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'))
-  } catch { return false }
-}
 
 // True once the element has been at least `threshold` visible; never flips back.
 export function useInView(ref: RefObject<Element | null>, enabled: boolean, threshold = 0.3): boolean {

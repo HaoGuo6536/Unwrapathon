@@ -38,7 +38,9 @@ try {
   const summary = (name) => page.locator('.topic-card').filter({ has: page.getByRole('heading', { name }) }).locator('.member-disclosure > summary').textContent()
   assert.equal(await summary('Downloads stop on screen lock'), '2 member themes · open cards')
   assert.equal(await summary('Rejected downloads'), '1 member theme · open cards')
-  assert.equal(await multi.getByText('✓ verified', { exact: true }).count(), 3)
+  // Verified carries no stamp or check marks; only exceptions are flagged.
+  assert.equal(await multi.locator('.quote').count(), 3)
+  assert.equal(await multi.locator('.verdict, .quote-mark').count(), 0)
   assert.equal(await single.getAttribute('class'), 'insight-card is-muted')
   assert.equal(await single.getByText('QUOTE_NOT_VERBATIM', { exact: true }).count(), 3)
   // Served topics now carry a group TemporalState, so the share chart replaces the counts line.
@@ -50,10 +52,11 @@ try {
   const members = page.locator('.topic-members article')
   await members.nth(1).waitFor()
   assert.deepEqual(await members.locator('h2').allTextContents(), ['Partial downloads', 'Verified downloads'])
-  assert.equal(await members.nth(0).getByText('✓ verified', { exact: true }).count(), 0)
-  assert.equal(await members.nth(0).getByText('passed', { exact: true }).count(), 1)
+  assert.equal(await members.nth(0).locator('.verdict-partial').count(), 1)
+  assert.equal(await members.nth(0).getByText('passed', { exact: true }).count(), 0)
   assert.equal(await members.nth(0).getByText('QUOTE_NOT_VERBATIM', { exact: true }).count(), 2)
-  assert.equal(await members.nth(1).getByText('✓ verified', { exact: true }).count(), 3)
+  assert.equal(await members.nth(1).locator('.quote').count(), 3)
+  assert.equal(await members.nth(1).locator('.verdict, .quote-mark').count(), 0)
   await page.getByRole('link', { name: 'Source ↗' }).first().waitFor()
   const source = page.getByRole('link', { name: 'Source ↗' }).first()
   assert.equal(await source.getAttribute('target'), '_blank')
@@ -94,15 +97,9 @@ try {
   await page.getByRole('link', { name: 'Emerging', exact: true }).click()
   await page.getByText('Emerging · 3.0× baseline').waitFor()
   assert.equal(await page.locator('article').count(), 1)
-  await page.getByLabel('Your question').fill('What changed this week?')
-  await page.getByRole('button', { name: 'Ask', exact: true }).click()
-  await page.getByRole('alert').filter({ hasText: 'live questions need the network; try a rehearsed question' }).waitFor()
-  console.log('PASS Emerging and real POST /ask 503 message')
-  await page.getByRole('radio', { name: 'Ransom note', exact: true }).click()
-  await page.getByRole('button', { name: 'Ask', exact: true }).click()
-  await page.getByRole('alert').filter({ hasText: 'try a rehearsed question' }).waitFor()
-  assert.equal(await page.locator('.ransom-tile').count(), 0)
-  console.log('PASS real fixture POST /ransom 503 is plain text, never tiles')
+  // Asking lives only on the deck's last page, so Emerging and Topics have no question box.
+  assert.equal(await page.getByLabel('Your question').count(), 0)
+  console.log('PASS Emerging, with no question box outside the deck')
 
   // Explicit UI-contract mocks over REAL fixture citations. The fixture intentionally
   // has no recap/cache; real-dataset smoke separately covers actual 200 responses.
@@ -116,23 +113,38 @@ try {
   const recap = { schema_version: 1, dataset: 'fixture', window: { start: '1970-01-01', end: '1970-01-02', days: 2 }, inputs_sha256: {}, fallbacks: [],
     cards: ['C1', 'C4', 'C8'].map((id) => ({ card_id: id, title: `${id} fixture recap`, rule: 'fixture_ui_contract', parameters: {}, scope_record_ids: [], numbers: { reviews: 3 }, topic_id: null, topic_label: 'Hidden candidate', quotes: verified.label.citations, quote_topic_ids: {}, verification: verified.verification, withheld: id === 'C4' ? 'Excess below floor' : null, ...(id === 'C8' ? { note } : {}) })) }
   await page.route('**/api/unwrapped', (route) => route.fulfill({ json: recap }))
-  await page.route('**/api/ransom', (route) => route.fulfill({ json: note }))
   await page.getByRole('link', { name: 'Unwrapped', exact: true }).click()
   await page.locator('[data-card-id="C1"]').waitFor()
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  assert.equal(await page.locator('.deck-stage').evaluate((el) => getComputedStyle(el).animationName), 'none')
+  // A full-screen deck: the page never scrolls up and down, and there are no Back/Next buttons.
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('deck-view') && document.documentElement.scrollHeight <= innerHeight), true)
+  assert.equal(await page.getByRole('button', { name: /^(Back|Next)$/ }).count(), 0)
   await page.locator('.unwrapped-deck').focus()
   await page.keyboard.press('ArrowRight')
   await page.getByRole('heading', { name: 'Nothing broke this window' }).waitFor()
-  assert.equal(await page.locator('.unwrapped-card .deck-number, .unwrapped-card .quote').count(), 0)
-  assert.equal(await page.locator('.unwrapped-card').getByText('Hidden candidate').count(), 0)
+  const withheld = page.locator('[data-card-id="C4"]')
+  assert.equal(await withheld.locator('.deck-number, .quote').count(), 0)
+  assert.equal(await withheld.getByText('Hidden candidate').count(), 0)
   await page.getByRole('button', { name: /^Card 3:/ }).click()
   await page.locator('.unwrapped-card .ransom-tile').first().waitFor()
+  assert.equal(await page.locator('.unwrapped-card .ransom-tile').first().evaluate((el) => getComputedStyle(el).animationName), 'none')
   assert.equal(await page.getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 1)
+  // The last page only asks questions; first the real fixture's 503s, then mocked answers.
+  await page.getByRole('button', { name: 'Ask the reviews', exact: true }).click()
+  await page.getByLabel('Your question').fill('What changed this week?')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: 'live questions need the network; try a rehearsed question' }).waitFor()
+  console.log('PASS Ask page and real POST /ask 503 message')
+  await page.getByRole('radio', { name: 'Ransom note', exact: true }).click()
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await page.getByRole('alert').filter({ hasText: 'try a rehearsed question' }).waitFor()
+  assert.equal(await page.locator('.ask-answer .ransom-tile').count(), 0)
+  console.log('PASS real fixture POST /ransom 503 is plain text, never tiles')
+  await page.route('**/api/ransom', (route) => route.fulfill({ json: note }))
   for (const width of [360, 768, 1440]) {
     await page.setViewportSize({ width, height: 1000 })
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
-    await page.screenshot({ path: path.join(fileURLToPath(out), `unwrapped-${width}.png`), fullPage: true })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight), true)
+    await page.screenshot({ path: path.join(fileURLToPath(out), `unwrapped-${width}.png`) })
   }
   await page.getByRole('button', { name: 'Ask', exact: true }).click()
   await page.locator('.ask-answer .ransom-tile').first().waitFor()
@@ -142,7 +154,11 @@ try {
   assert.doesNotMatch(await page.locator('.ask-answer .ransom-tile').first().textContent(), /Record:|https?:/)
   await page.locator('.ask-answer .ransom-tile').first().click()
   await page.getByRole('heading', { name: 'Original review' }).waitFor()
-  console.log('PASS mocked UI contract: Unwrapped deck, withheld C4, C8 note, reduced motion, 3 viewport widths, ransom mode and record route')
+  // Back on the deck, the Ask page is where it was.
+  await page.goBack()
+  await page.getByRole('button', { name: 'Ask the reviews', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Ask the reviews', exact: true }).getAttribute('aria-current'), 'step')
+  console.log('PASS mocked UI contract: Unwrapped deck, withheld C4, C8 note, reduced motion, 3 viewport widths, Ask page, ransom mode and record route')
   const failed = { ...fragments[1], reason: 'NOT_WORD_ALIGNED' }
   note.verification = { verdict: 'PARTIAL', checked: 3, passed: 2, explanation: '2/3 passed', failures: [failed] }
   await page.getByRole('button', { name: 'Ask', exact: true }).click()

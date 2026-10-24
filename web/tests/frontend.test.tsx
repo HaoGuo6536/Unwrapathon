@@ -44,9 +44,11 @@ describe('S8 fixture states', () => {
     expect(container.querySelectorAll('.quote')).toHaveLength(3)
     expect(screen.queryByText(/✓/)).toBeNull()
   })
-  it('VERIFIED shows exactly three checked quotes, original sources and raw records', async () => {
-    render(<InsightCard insight={theme('verified')} meta={run.meta} />)
-    expect(screen.getAllByText('✓ verified')).toHaveLength(3)
+  it('VERIFIED shows exactly three quotes with no stamp or marks, original sources and raw records', async () => {
+    const { container } = render(<InsightCard insight={theme('verified')} meta={run.meta} />)
+    // Verified carries no check mark (2026-10-24); only exceptions are flagged.
+    expect(container.querySelectorAll('.quote')).toHaveLength(3)
+    expect(container.querySelector('.verdict, .quote-mark')).toBeNull()
     expect(screen.queryByText(/model self-report/)).toBeNull()
     const sources = await screen.findAllByRole('link', { name: 'Source ↗' })
     expect(sources).toHaveLength(3)
@@ -57,20 +59,21 @@ describe('S8 fixture states', () => {
     expect(screen.queryByText(/^Record:/)).toBeNull()
     expect(document.querySelector('.raw-text')?.textContent).toBe(theme('verified').label!.citations[0].quote)
   })
-  it('PARTIAL has neutral passed, then every failure, and no checkmark', () => {
+  it('PARTIAL is stamped Partial, lists the passed quote unmarked, then every failure', () => {
     const { container } = render(<InsightCard insight={theme('partial')} meta={run.meta} />)
-    expect(screen.getByText('passed')).toBeTruthy()
+    expect(container.querySelector('.verdict-partial')?.textContent).toBe('Partial')
+    expect(screen.queryByText('passed')).toBeNull()
     expect(screen.queryByText(/✓/)).toBeNull()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(2)
     expect(container.querySelectorAll('.quote')).toHaveLength(3)
-    expect(container.querySelector('.quote')?.textContent).toContain('passed')
+    expect(container.querySelector('.quote:not(.quote-failed) .quote-mark')).toBeNull()
   })
   it('failure matching uses record_id AND quote, preserving another quote from the same record', () => {
     const value = theme('partial')
     value.label!.citations[1].record_id = value.label!.citations[0].record_id
     value.verification!.failures[0].record_id = value.label!.citations[0].record_id
-    render(<InsightCard insight={value} meta={run.meta} />)
-    expect(screen.getByText('passed')).toBeTruthy()
+    const { container } = render(<InsightCard insight={value} meta={run.meta} />)
+    expect(container.querySelectorAll('.quote:not(.quote-failed)')).toHaveLength(1)
     expect(screen.getAllByText('failed')).toHaveLength(2)
   })
   it('REJECTED is greyed with all failures and no verifier explanation', () => {
@@ -97,8 +100,8 @@ describe('S8 fixture states', () => {
   it('never truncates supplied evidence to five items or hides unknown failure reasons', () => {
     const value = theme('verified')
     value.label!.citations = [...value.label!.citations, ...value.label!.citations]
-    render(<InsightCard insight={value} meta={run.meta} />)
-    expect(screen.getAllByText('✓ verified')).toHaveLength(6)
+    const { container } = render(<InsightCard insight={value} meta={run.meta} />)
+    expect(container.querySelectorAll('.quote')).toHaveLength(6)
   })
 })
 
@@ -196,9 +199,9 @@ describe('HTTP errors and questions', () => {
     render(<AskBox meta={run.meta} />)
     fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question?' } })
     fireEvent.submit(document.querySelector('form')!)
-    expect(await screen.findByText('passed')).toBeTruthy()
+    expect(await screen.findByText('Partial')).toBeTruthy()
     expect(screen.queryByText(/Rehearsed answer|Live answer/)).toBeNull()
-    expect(screen.getByText('passed')).toBeTruthy()
+    expect(screen.queryByText('passed')).toBeNull()
     expect(screen.getAllByText('QUOTE_NOT_VERBATIM')).toHaveLength(2)
     expect(screen.queryByText(/✓/)).toBeNull()
   })
