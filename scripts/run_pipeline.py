@@ -71,19 +71,26 @@ def finish_rehearsal(args) -> None:
         print(line, flush=True)
 
 
-def run_one(stage: str, args, settings, *, timings=None):
-    # No embed/themes import may precede setup_environment().
-    if stage == "unwrapped":
-        module = importlib.import_module("unwrapathon.report.unwrapped_stage")
-        return module.run_stage(args.dataset, settings, on_fragments=lambda: start_rehearsal(args))
-    if stage == "purity":
-        if settings.theme_purity_rule == "off":
-            return {"status": "off"}
-        module = importlib.import_module("unwrapathon.themes.purity")
-        prefetch = getattr(args, "purity_prefetch", None)
+def run_purity(args, settings):
+    """Overlap per-theme relabelling with judging; publish after the normal purity barrier."""
+    if settings.theme_purity_rule == "off":
+        return {"status": "off"}
+    module = importlib.import_module("unwrapathon.themes.purity")
+    prefetch = getattr(args, "purity_prefetch", None)
+    relabel = None
+    if not args.offline:
+        from unwrapathon.label.relabel import RelabelPrefetch
+
         try:
+            relabel = RelabelPrefetch(args.dataset, settings, args.label_model,
+                                     provider=args.provider, bucket=args.bucket)
+        except Exception as exc:  # noqa: BLE001 -- early work is optional; ordinary stages remain available.
+            print(f"HINT: relabelling starts after purity ({type(exc).__name__})", flush=True)
+    try:
+        try:
+            kwargs = {"relabel": relabel} if relabel is not None and relabel.enabled else {}
             result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline,
-                                      provider=args.provider, prefetch=prefetch)
+                                      provider=args.provider, prefetch=prefetch, **kwargs)
         finally:
             if prefetch is not None:
                 prefetch.close()
@@ -100,9 +107,23 @@ def run_one(stage: str, args, settings, *, timings=None):
                     row.get("after") == 0 for row in result["themes"].values()):
                 module.empty_temporal(args.dataset, settings, args.bucket)
             else:
+                if name == "label" and relabel is not None and relabel.enabled:
+                    kwargs["prefetch"] = relabel
                 importlib.import_module(f"unwrapathon.{name}.stage").run_stage(args.dataset, settings, **kwargs)
             result.setdefault("downstream_seconds", {})[name] = perf_counter() - started
         return result
+    finally:
+        if relabel is not None:
+            relabel.close()
+
+
+def run_one(stage: str, args, settings, *, timings=None):
+    # No embed/themes import may precede setup_environment().
+    if stage == "unwrapped":
+        module = importlib.import_module("unwrapathon.report.unwrapped_stage")
+        return module.run_stage(args.dataset, settings, on_fragments=lambda: start_rehearsal(args))
+    if stage == "purity":
+        return run_purity(args, settings)
     if stage == "split":
         from unwrapathon.ingest.split_stage import run_stage
         return run_stage(args.dataset, settings, params_path=args.split_params,

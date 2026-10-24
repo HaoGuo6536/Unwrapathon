@@ -74,11 +74,22 @@ rounds of requests; the unbounded default sends every purity batch at once (see 
   pair (the same centred dual-view label vectors and every-founder guard, at a floor of
   cosine 0.40 [assumed]) until 10 remain or no pair qualifies, reusing the largest member's
   verified label and verifying it against the union; then set the smallest aside.
+- **H. Per-theme relabelling overlap (user-authorized 2026-10-24).** As each theme's judge
+  batches finish, prepare its surviving membership and start its ordinary label request.
+  Children wait for their parent's survivors and updated label. Use the existing prompts,
+  cache, retries, concurrency bound and verifier. Compute counts on the same daily/weekly
+  grid; keep work in memory until purity publishes and temporal recomputes. Validate the
+  final memberships, evidence pins and counts before publishing attempts. Offline/resumed
+  runs retain the ordinary stages; quota stops cancel pending relabel work.
 
 ## 4. Sequence
 
 A → B → C → E → D → F → G, each with its tests. Then the full suite, a timed CPU-stage run on
 `steam_1030300`, and a live build once an `OPENAI_API_KEY` is in `.env`.
+
+H: check callers → share snapshot-based label execution → release themes in judge-completion
+order → wire into the runner → verify equivalent outputs, dependencies, cancellation and
+request counts → measure overlap with controlled model delays.
 
 ## 5. Verification and acceptance bars
 
@@ -100,6 +111,12 @@ A → B → C → E → D → F → G, each with its tests. Then the full suite,
   made with grep and recorded per change in §9.
 - **Topic merge floor 0.40** is an assumption, not tuned; PLAN-019 (DRAFT) covers topic
   distinctness properly.
+- **H impact check (2026-10-24):** GitNexus and ast-grep are unavailable in this shell, so
+  no graph impact result is claimed. Python AST checks found `label_themes` in its stage
+  and label checks, `purify_themes` in purity and its checks, and `run_one` in the runner,
+  pipeline checks and the separate E7 script. Preserve their existing call signatures by
+  adding optional arguments only. New relabel work must not expose unpublished membership
+  or bypass parent dependencies; final snapshot validation guards publication.
 
 ## 7. Deferred follow-ups
 
@@ -110,12 +127,17 @@ A → B → C → E → D → F → G, each with its tests. Then the full suite,
 
 - [x] Parts A–G implemented with tests (V1, V2): 1,926 Python tests pass apart from the 3 known float pins; 149 web tests, tsc and oxlint pass
 - [x] CPU timings recorded (V3): [record](../../docs/records/2026-10-24-fast-builds-timing.md)
+- [x] H: per-theme relabelling overlaps purity, retaining the existing label engine and final
+  publication checks; 173 targeted checks pass, with controlled timing recorded
+  [here](../../docs/records/2026-10-24-purity-relabel-overlap.md).
 - [ ] Live OpenAI build and E5 on Luna (V4)
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |---|---|---|---|
+| 2026-10-24 | H live timings: BG3 and Silksong, requested 30-day window | Existing warm-worker/build commands, fresh per-game caches, strict complete Steam pulls and live note rehearsal. BG3: 2,172 fetched → 1,478 records; 44.5 s after warm-up (57.8 s including 13.3 s warm-up). Silksong: 1,304 → 844; 42.6 s after warm-up (55.9 s including 13.3 s warm-up). All 36/30 theme labels VERIFIED, no overlap fallback. Single runs; no before/after claim | [live timing record](../../docs/records/2026-10-24-live-runtime-bg3-silksong-30d.md) |
+| 2026-10-24 | H: per-theme relabel overlap (Codex, direct user request) | Fresh live runs release themes in judge-completion order, preserve parent survivor/label dependencies, and reuse the ordinary labeller. Membership, evidence hashes and UTC counts must match before early attempts are published; quota/error paths close the worker. 173 targeted checks pass; controlled local tail median 0.8902 → 0.5170 s (41.9%, same outputs and request counts). Broad offline run: 1,928 pass; missing tokenizer assets and baseline source/import/environment failures remain, with separate HEAD controls. No live speed claim | [execution record](../../docs/records/2026-10-24-purity-relabel-overlap.md) |
 | 2026-10-24 | Parts A–G implemented (Claude, in Leifeng Chen's session) | A: concurrency 32, one purity client and pacer, no sends after a quota answer, re-ask 0% by default, each child waits only for its own parent. B: OpenAI Responses adapter for labels, groups, purity, `/ask` and the note card; offline replays keep a dataset's labelled provider. C: canonical batches of 16 and a shared model registry. D: warm spare worker in `hub/jobs.py` (`scripts/hub.py --no-warm-worker` opts out). E: `fragments.json` first and an in-process rehearsal thread. F: windowed pulls, parallel Steam sub-windows, `--extend`, `<date>.window.json`, `build_dataset.py --chunk-days/--min-topics/--in-process`. G: `cap_topics` and `set_aside`/`merged_by_cap` in `groups.jsonl`, `run.json` and the UI. Evaluation and training scripts keep one-text encoding (`batch_size=1`) so their recorded results and memos stay valid | working tree on `backend-speedup`, not yet committed |
 | 2026-10-24 | Caller checks (deviation: GitNexus and ast-grep are not installed on this machine) | Callers found with grep for every edited symbol: `Judge`, `request_kwargs`, `run_stage` (purity, label, group, unwrapped), `label_themes`, `label_groups`, `resolve_model`, `make_client`, `make_sync_client`, `Embedder`, `group_themes`, `BuildRequest.argv`, `JobManager._execute/_run`, `pull_command`, `write_raw_cache`, `GooglePlayAdapter.fetch`. Tests that pinned the old behaviour were updated where the plan changes it (argv, config pins, re-ask default, child ordering, Unwrapped write order, embed options) | grep output in the session |
 | 2026-10-24 | V3 timing, laptop (Intel Core Ultra 7 155H), Silksong `steam_1030300` | Live 30-day Steam pull: 5.9 s with 4 sub-windows against 17.7 s with 1 (1,306 reviews). Warm worker, offline 90-day build with an empty embedding cache: worker warm-up 29.3 s before the build; then ingest 0.3 s, embed 80.7 s (6,508 vectors at 105/s, against 266 s at about 26/s before), themes 7.9 s (35 s before), everything after the build was sent 101 s. Label, purity and group made no calls (offline) | session measurement, scratch data dir |
