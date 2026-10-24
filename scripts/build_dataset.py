@@ -3,10 +3,9 @@
 import argparse
 import json
 import os
-import re
 import shutil
 import signal
-import socket
+import socket  # noqa: F401 -- retained for callers patching the CLI's socket module.
 import subprocess
 import sys
 import time
@@ -16,10 +15,13 @@ from pathlib import Path
 
 import httpx
 
+from unwrapathon.devserver import check_port, start_child, wait_for_ui
+from unwrapathon.devserver import stop_children as _stop_children
+from unwrapathon.ingest.targets import PROTECTED, dataset_name, valid_steam_id
 from unwrapathon.paths import processed_dir, raw_path
 
 ROOT = Path(__file__).resolve().parents[1]
-PROTECTED = {"spotify_90d", "spotify_6w", "gplay_apps", "steam_games"}
+
 # Mirrors run_pipeline.py's SINGLE_STAGES; tests/test_build_dataset.py keeps the two in step.
 STAGES = "ingest -> embed -> themes -> temporal -> label -> purity -> group -> report -> unwrapped"
 
@@ -57,19 +59,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def dataset_name(source: str, apps: list[str]) -> str:
-    prefix = "steam" if source == "steam" else "gplay"
-    first = re.sub(r"[.-]", "_", apps[0].lower())
-    suffix = f"_plus{len(apps) - 1}" if len(apps) > 1 else ""
-    return f"{prefix}_{first}{suffix}"
-
-
 def validate_target(args: argparse.Namespace, source: str, apps: list[str],
                     day: date) -> tuple[str, Path]:
     if len({app.lower() for app in apps}) != len(apps):
         raise ValueError("Duplicate app IDs are not supported")
     for app in apps:
-        if source == "steam" and re.fullmatch(r"[1-9][0-9]*", app) is None:
+        if source == "steam" and not valid_steam_id(app):
             raise ValueError(f"Steam app ID must be a positive decimal integer: {app!r}")
         raw_path(source, day, app=app)  # Use the pull scripts' portable-app contract.
     name = args.dataset if args.dataset is not None else dataset_name(source, apps)
@@ -180,43 +175,9 @@ def print_report(directory: Path) -> None:
     sys.stdout.flush()
 
 
-def start_child(command: list[str], *, cwd: Path, env: dict[str, str]) -> subprocess.Popen:
-    # Isolate the owned process tree so Ctrl+C cleanup also reaches npm's Vite child.
-    options = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
-               else {"start_new_session": True})
-    return subprocess.Popen(command, cwd=cwd, env=env, **options)
-
-
 def stop_children(children: list[tuple[str, subprocess.Popen]]) -> None:
-    errors = []
-    for _, child in reversed(children):
-        # A launcher may have exited while descendants are still alive.
-        try:
-            try:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], check=False,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-                else:
-                    os.killpg(child.pid, signal.SIGTERM)
-                    if child.poll() is None:
-                        child.terminate()
-                child.wait(timeout=5)
-            except (OSError, subprocess.TimeoutExpired):
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/PID", str(child.pid), "/T", "/F"], check=False,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
-                else:
-                    try:
-                        os.killpg(child.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    child.kill()
-                child.wait(timeout=5)
-        except BaseException as exc:  # noqa: BLE001 -- finish all cleanup, then re-raise.
-            # A second Ctrl+C or a failed fallback must not skip the other tree.
-            errors.append(exc)
-    if errors:
-        raise errors[0]
+    # Keep the script's existing module-injection seam; implementation lives in devserver.
+    _stop_children(children, platform=os, signals=signal)
 
 
 def wait_for_api(child: subprocess.Popen, url: str, dataset: str, timeout: float = 30) -> None:
@@ -235,14 +196,6 @@ def wait_for_api(child: subprocess.Popen, url: str, dataset: str, timeout: float
     raise RuntimeError(f"API did not become ready at {url} within {timeout}s")
 
 
-def check_port(port: int) -> None:
-    try:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", port))
-    except OSError as exc:
-        raise OSError(f"Port {port} is unavailable: {exc}") from exc
-
-
 def check_ports(args: argparse.Namespace) -> None:
     if args.no_serve:
         return
@@ -252,21 +205,6 @@ def check_ports(args: argparse.Namespace) -> None:
     for port in (args.port, ui_port):
         if port is not None:
             check_port(port)
-
-
-def wait_for_ui(child: subprocess.Popen, url: str, timeout: float = 30) -> None:
-    deadline = time.monotonic() + timeout
-    with httpx.Client(timeout=1, trust_env=False) as client:
-        while time.monotonic() < deadline:
-            if child.poll() is not None:
-                raise RuntimeError(f"UI exited before readiness at {url} (exit {child.returncode})")
-            try:
-                if client.get(url).status_code == 200:
-                    return
-            except httpx.HTTPError:
-                pass
-            time.sleep(0.2)
-    raise RuntimeError(f"UI did not become ready at {url} within {timeout}s")
 
 
 def serve(args: argparse.Namespace, dataset: str, env: dict[str, str]) -> int:
