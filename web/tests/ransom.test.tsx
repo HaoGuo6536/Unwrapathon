@@ -21,7 +21,8 @@ it.each(['VERIFIED', 'PARTIAL', 'REJECTED'] as const)('shows %s fragments under 
     expect(tile.textContent).not.toContain('https://')
     expect(tile.querySelector('.sr-only')?.textContent).toContain('Oct 20, 2026')
     expect(tile.getAttribute('href')).toMatch(/^#\/records\//)
-    expect(tile.textContent?.includes('✓')).toBe(verdict === 'VERIFIED')
+    // Tiles carry no check mark; the date and topic remain.
+    expect(tile.textContent?.includes('✓')).toBe(false)
   }
   expect(container.querySelector('.ransom-fragments')?.tagName).toBe('OL')
   expect(container.querySelectorAll('.ransom-failures li')).toHaveLength(2)
@@ -65,7 +66,8 @@ it.each(['live', 'lucky_dip'] as const)('posts explicit ransom %s mode and label
   } else fireEvent.click(screen.getByRole('button', { name: /Lucky dip/ }))
   expect(await screen.findByText(NOTE_DISCLAIMER)).toBeTruthy()
   expect(fetchMock).toHaveBeenCalledWith('/api/ransom', expect.objectContaining({ body: JSON.stringify({ question: 'Question?', mode }) }))
-  if (mode === 'lucky_dip') expect(screen.getAllByText('Lucky dip · assembled without a model')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: 'Lucky dip' })).toBeTruthy()
+  expect(screen.queryByText(/assembled without a model|Rehearsed answer/)).toBeNull()
 })
 
 it('resolves fragment and nearest-topic labels from the loaded themes and topics', async () => {

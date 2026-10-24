@@ -1,4 +1,3 @@
-import { useEffect } from 'react'
 import { ApiError, getTopics } from '../api/client'
 import type { RunMeta, Theme } from '../api/types'
 import { useResource } from '../hooks/useResource'
@@ -11,16 +10,15 @@ const loadTopics = (signal: AbortSignal) => getTopics(signal).catch((error: unkn
   if (error instanceof ApiError && error.status === 404) return null
   throw error
 })
-export function Themes({ themes, meta, onFallback }: { themes: Theme[]; meta: RunMeta | null; onFallback: (value: boolean) => void }) {
+export function Themes({ themes, meta, deckMissing = false }: { themes: Theme[]; meta: RunMeta | null; deckMissing?: boolean }) {
   const result = useResource(loadTopics)
   const fallback = !result.loading && !result.error && result.data === null
-  useEffect(() => { if (!result.loading && !result.error) onFallback(fallback) }, [fallback, result.loading, result.error, onFallback])
   const topics = result.data?.topics
-  return <section aria-labelledby="themes-heading">
-    <div className="page-heading"><p className="eyebrow">The conversation, organised</p><h1 id="themes-heading">Topics</h1>
-      <p className="muted">Each topic groups related themes. Open one to read its themes and the original evidence behind every claim; failed checks stay visible.</p></div>
+  return <section className="page" aria-labelledby="themes-heading">
+    <h1 className="page-title" id="themes-heading">Topics</h1>
+    {deckMissing && <p className="notice"><Icon name="info" />No Unwrapped recap for this dataset, so here are its topics.</p>}
     <LoadState {...result} />
-    {fallback && <><p className="notice"><Icon name="info" />Topics unavailable: showing themes in softmax readout order.</p>
+    {fallback && <><p className="notice"><Icon name="info" />No topics for this dataset, so here are its themes.</p>
       <div className="card-list">{themes.map((theme) => <InsightCard key={theme.theme_id} insight={theme} meta={meta} />)}</div>
       {!themes.length && <p className="empty-state">No themes in this run.</p>}</>}
     {topics && <TopicList topics={topics} themes={themes} meta={result.data?.meta ?? meta} />}

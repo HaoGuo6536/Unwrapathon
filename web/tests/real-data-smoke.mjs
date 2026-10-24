@@ -80,11 +80,15 @@ try {
       await writeFile(path.join(out, `${dataset}-unwrapped-response.json`), JSON.stringify(recap, null, 2))
       const c8 = recap.cards.find((card) => card.card_id === 'C8')
       assert.equal(c8.note.verification.verdict, 'VERIFIED')
+      // Asking lives only on the deck's last page.
+      const askPage = page.getByRole('button', { name: 'Ask the reviews', exact: true })
+      await askPage.click()
       await page.getByRole('radio', { name: 'Ransom note', exact: true }).check()
       async function ask(question, lucky = false) {
+        if (await askPage.getAttribute('aria-current') !== 'step') await askPage.click()
         await page.getByLabel('Your question').fill(question)
         const response = page.waitForResponse((response) => response.url() === `${base}/api/ransom` && response.request().method() === 'POST')
-        await page.getByRole('button', { name: lucky ? 'Lucky dip · assembled without a model' : 'Ask', exact: true }).click()
+        await page.getByRole('button', { name: lucky ? 'Lucky dip' : 'Ask', exact: true }).click()
         const resolved = await response; assert.equal(resolved.status(), 200)
         const answer = await resolved.json(); assert.equal(answer.source, lucky ? 'lucky_dip' : 'cache'); return answer
       }
@@ -104,7 +108,7 @@ try {
           }
           for (const position of [0, 3, 7]) {
             await page.getByRole('button', { name: new RegExp(`^Card ${position + 1}:`) }).click()
-            const card = recap.cards[position], article = page.locator('.unwrapped-card')
+            const card = recap.cards[position], article = page.locator('.deck-slide').nth(position).locator('.unwrapped-card')
             if (card.withheld) {
               const text = await article.textContent()
               if (card.topic_label) assert.ok(!text.includes(card.topic_label))
@@ -113,14 +117,12 @@ try {
             }
             if (position === 3 && !card.withheld) {
               assert.equal(await article.locator('h2').textContent(), 'Sep 29')
-              assert.ok((await article.textContent()).includes('1,445 reviews · 70% negative (34% usual)'))
+              assert.deepEqual(await article.locator('.jar-value, .jar-name').allTextContents(), ['34%', 'Usual', '70%', 'Sep 29'])
             }
-            if (position === 7) assert.equal(await article.locator('.verdict').count(), 1)
-            assert.equal(await page.locator('.deck-stage').evaluate((el) => getComputedStyle(el).animationName), 'none')
-            if (viewport.width === 375) {
-              assert.equal(await page.locator('.deck-controls').evaluate((el) => el.getBoundingClientRect().top < document.querySelector('.deck-stage').getBoundingClientRect().top), true)
-              assert.ok((await page.locator('.unwrapped-deck > .muted').textContent()).includes('Swipe or use'))
-            }
+            // A verified note carries no stamp (2026-10-24).
+            if (position === 7) assert.equal(await article.locator('.verdict').count(), 0)
+            // Full-screen deck: the page itself never scrolls up and down.
+            assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true)
             await shot(`C${position + 1}`, article.locator('h2'))
           }
           answer = await ask('What do your users want to tell you?')
@@ -146,7 +148,7 @@ try {
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Full original record must wrap on phones')
           assert.equal(await page.getByRole('link', { name: '← Back', exact: true }).getAttribute('href'), '#/unwrapped')
           await page.getByRole('link', { name: '← Back', exact: true }).click()
-          assert.equal(await page.locator('.unwrapped-card').getAttribute('data-card-id'), 'C8')
+          assert.equal(await askPage.getAttribute('aria-current'), 'step')
           empty = await ask(offTopic)
           assert.equal(empty.error, 'NO_FRAGMENTS')
           await page.locator('.ask-answer .ransom-fallback').waitFor()
@@ -163,21 +165,24 @@ try {
       await page.locator('.ask-answer .related-link').first().click()
       await page.getByRole('heading', { name: 'Topic evidence' }).waitFor()
       await page.locator('.topic-card').waitFor()
+      // Topics has no question box; the deck keeps its Ask page and answer while away.
       await page.getByRole('link', { name: 'Topics', exact: true }).click()
       await page.getByRole('heading', { name: 'Topics', exact: true }).waitFor()
+      assert.equal(await page.getByLabel('Your question').count(), 0)
+      await page.getByRole('link', { name: 'Unwrapped', exact: true }).click()
       await ask('What do your users want to tell you?')
       await page.locator('.ask-answer .ransom-tile').first().click()
       await page.getByRole('heading', { name: 'Original review' }).waitFor()
-      assert.equal(await page.getByRole('link', { name: '← Back', exact: true }).getAttribute('href'), '#/topics')
+      assert.equal(await page.getByRole('link', { name: '← Back', exact: true }).getAttribute('href'), '#/unwrapped')
       await page.getByRole('link', { name: '← Back', exact: true }).click()
-      await page.getByRole('heading', { name: 'Topics', exact: true }).waitFor()
       assert.equal(await page.locator('.ask-answer .ransom-tile').count(), answer.fragments.length)
-      await page.getByRole('link', { name: 'Unwrapped', exact: true }).click()
-      await page.locator('.unwrapped-card .ransom-tile').first().click()
+      await page.getByRole('button', { name: /^Card 8:/ }).click()
+      const note = page.locator('[data-card-id="C8"] .ransom-tile').first()
+      await note.click()
       await page.getByRole('heading', { name: 'Original review' }).waitFor()
       await page.getByRole('link', { name: '← Back', exact: true }).click()
-      await page.locator('.unwrapped-card .ransom-tile').first().waitFor()
-      assert.equal(await page.locator('.unwrapped-card').getAttribute('data-card-id'), 'C8')
+      await note.waitFor()
+      assert.equal(await page.getByRole('button', { name: /^Card 8:/ }).getAttribute('aria-current'), 'step')
       assert.deepEqual(errors, []); assert.deepEqual(external, [])
       const after = await pins(dataset); assert.deepEqual(after, before)
       results.push({ dataset, apiPort, uiPort, cards: recap.cards.length, c8_fragments: c8.note.fragments.length, ransom_fragments: answer.fragments.length, lucky_fragments: luckyAnswer.fragments.length, off_topic_question: offTopic, no_fragments: empty.error, shots, errors, external, before, after })
