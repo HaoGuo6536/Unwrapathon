@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { RunMeta, UnwrappedData } from '../api/types'
 import { AskBox } from './AskBox'
@@ -13,6 +13,9 @@ export const ASK_PAGE = 'Ask the reviews'
 function scrollsInside(target: EventTarget | null, stop: Element, delta: number): boolean {
   for (let node = target instanceof Element ? target : null; node && node !== stop; node = node.parentElement) {
     if (node.scrollHeight <= node.clientHeight + 1 || !/(auto|scroll)/.test(getComputedStyle(node).overflowY)) continue
+    // A review owns its scroll gesture even at either edge; reaching its last line must
+    // not unexpectedly turn the card. CSS contains native wheel/touch overscroll too.
+    if (node.closest('.evidence, .ransom-note')) return true
     if (delta < 0 ? node.scrollTop > 0 : node.scrollTop + node.clientHeight < node.scrollHeight - 1) return true
   }
   return false
@@ -23,26 +26,46 @@ function scrollsInside(target: EventTarget | null, stop: Element, delta: number)
 // checkpoints move too. Nothing scrolls up and down here.
 export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMeta | null }) {
   const track = useRef<HTMLDivElement>(null), deck = useRef<HTMLElement>(null)
-  const pages = data.cards.length + 1
+  // Withheld means the artifact has no publishable insight. Omit the entire slide and
+  // its progress stop, retaining all non-withheld verdicts (including failures).
+  const cards = useMemo(() => data.cards.filter((card) => !card.withheld), [data.cards])
+  const titles = useMemo(() => [...cards.map((card, i) => `Card ${i + 1}: ${cardTitle(card, data.window)}`), ASK_PAGE], [cards, data.window])
+  const pages = cards.length + 1
   const [index, setIndex] = useState(0)
   const [seen, setSeen] = useState(() => new Set([0]))
-  const current = useRef(0)
-  // A page's shapes play the first time it becomes the current page.
+  const current = useRef(0), width = useRef(0)
+  // The page a jump is heading for, and a fallback in case its scroll never lands exactly.
+  const heading = useRef<number | null>(null), fallback = useRef(0)
   const select = useCallback((next: number) => {
     current.current = next
     setIndex(next)
-    setSeen((previous) => previous.has(next) ? previous : new Set(previous).add(next))
+  }, [])
+  // A page's shapes play the first time it arrives, once the sideways scroll has settled,
+  // so its entrance never competes with the scroll for frames.
+  const arrive = useCallback((page: number) => {
+    heading.current = null
+    window.clearTimeout(fallback.current)
+    setSeen((previous) => previous.has(page) ? previous : new Set(previous).add(page))
   }, [])
   const go = useCallback((target: number) => {
     const next = Math.max(0, Math.min(pages - 1, target)), element = track.current
     select(next)
-    element?.scrollTo?.({ left: next * element.clientWidth, behavior: reducedMotion() ? 'auto' : 'smooth' })
-  }, [pages, select])
+    const pageWidth = width.current || element?.clientWidth || 0
+    const moving = !!element && !!pageWidth && Math.abs(element.scrollLeft - next * pageWidth) > 1
+    element?.scrollTo?.({ left: next * pageWidth, behavior: reducedMotion() ? 'auto' : 'smooth' })
+    if (!moving) return arrive(next)
+    heading.current = next
+    window.clearTimeout(fallback.current)
+    fallback.current = window.setTimeout(() => arrive(next), 900)
+  }, [pages, select, arrive])
+  useEffect(() => () => window.clearTimeout(fallback.current), [])
   function onScroll() {
-    const element = track.current
-    if (!element?.clientWidth) return
-    const next = Math.round(element.scrollLeft / element.clientWidth)
+    const element = track.current, pageWidth = width.current || element?.clientWidth
+    if (!element || !pageWidth) return
+    const exact = element.scrollLeft / pageWidth, next = Math.round(exact)
     if (next !== current.current) select(next)
+    // Pages passed on the way to a jump's target do not count as arrived.
+    if (Math.abs(exact - next) < 0.005 && (heading.current === null || heading.current === next)) arrive(next)
   }
   useEffect(() => {
     const element = deck.current
@@ -67,21 +90,24 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
   useEffect(() => {
     const element = track.current
     if (!element || typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(() => { element.scrollLeft = current.current * element.clientWidth })
+    const observer = new ResizeObserver(() => {
+      width.current = element.clientWidth
+      element.scrollLeft = current.current * element.clientWidth
+    })
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
   function onKeyDown(event: KeyboardEvent) {
     const target = event.target as HTMLElement
     if (target.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (target.closest('.evidence, .ransom-note') && ['PageDown', 'PageUp', 'Home', 'End'].includes(event.key)) return
     const step = { ArrowRight: 1, PageDown: 1, ArrowLeft: -1, PageUp: -1 }[event.key]
     if (step || event.key === 'Home' || event.key === 'End') {
       event.preventDefault()
       go(event.key === 'Home' ? 0 : event.key === 'End' ? pages - 1 : current.current + step!)
     }
   }
-  if (!data.cards.length) return <p className="empty-state">No Unwrapped cards available.</p>
-  const titles = [...data.cards.map((card, i) => `Card ${i + 1}: ${cardTitle(card, data.window)}`), ASK_PAGE]
+  // Even a dataset with no eligible recap cards keeps its useful Ask page.
   const slide = (i: number) => ({
     className: 'deck-slide', role: 'group', 'aria-roledescription': 'page', 'aria-label': `${i + 1} of ${pages}`,
     'data-seen': seen.has(i) ? '' : undefined, inert: i !== index,
@@ -93,7 +119,10 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
       <p className="sr-only" role="status">{titles[index].replace(/^Card \d+: /, `Card ${index + 1} of ${pages}: `)}</p>
     </div>
     <div className="deck-track" ref={track} onScroll={onScroll}>
-      {data.cards.map((card, i) => <div key={card.card_id} {...slide(i)}><UnwrappedCard card={card} window={data.window} /></div>)}
+      {/* Visuals alternate sides from page to page. */}
+      {cards.map((card, i) => <div key={card.card_id} {...slide(i)}>
+        <UnwrappedCard card={card} window={data.window} flip={i % 2 === 1} play={seen.has(i)} active={i === index} />
+      </div>)}
       <div {...slide(pages - 1)} data-page="ask"><AskBox meta={meta} /></div>
     </div>
   </section>
