@@ -62,25 +62,28 @@ function dotDisc(card: UnwrappedCardData): Drawing | null {
     marks: points.map((point) => ({ x: point.x, y: point.y, size: dot, shape: 'circle', tone: kind[point.i], delay: point.i / total * 1100 })) }
 }
 
-// C2: the polarity's reviews stack into a pyramid of triangles from the bottom row up; the
-// topic's reviews are the lit foundation.
+// C2: the polarity's reviews are laid like bricks into a pyramid of triangles, one at a time,
+// bottom row first and left to right. The count rounds to the nearest complete pyramid
+// (rows² triangles), so the top is never missing; the lit share is kept. The topic's reviews
+// are laid first, so they are the lit foundation.
 function pyramid(card: UnwrappedCardData): Drawing | null {
   const all = num(card.numbers.all_polarity_reviews), members = num(card.numbers.members)
   if (all === null || members === null || !all) return null
-  const [lit, rest] = scaleCounts([Math.min(members, all), Math.max(0, all - members)], 625)
-  const total = lit + rest, rows = Math.ceil(Math.sqrt(total))
+  const rows = Math.max(1, Math.round(Math.sqrt(Math.min(all, 625)))), total = rows * rows
+  const share = Math.min(1, members / all), lit = share > 0 ? Math.max(1, Math.round(share * total)) : 0
   const side = Math.min(W / rows, (H - 8) / (rows * 0.866)), height = side * 0.866
   const top = (H - rows * height) / 2, marks: Mark[] = []
-  for (let fromBottom = 0, placed = 0; placed < total; fromBottom++) {
-    const t = rows - 1 - fromBottom, slots = 2 * t + 1, take = Math.min(slots, total - placed)
-    const start = Math.floor((slots - take) / 2), left = W / 2 - (t + 1) * side / 2, base = top + (t + 1) * height
-    for (let j = start; j < start + take; j++, placed++) {
-      const up = j % 2 === 0
-      marks.push({ x: left + j * side / 2 + side / 2, y: base - height * (up ? 1 / 3 : 2 / 3), size: side * 0.84, shape: up ? 'up' : 'down',
-        tone: placed < lit ? 'lit' : 'base', delay: fromBottom * 70 + (placed < lit ? 0 : 160) })
+  // About 1.7 s to lay the whole pyramid, however many bricks it has.
+  const step = Math.min(60, 1700 / total)
+  for (let fromBottom = 0; fromBottom < rows; fromBottom++) {
+    const t = rows - 1 - fromBottom, slots = 2 * t + 1, x0 = W / 2 - (t + 1) * side / 2, rowBase = top + (t + 1) * height
+    for (let j = 0; j < slots; j++) {
+      const up = j % 2 === 0, placed = marks.length
+      marks.push({ x: x0 + j * side / 2 + side / 2, y: rowBase - height * (up ? 1 / 3 : 2 / 3), size: side * 0.84, shape: up ? 'up' : 'down',
+        tone: placed < lit ? 'lit' : 'base', delay: placed * step })
     }
   }
-  return { kind: 'pyramid', motion: 'pop', duration: 460, tones: ['lit', 'base'], marks: sorted(marks) }
+  return { kind: 'pyramid', motion: 'pop', duration: 420, tones: ['lit', 'base'], marks }
 }
 
 // C3: a heart of hexagons. Its cells rise from the tip in a wave, then the share of positive

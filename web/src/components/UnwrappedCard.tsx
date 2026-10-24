@@ -31,7 +31,7 @@ function legendFor(card: UnwrappedCardData): LegendItem[] {
     ...(finite(n.negative_share) ? [{ tone: 'ink', text: `${metricText('share', n.negative_share)} negative` } as const] : []),
   ]
   if (card.card_id === 'C2' && finite(n.share_of_all_polarity)) {
-    return [{ tone: 'lit', text: `${metricText('share', n.share_of_all_polarity)} of all negative reviews` }, { tone: 'base', text: 'the other negative reviews' }]
+    return [{ tone: 'lit', text: 'Mention this complaint' }, { tone: 'base', text: 'Other negative reviews' }]
   }
   // C3's headline is already the share, so its legend names the two parts of the heart.
   if (card.card_id === 'C3' && finite(n.share_of_all_polarity)) {
