@@ -8,10 +8,35 @@ import pytest
 from fastapi.testclient import TestClient
 
 from unwrapathon.contracts import EvidenceRecord, Provenance
-from unwrapathon.io import write_json_atomic, write_jsonl_atomic
+from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
 from unwrapathon.report.api import create_app
 
 FIXTURE = Path(__file__).parent / "fixtures/run_fixture.json"
+
+
+def test_repaired_steam_links_reach_overview_and_records_without_rewriting_evidence(tmp_path):
+    ids, _ = dataset(tmp_path, source="steam")
+    listing = "https://steamcommunity.com/app/440/reviews/?browsefilter=mostrecent"
+    direct = "https://steamcommunity.com/profiles/76561198000000001/recommended/440/"
+    run_path = tmp_path / "run.json"
+    payload = json.loads(run_path.read_text(encoding="utf-8"))
+    for rid in ids[:2]:
+        payload["records"][rid]["source_uri"] = listing
+    write_json_atomic(run_path, payload)
+    retained = read_jsonl(tmp_path / "records.jsonl", EvidenceRecord)
+    for record in retained:
+        if record.record_id in ids[:2]:
+            record.source_uri = listing
+    write_jsonl_atomic(tmp_path / "records.jsonl", retained)
+    before = {name: (tmp_path / name).read_bytes() for name in ("run.json", "records.jsonl")}
+    write_json_atomic(tmp_path / "steam_review_links.json", {ids[0]: direct})
+    with TestClient(create_app(run_path)) as client:
+        overview = client.get("/overview").json()
+        assert overview["coverage"] == "all_retained"
+        assert next(row for row in overview["reviews"] if row["record_id"] == ids[0])["source_uri"] == direct
+        assert client.get(f"/records/{ids[0]}").json()["source_uri"] == direct
+        assert client.get(f"/records/{ids[1]}").json()["source_uri"] == ""
+    assert before == {name: (tmp_path / name).read_bytes() for name in before}
 
 
 def dataset(directory, source="app_store"):

@@ -80,7 +80,7 @@ function ReviewEntry({ review }: { review: OverviewReview }) {
       <p className={`ov-review-text${long && !expanded ? ' is-truncated' : ''}`}>{review.content_raw}</p>
       <div className="ov-review-actions">
         {long && <button className="btn-link" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show less' : 'Read full review'}</button>}
-        {source && <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a>}
+        {source ? <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a> : <span>Source link unavailable</span>}
         {review.helpful_votes != null && <span>{number(review.helpful_votes)} found helpful</span>}
       </div>
     </div>

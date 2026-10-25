@@ -448,9 +448,17 @@ def test_steam_fields_and_request():
     assert STEAMID not in item.model_dump_json()
 
 
-def test_steam_profile_links_are_opt_in():
+def test_steam_profile_links_open_the_specific_review():
     handler, _ = steam_pages([steam_review()])
     item, = steam_fetch(handler, profile_links=True)
+    assert item.source_uri == f"https://steamcommunity.com/profiles/{STEAMID}/recommended/440/"
+
+
+def test_steam_direct_review_links_are_the_default():
+    handler, _ = steam_pages([steam_review()])
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = SteamAdapter(SALT, client, sleep_fn=lambda _: None)
+        item, = adapter.fetch(440, 0, until=EPOCH + 3600)
     assert item.source_uri == f"https://steamcommunity.com/profiles/{STEAMID}/recommended/440/"
 
 
@@ -552,6 +560,6 @@ def test_steam_client_error_is_not_retried():
 def test_steam_no_raw_author_in_cache():
     handler, _ = steam_pages([steam_review()])
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
-        adapter = SteamAdapter(SALT, client, sleep_fn=lambda s: None)
+        adapter = SteamAdapter(SALT, client, sleep_fn=lambda s: None, profile_links=False)
         assert write_raw_cache("steam", adapter.fetch(440, 0, until=EPOCH + 1), "2026-10-21") == 1
     assert STEAMID.encode() not in raw_path("steam", "2026-10-21").read_bytes()
