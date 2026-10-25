@@ -165,8 +165,9 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   360px through desktop in one committed world: an Unwrap-navy shell, drenched story
   cards and a cream question box. It does not follow the system colour scheme. Square
   corners throughout, and no blur or shadow anywhere (performance brief); reduced
-  motion is honoured. Type is geometric sans throughout: Unbounded for the futuristic
-  display titles and Jost for UI and reading text, both @fontsource-variable. Deck
+  motion is honoured. Type is geometric sans throughout: Futura for the big titles where
+  the system has it (macOS), else Jost, the open Futura revival (@fontsource-variable),
+  which also sets UI and reading text. Deck
   titles stay on one line, sized to fit the text column. three is the only rendering dependency and loads lazily; no
   chart/router libraries, analytics, or runtime CDN requests. Design context for the
   impeccable skill: PRODUCT.md, DESIGN.md and .impeccable/ in this folder.

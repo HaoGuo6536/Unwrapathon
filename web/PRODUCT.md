@@ -46,8 +46,9 @@ theme. A model labels; a model-free verifier decides the badge. Failures stay vi
 - The app is called Unspooled. Its mark is the deck's ball of yarn at rest, its loose end
   trailing left, drawn from the same geometry as the progress bar's ball (user brief, 2026-10-24).
   It replaces the earlier speech-bubble ribbon mark.
-- Type is geometric sans throughout: Unbounded for the futuristic big titles, Jost for UI and
-  reading text (user brief, 2026-10-24; replaces Barlow Condensed and Manrope).
+- Type is geometric sans throughout: Futura for the big titles (Jost, the open Futura revival,
+  where the system lacks Futura), Jost for UI and reading text (user brief, 2026-10-24;
+  replaces Barlow Condensed, Manrope and a brief try of Unbounded).
 - No blur effects anywhere, for performance (user brief, 2026-10-23).
 
 ## Evidence on Hand
