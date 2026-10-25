@@ -7,7 +7,7 @@ import { configureDataset } from '../src/api/client'
 import type { BuildJob, BuildRequest } from '../src/api/types'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_10' }
-const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30 }
+const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30 }
 const makeJob = (patch: Partial<BuildJob> = {}): BuildJob => ({ job_id: 'job1', slug: 'steam_30', request: body, state: 'running', stage: 'embed', stages_done: ['pull', 'ingest'], started_at: 1, elapsed_s: 5, gemini_answers: 7, call_cap: 321, raw: { cached_today: false, records: 12 }, summary: { records: 12, themes: 3, topics: 2, verdicts: { VERIFIED: 1, PARTIAL: 1, REJECTED: 1 } }, error: null, hint: null, log_tail: Array.from({ length: 30 }, (_, i) => `line ${i}`), ...patch })
 const fetchMock = vi.fn<typeof fetch>()
 let postStatus: number
@@ -233,7 +233,7 @@ it('poll failure is visible with a retry, and unmount aborts pending requests', 
   view.unmount(); expect(signal?.aborted).toBe(true)
 })
 
-it('Google Play build preserves chosen title and explicit window, locale and cache options', async () => {
+it('Google Play build preserves chosen title, explicit window and locale, with default cache options', async () => {
   results = [{ source: 'gplay', app_id: 'com.example.app', title: 'Example', exists: false, protected: false }]
   render(<Build info={info} />)
   fireEvent.click(screen.getByRole('tab', { name: 'Google Play' }))
@@ -241,15 +241,15 @@ it('Google Play build preserves chosen title and explicit window, locale and cac
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '500' } })
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
   fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
-  fireEvent.click(screen.getByLabelText('Cached data only'))
-  fireEvent.click(screen.getByLabelText('Rehearse note card'))
+  // The cache, rehearsal and 30-day-chunk switches are gone; the request keeps their defaults.
+  expect(screen.queryByRole('checkbox')).toBeNull()
   fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
-  expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, source: 'gplay', app_id: 'com.example.app', title: 'Example', days: 30, max_items: 500, lang: 'fr', country: 'ca', offline: true, rehearse_c8: false })
+  expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, source: 'gplay', app_id: 'com.example.app', title: 'Example', days: 30, max_items: 500, lang: 'fr', country: 'ca' })
 })
 it('source tabs support arrow, Home and End keyboard navigation', () => {
   render(<Build info={info} />)

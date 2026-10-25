@@ -102,6 +102,10 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   a card is a static bitmap, and returning to it never replays. Headline numbers count
   up once their page arrives, writing digits without re-rendering. The yarn ball moves
   by transform only. Reduced motion shows the completed figures.
+- The Build page is titled "Research" over a cycling dot-matrix word
+  (src/components/DotWord.tsx: each word sampled from the display face into dots that
+  move to random places in the next word), with the yarn ball unravelling on the right
+  (src/components/YarnHero.tsx, CSS only). Builds default to 30 days.
 - The app is called Unspooled. Its mark (src/components/BrandMark.tsx) is the deck's ball
   of yarn at rest, drawn from the same geometry as the progress bar's ball
   (src/visuals/yarn.ts); public/favicon.svg is the same drawing in fixed colours.
@@ -157,9 +161,9 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   360px through desktop in one committed world: an Unwrap-navy shell, drenched story
   cards and a cream question box. It does not follow the system colour scheme. Square
   corners throughout, and no blur or shadow anywhere (performance brief); reduced
-  motion is honoured. Typefaces follow hedron3.com's homepage: Barlow Condensed (display,
-  @fontsource/barlow-condensed 600/700/800), Jost (UI) and Manrope (body), both
-  @fontsource-variable. three is the only rendering dependency and loads lazily; no
+  motion is honoured. Type is geometric sans throughout: Unbounded for the futuristic
+  display titles and Jost for UI and reading text, both @fontsource-variable. Deck
+  titles stay on one line, sized to fit the text column. three is the only rendering dependency and loads lazily; no
   chart/router libraries, analytics, or runtime CDN requests. Design context for the
   impeccable skill: PRODUCT.md, DESIGN.md and .impeccable/ in this folder.
 

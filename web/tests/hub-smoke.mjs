@@ -103,7 +103,7 @@ try {
         assert.equal(await picker.inputValue(), 'gplay_com_fixture_app')
         await capture(page, `${tag}-switched`)
         await page.getByRole('link', { name: 'Add a game or app' }).click()
-        await page.getByRole('heading', { name: 'Add a game or app' }).waitFor()
+        await page.getByRole('heading', { name: 'Research a game or app' }).waitFor()
         // Offline hubs keep the one search field: it still reads links and IDs.
         assert.equal(await page.getByLabel('Search by name').isDisabled(), false)
         const steam = page.getByRole('tab', { name: 'Steam', exact: true })
