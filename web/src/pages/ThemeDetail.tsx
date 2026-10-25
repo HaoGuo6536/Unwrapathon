@@ -1,12 +1,13 @@
 import { useCallback } from 'react'
 import { getTheme } from '../api/client'
 import { looseText, shiftingText } from '../api/drift'
-import type { RunMeta } from '../api/types'
+import type { Dataset, RunMeta } from '../api/types'
 import { useResource } from '../hooks/useResource'
 import { InsightCard } from '../components/InsightCard'
 import { LoadState } from '../components/LoadState'
+import { ComparisonPanel } from '../components/ComparisonPanel'
 
-export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) {
+export function ThemeDetail({ id, meta, comparisonDataset }: { id: string; meta: RunMeta | null; comparisonDataset?: Dataset }) {
   const load = useCallback((signal: AbortSignal) => getTheme(id, signal), [id])
   const result = useResource(load)
   return <section className="page" aria-label="Theme detail">
@@ -16,6 +17,8 @@ export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) 
     <LoadState {...result} />
     {result.data && <>
       <InsightCard insight={result.data} meta={meta} detail />
+      {(comparisonDataset?.source_type === 'steam' || (!comparisonDataset && meta?.dataset?.startsWith('steam_'))) &&
+        <ComparisonPanel key={`${comparisonDataset?.slug}:${id}`} dataset={comparisonDataset?.slug ?? null} scopeKind="theme" scopeId={id} />}
       {result.data.drift?.shifting && (!!result.data.drift.quotes?.length || typeof result.data.drift.day_blocks === 'number') && <section className="drift" aria-label="Why Shifting">
         <h2 className="section-title">Why Shifting</h2>
         <p className="drift-note">{shiftingText(result.data.drift, meta)}. Synthetic-calibrated threshold; exploratory signal, not verified semantic change.</p>

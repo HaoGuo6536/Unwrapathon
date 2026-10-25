@@ -47,7 +47,9 @@ const expected = (status: number, body: unknown) => status === 404
   || (status === 409 && !!body && typeof body === 'object' && 'exists' in body)
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const datasetEndpoint = /^\/(themes|topics|emerging|records|unwrapped|overview|ask|ransom)(?:[/?]|$)/.test(path)
+  // Comparisons own cross-game sources and jobs at hub scope, never /d/<dataset>/.
+  const hubEndpoint = /^\/comparisons(?:[/?]|$)/.test(path)
+  const datasetEndpoint = !hubEndpoint && /^\/(themes|topics|emerging|records|unwrapped|overview|ask|ransom)(?:[/?]|$)/.test(path)
   const prefix = selectedDataset && datasetEndpoint ? `/d/${encodeURIComponent(selectedDataset)}` : ''
   let response: Response
   try {

@@ -12,10 +12,10 @@ export function datasetUrl(slug: string, hash = '#/overview'): string {
   url.hash = hash
   return url.href
 }
-export function openDataset(slug: string) {
+export function openDataset(slug: string, hash = '#/overview') {
   rememberDataset(slug)
   // Full navigation, not a hash transition: discard answers, deck position and record caches.
-  window.location.assign(datasetUrl(slug))
+  window.location.assign(datasetUrl(slug, hash))
 }
 export async function detectHub(signal: AbortSignal): Promise<HubMode> {
   configureDataset(null)

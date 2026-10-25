@@ -26,14 +26,23 @@ theme. A model labels; a model-free verifier decides the badge. Failures stay vi
 
 ## Operating Context
 
-- Owner-driven demo: the Unwrapped story deck first, then Topics, Emerging and the question box.
+- Owner-driven demo: Overview, the Unwrapped story deck, Topics and the question box.
 - Hub mode serves several datasets from one loopback process; the Build page builds new ones.
 - Offline demos are normal: read endpoints make no model calls.
 
 ## Capabilities and Constraints
 
-- Routes: Unwrapped (story deck, default), Topics, Emerging, theme, topic and record detail,
-  Build. Ask box answers normally or as a ransom note of verified fragments.
+- Routes: Build (hub home), Overview (default when opening a dataset), Unwrapped (single-mode
+  home and story deck), Topics, Compare, theme, topic and record detail. The former Emerging
+  link opens Overview. Compare automatically presents clear negative gameplay themes for the current
+  Steam game and searches for documented approaches, without topic/issue selection steps.
+  Comparison cards lead with the proposed local fix and a practical test, supported by
+  examples from other games. Detailed evidence and search diagnostics are expandable;
+  proposed fixes remain hypotheses. Each eligible issue receives a named-game-inspired
+  proposal; direct mechanic matches are preferred, while broader inspirations are labelled.
+  Source-checked examples and unverified game inspirations remain distinct.
+  Ask box answers normally or as a ransom note
+  of verified fragments.
 - Only VERIFIED quotes get the check mark; PARTIAL shows passed quotes then every failure;
   REJECTED and unlabelled stay greyed. Nothing is silently dropped.
 - Every ransom note says "Every fragment is a real review. The order is the bot's."

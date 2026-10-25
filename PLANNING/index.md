@@ -19,6 +19,7 @@ gate training and FGDN-style drift memory) were added on 2026-10-21 and approved
 | PLAN-020 | plan | A new product builds in about a minute without losing accuracy | LIVE (Leifeng Chen; for Hao Guo's review) | 2026-10-24 | 2026-10-24 | n/a | SPEC-001 | none | plans/PLAN-020-fast-builds.md |
 | PLAN-021 | plan | OpenAI embeddings replace CPU encoding and are benchmarked on identical reviews | LIVE (user request in Codex) | 2026-10-24 | 2026-10-24 | n/a | SPEC-001 | none | plans/PLAN-021-openai-embeddings.md |
 | PLAN-022 | plan | The Shifting readout works on OpenAI-embedded datasets | LIVE (Leifeng Chen; for Hao Guo's review) | 2026-10-24 | 2026-10-24 | n/a | SPEC-001 | none | plans/PLAN-022-e10-drift-on-openai-embeddings.md |
+| PLAN-025 | plan | Developers find comparable Steam interventions with an attributable evidence chain | LIVE | 2026-10-24 | 2026-10-24 | n/a | SPEC-001 | none | plans/PLAN-025-steam-patch-note-comparisons.md |
 
 ## Archived
 

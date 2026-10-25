@@ -28,12 +28,13 @@ without that field show "dataset unknown" in the header.
 
 From the repository root, `.venv/Scripts/python scripts/hub.py` starts the hub and React together. Startup
 checks /api/hub: only a 404 selects the unchanged single-dataset mode. In hub mode a labelled
-native picker lists titles, source and record counts. The page query `?dataset=<slug>` selects
+native picker lists source and title. The page query `?dataset=<slug>` selects
 the dataset; without it the UI uses a still-listed last-used selection (storage may be blocked),
-then the hub's default_dataset. Unknown selections show a message and picker, not another dataset.
+then the first listed dataset. Unknown selections show a message and picker, not another dataset.
 Switching or opening a build uses a full page navigation to `?dataset=<slug>#/overview`, so
 records, answers and deck positions cannot cross datasets. Dataset calls use /api/d/<slug>/…;
-/hub, /datasets, /search and /builds are never prefixed.
+/hub, /datasets, /search, /builds and /comparisons are never prefixed. Switching datasets from
+Compare retains #/compare; other dataset switches open Overview.
 
 The Add a game or app link opens #/build. Name search runs only on Enter or Search; store
 links and IDs use the same hub parser and work offline. The build form exposes the hub's
@@ -58,8 +59,12 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
 
 ## Behaviour
 
-- Hash routes: #/unwrapped (default), #/topics, #/emerging, #/themes/:id,
-  #/topics/:id and #/records/:id. The nav is Unwrapped · Topics · Emerging.
+- Hash routes: #/build (hub home), #/overview, #/unwrapped (single-mode home), #/topics,
+  #/compare, #/themes/:id, #/topics/:id and #/records/:id. The former #/emerging aliases
+  Overview. The nav retains Add a game or app, Overview, Unwrapped, Topics and Compare.
+- Compare sequentially screens top-level Steam themes and presents game-inspired proposals
+  with source-checked examples when available. Opening Compare starts this work; Stop or
+  leaving the tab prevents further submissions. Unverified inspirations stay clearly labelled.
 - /unwrapped is a direct artifact response. Only a 404 opens Topics, which then says
   "No Unwrapped recap for this dataset, so here are its topics." Other errors offer retry.
   Pipeline fallbacks (meta.fallbacks, unwrapped.json fallbacks) are not displayed.

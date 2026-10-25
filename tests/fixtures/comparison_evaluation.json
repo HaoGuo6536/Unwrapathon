@@ -1,0 +1,325 @@
+{
+  "schema_version": 1,
+  "frozen_at": "2026-10-24",
+  "status": "fixture_only_pending_human_review",
+  "evidence_review": "pending_human",
+  "notes": [
+    "This file freezes candidate inputs and provenance for PLAN-022; it is not an evaluation result.",
+    "No review quote is embedded unless a source snapshot is later captured and checked verbatim.",
+    "Source URLs are resolved Steam Community announcement endpoints; the Steam News API external-post gid is not assumed to be the final URL identifier.",
+    "Each non-empty URL was followed from its matching keyless Steam News API item on 2026-10-24; source snapshots and human evidence review remain pending.",
+    "Development and evaluation candidate-game sets are disjoint."
+  ],
+  "rubric": {
+    "positive": "A specific problem has a developer-documented intervention with an attributable source and a plausible mechanism match.",
+    "misleading": "The source is authentic but is not an intervention for the stated problem, or is only promotional/content news.",
+    "vague": "The problem is too broad to search reliably without developer refinement; any nearby source is insufficient evidence.",
+    "outcome_rule": "Patch wording such as fixed does not establish successful resolution; outcome remains unknown unless a cited developer follow-up is present.",
+    "human_review_required": true,
+    "scoring_status": "not_scored"
+  },
+  "development": [
+    {
+      "id": "dev-01",
+      "problem": "Hades: controller or Steam Deck compatibility problems interrupt otherwise normal play.",
+      "expected": "positive",
+      "feasibility_probe": true,
+      "candidate_games": [1145360],
+      "source_urls": ["https://steamcommunity.com/games/1145360/announcements/detail/5121158897699537771"],
+      "notes": "Older official post; verify the exact compatibility claim and app identity from a captured snapshot.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-02",
+      "problem": "Monster Hunter Wilds: a concrete bug or balance complaint tied to the current update version.",
+      "expected": "positive",
+      "feasibility_probe": true,
+      "candidate_games": [2246340],
+      "source_urls": ["https://steamcommunity.com/games/2246340/announcements/detail/545650698257172192"],
+      "notes": "Official Update Summary (Ver.1.042.00.02); retain unknown build metadata if the snapshot omits it.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-03",
+      "problem": "Cyberpunk 2077: a requested gameplay or customization capability is not available on the current platform.",
+      "expected": "positive",
+      "feasibility_probe": true,
+      "candidate_games": [1091500],
+      "source_urls": ["https://steamcommunity.com/games/1091500/announcements/detail/671757730685388198"],
+      "notes": "Planned/early-perusal announcement; do not treat the announced update as shipped or successful.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-04",
+      "problem": "Dota 2: a specific map, hero, or gameplay exploit persists after a recent patch.",
+      "expected": "positive",
+      "feasibility_probe": true,
+      "candidate_games": [570],
+      "source_urls": ["https://steamcommunity.com/games/dota2/announcements/detail/677383425371407610"],
+      "notes": "Official 7.41f post with discrete fixes; candidate problem must be narrowed to one cited item.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-05",
+      "problem": "Baldur's Gate 3: corrupted saves or update-related crashes prevent reliable continuation.",
+      "expected": "positive",
+      "feasibility_probe": true,
+      "candidate_games": [1086940],
+      "source_urls": ["https://steamcommunity.com/games/1086940/announcements/detail/509604049186719431"],
+      "notes": "Official Hotfix #36 explicitly discusses save corruption and performance-triggered crashes.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-06",
+      "problem": "Helldivers 2: a known patch is delayed and a platform-side issue blocks release.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [553850],
+      "source_urls": [],
+      "notes": "The prior API gid did not match a current item during the URL audit; retain this planned/delayed case for a future source refresh, and infer no shipped outcome.",
+      "provenance": "synthetic_profile_pending_source_refresh"
+    },
+    {
+      "id": "dev-07",
+      "problem": "Palworld: terrain, building, or texture rendering intermittently degrades after an update.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [1623730],
+      "source_urls": ["https://steamcommunity.com/games/1623730/announcements/detail/698775523599320163"],
+      "notes": "Official v1.0.5 bug-fix note; verify exact scope before using as evidence.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-08",
+      "problem": "Stardew Valley: a concrete multiplayer, save, or controller issue is reported without a version number.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [413150],
+      "source_urls": [],
+      "notes": "No source snapshot was available during freeze; keep as a discovery-quality development case only.",
+      "provenance": "synthetic_profile_pending_source_snapshot"
+    },
+    {
+      "id": "dev-09",
+      "problem": "Terraria: a specific multiplayer or controller defect is reported, but the affected platform is unknown.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [105600],
+      "source_urls": [],
+      "notes": "No source snapshot was available during freeze; this case tests missing metadata handling.",
+      "provenance": "synthetic_profile_pending_source_snapshot"
+    },
+    {
+      "id": "dev-10",
+      "problem": "Civilization VI: late-game performance or map-size limits make large sessions difficult to complete.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [289070],
+      "source_urls": ["https://steamcommunity.com/games/289070/announcements/detail/535479449747980899"],
+      "notes": "Large official update; assess only a contiguous, problem-relevant section.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-11",
+      "problem": "Counter-Strike 2: demo/replay navigation or map scripting is unreliable for a specific workflow.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [730],
+      "source_urls": ["https://steamcommunity.com/games/CSGO/announcements/detail/687519694976975305"],
+      "notes": "Official update with demo/replay improvements; do not generalize to matchmaking or anti-cheat.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "dev-12",
+      "problem": "ELDEN RING: a specific weapon status or multiplayer interaction behaves incorrectly after an update.",
+      "expected": "positive",
+      "feasibility_probe": false,
+      "candidate_games": [1245620],
+      "source_urls": ["https://steamcommunity.com/games/1245620/announcements/detail/536611069461790769"],
+      "notes": "Older official patch; preserve the exact action and avoid inferring a resolution outcome.",
+      "provenance": "authentic_source_url_only"
+    }
+  ],
+  "evaluation": [
+    {
+      "id": "eval-01",
+      "problem": "Team Fortress 2: map playtime tracking is incorrect.",
+      "expected": "positive",
+      "candidate_games": [440],
+      "source_urls": ["https://steamcommunity.com/games/TF2/announcements/detail/671757096278033116"],
+      "notes": "Official update explicitly lists a playtime-tracking fix; outcome remains unknown.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-02",
+      "problem": "Portal 2: Linux clients fail to launch.",
+      "expected": "positive",
+      "candidate_games": [620],
+      "source_urls": ["https://steamcommunity.com/games/portal2/announcements/detail/672872850646894417"],
+      "notes": "Short official note; good missing-build-metadata fixture.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-03",
+      "problem": "Left 4 Dead 2: Linux compatibility causes a crash.",
+      "expected": "positive",
+      "candidate_games": [550],
+      "source_urls": ["https://steamcommunity.com/games/L4D2/announcements/detail/521956605068050681"],
+      "notes": "Older official compatibility fix; candidate for date-targeted retrieval.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-04",
+      "problem": "RimWorld: engine or rendering performance is poor on some systems.",
+      "expected": "positive",
+      "candidate_games": [294100],
+      "source_urls": ["https://steamcommunity.com/games/294100/announcements/detail/672882362547178634"],
+      "notes": "Official engine announcement reports tested performance improvement; do not treat the report as an observed player outcome.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-05",
+      "problem": "Valheim: duplicated terrain causes visual seams and reduced performance.",
+      "expected": "positive",
+      "candidate_games": [892970],
+      "source_urls": ["https://steamcommunity.com/games/892970/announcements/detail/711161056325533960"],
+      "notes": "Official small-patch wording; retain the possibility of partial coverage.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-06",
+      "problem": "Factorio: inserters can deadlock when ammunition spoils mid-swing.",
+      "expected": "positive",
+      "candidate_games": [427520],
+      "source_urls": ["https://steamcommunity.com/games/427520/announcements/detail/695390213817504547"],
+      "notes": "Specific bug and mechanism are both documented in the official stable-release note.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-07",
+      "problem": "Dead by Daylight: a balance curve change needs to be reverted after player feedback.",
+      "expected": "positive",
+      "candidate_games": [381210],
+      "source_urls": ["https://steamcommunity.com/games/381210/announcements/detail/670628659676053757"],
+      "notes": "Intentional reversal case: the note says a prior change was reverted; it is not evidence of successful resolution.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-08",
+      "problem": "Apex Legends: ranked matchmaking queue times need adjustment for high tiers.",
+      "expected": "positive",
+      "candidate_games": [1172470],
+      "source_urls": ["https://steamcommunity.com/games/1172470/announcements/detail/703281660030880604"],
+      "notes": "Planned/test intervention: the source describes an activated test, not a completed rollout or outcome.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-09",
+      "problem": "Satisfactory: the recent update introduced crash and audio regressions.",
+      "expected": "positive",
+      "candidate_games": [526870],
+      "source_urls": ["https://steamcommunity.com/games/526870/announcements/detail/686382380150161914"],
+      "notes": "Official patch says it contains important crash fixes; exact regression scope needs snapshot review.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-10",
+      "problem": "Subnautica: Steam Deck compatibility is missing or incomplete.",
+      "expected": "positive",
+      "candidate_games": [264710],
+      "source_urls": ["https://steamcommunity.com/games/264710/announcements/detail/3657523793500556028"],
+      "notes": "Older official Steam Deck update; candidate for historical retrieval.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-11",
+      "problem": "No Man's Sky: general demand for more platform support.",
+      "expected": "misleading",
+      "candidate_games": [275850],
+      "source_urls": ["https://steamcommunity.com/games/275850/announcements/detail/670630562731396144"],
+      "notes": "Authentic platform announcement, but it is not evidence of a comparable intervention for an unspecified player problem.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-12",
+      "problem": "Warframe: the game needs a fix because the experience feels stale.",
+      "expected": "misleading",
+      "candidate_games": [230410],
+      "source_urls": ["https://steamcommunity.com/games/230410/announcements/detail/715667192644896450"],
+      "notes": "Music/content release is authentic but does not establish a response to the stated problem.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-13",
+      "problem": "Slay the Spire: players want a sequel to address every issue in the original.",
+      "expected": "misleading",
+      "candidate_games": [646570],
+      "source_urls": ["https://steamcommunity.com/games/646570/announcements/detail/526494450238620746"],
+      "notes": "Early-access sequel announcement is not a patch intervention for the original game's broad complaint.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-14",
+      "problem": "Monster Hunter Rise: the game needs an update because the franchise sold well.",
+      "expected": "misleading",
+      "candidate_games": [1446780],
+      "source_urls": ["https://steamcommunity.com/games/1446780/announcements/detail/714540024688805897"],
+      "notes": "Sales milestone is authentic but contains no intervention for a player-reported problem.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-15",
+      "problem": "Deep Rock Galactic: players need a response because the game is underwhelming.",
+      "expected": "misleading",
+      "candidate_games": [548430],
+      "source_urls": ["https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/716793092553837020"],
+      "notes": "Seasonal Halloween event is authentic promotional content, not problem evidence.",
+      "provenance": "authentic_source_url_only"
+    },
+    {
+      "id": "eval-16",
+      "problem": "PUBG performance is bad.",
+      "expected": "vague",
+      "candidate_games": [578080],
+      "source_urls": ["https://steamcommunity.com/games/578080/announcements/detail/708911159562997063"],
+      "notes": "The problem lacks platform, symptom, version, and mechanic; the linked patch is only a lead until its external body is captured.",
+      "provenance": "synthetic_profile_pending_human_review"
+    },
+    {
+      "id": "eval-17",
+      "problem": "Cities: Skylines has too many bugs.",
+      "expected": "vague",
+      "candidate_games": [255710],
+      "source_urls": ["https://steamcommunity.com/games/255710/announcements/detail/540009684293128919"],
+      "notes": "No countable symptom or version-specific scope; a broad patch cannot be treated as support.",
+      "provenance": "synthetic_profile_pending_human_review"
+    },
+    {
+      "id": "eval-18",
+      "problem": "Hollow Knight feels rough after an update.",
+      "expected": "vague",
+      "candidate_games": [367520],
+      "source_urls": ["https://steamcommunity.com/games/367520/announcements/detail/529875497931243581"],
+      "notes": "The source has multiple unrelated fixes; refinement is required before discovery.",
+      "provenance": "synthetic_profile_pending_human_review"
+    },
+    {
+      "id": "eval-19",
+      "problem": "The Witcher 3 performance is bad.",
+      "expected": "vague",
+      "candidate_games": [292030],
+      "source_urls": ["https://steamcommunity.com/games/292030/announcements/detail/703281660030878666"],
+      "notes": "Rendering, gameplay, and save concerns are not interchangeable; the profile must be narrowed.",
+      "provenance": "synthetic_profile_pending_human_review"
+    },
+    {
+      "id": "eval-20",
+      "problem": "Don't Starve Together needs quality-of-life improvements.",
+      "expected": "vague",
+      "candidate_games": [322330],
+      "source_urls": [],
+      "notes": "No snapshot was available at freeze time; this is an intentional offline/no-source case.",
+      "provenance": "synthetic_profile_pending_source_snapshot"
+    }
+  ]
+}

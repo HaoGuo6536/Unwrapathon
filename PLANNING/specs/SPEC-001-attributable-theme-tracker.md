@@ -212,6 +212,84 @@ NOT_WORD_ALIGNED}`, `explanation: str`. The last two come only from S8's fragmen
 **D6 `TrustBreakdown`** — six floats in [0,1] plus a weighted total, same dimension names as
 EGKS (S9).
 
+**Comparison evidence extension (PLAN-025, approved 2026-10-24).** D1–D5 remain the
+local-review contracts. Separate `ProblemProfile`, `ExternalDocument`, `InterventionCase`
+and `ComparisonResult` objects connect a selected Steam problem to developer-documented
+responses in up to three other games. The user clarified on 2026-10-24 that this feature
+targets higher-level gameplay mechanics and balancing systems: transferable design choices
+about incentives, progression, economy, difficulty, fairness or strategic diversity.
+Ordinary technical defects (for example corrupted saves, invisible characters or launch
+crashes) are outside comparison scope. Eligibility for a verified comparison case requires the same concrete central
+mechanic and comparable player actions, governing rules and material play-loop constraints.
+Prefer related genres when their loops matter. Crop-economy complaints should first seek
+farming-game crop systems; time-slowing complaints should seek games where time manipulation
+is central to combat. Generic option diversity, economy balance or reduced grind alone is
+too abstract. Other genres may qualify when the concrete central mechanic fits; matching
+genre alone is insufficient. Abstain from verified comparison cases when close evidence is unavailable, without padding
+those cases from conveniently documented games. Broad complaints still require detail, and no mechanic or cause may be
+invented from vague feedback. Profiles carry dataset/run fingerprints and exact
+quotes from countable member records. Internally, extraction selects input-bound IDs of
+the existing supplied member spans; deterministic lookup produces the public record ID and
+unchanged quotation before the ordinary strict verifier runs. Unknown, stale or foreign IDs
+fail extraction; spans are not joined, guessed or corrected. This avoids model transcription
+errors without asserting semantic support. Sample at most 60 distinct records across child
+themes/dates and expose coverage, omissions and single-report support. Developer refinement
+is context, never review evidence. Profiles explicitly distinguish eligible mechanics/balance
+problems, technical defects and unclear eligibility, with a grounded reason and reported
+behavior/systemic effect. Search requires a specific eligible profile selected by the developer
+or by the explicitly authorized automatic Compare workflow. Automatic selection must identify
+a cited negative gameplay experience in the underlying member evidence; praise, neutral
+descriptions, unclear issues and technical defects do not trigger discovery. A negative
+overall game rating or a theme-title keyword is not sufficient. The automatic workflow is
+limited to the current Steam dataset: opening Compare processes its finite snapshot of
+top-level themes sequentially and displays only clear supported gameplay complaints. There
+is no in-tab game, topic or issue selection step, and no cross-dataset sweep. Save the exact identified profile and automatic selection basis before discovery,
+and label it as automatically identified, never human-confirmed. The developer can inspect
+or adjust the issue afterward. Frozen evaluations retain their separate human-review rules.
+Refinement length alone cannot bypass eligibility. Scope/prompt/cache identities separate these profiles
+from historical generic-bug results. An explicit refinement of an insufficient/unclear
+non-technical profile may request bounded re-extraction with separately labelled developer
+context, returning for confirmation before search. Persist that exact context and distinguish
+review-backed design details from developer-provided details; never attribute the latter to
+review quotations. Technical defects cannot bypass eligibility through this refinement path.
+Documents retain app identity, canonical source,
+publisher classification/basis, known dates/version/branch, original response hash,
+immutable extracted text and extractor/text hashes; missing metadata stays unknown.
+The user additionally approved documented design approaches without evidence that the
+other developer reported the same problem. Cases distinguish `documented_change` from
+`documented_approach`, and their evidence basis is `reported_problem`, `design_goal` or
+`documented_approach`. Cite every asserted problem, goal, change and approach using its
+matching evidence role. Problem/goal remain absent when not documented; standing approaches
+cannot claim an intervention or before/after values. A single substantive approach citation
+can suffice without fabricated additional roles. This explicit scope extension replaces the
+universal candidate-problem requirement; attribution, semantic relevance and unknown-outcome
+rules remain. Cases explain fit and mismatches, and label application advice as a hypothesis
+with a proposed measurement.
+Cases declare `mechanic_fit=central_mechanic|abstract_only|unclear`; only a source-supported
+central-mechanic fit can be displayed as a verified comparison case. This is a model judgment, not a mechanical proof.
+Human evaluation separately checks central-mechanic and player-action/context fit.
+Shared-mechanism mapping and inferred design trade-offs are labelled model interpretation.
+A claimed developer rationale requires its own supporting citation; otherwise it stays unknown.
+Results pin inputs, sources, versions, model usage, coverage and consumed budgets.
+External evidence never enters `run.json`, local review membership or review counts.
+
+**Proposal-first product amendment (owner, 2026-10-24):** every successfully identified
+eligible issue should have a proposed solution drawing from a named game. Direct mechanic
+similarity is preferred, not required for a design proposal. Generate a separate
+`GameInspiredProposal` alongside automatic issue extraction and save it before search;
+search failure or absent verified cases must not remove that proposal. It contains the
+named inspiration, direct/broader relation, proposed change, rationale, tradeoffs, experiment
+and measurement. Model-knowledge inspiration is explicitly unverified, with unknown outcomes;
+it cannot claim developer-source attribution, verified facts or proven resolution. Preferred
+verified cases may supply the displayed proposal when available. This amendment changes the
+product abstention behavior, not the verified-case contract or historical evaluation scores.
+For existing saved eligible profiles, allow a separately cached proposal-only job with one
+model request within 60 seconds, no search or re-extraction. Bind and recheck its exact
+profile/member evidence; retain the original job and provenance unchanged. Proposal failures
+remain failures and never fabricate success. Reads stay model-free; terminal proposal-only
+jobs do not automatically retry. Automatic proposals share the existing extraction caps;
+proposal/version cache identity is independent of manual and frozen-evaluation identities.
+
 ### 2.5 Pipeline stages (S1–S10)
 
 **S1 Ingest and dedupe**
@@ -651,7 +729,27 @@ Verdicts use S8's counts. A fragment is a real, attributed span. A stitched note
 **meaning** is not verified, and the UI says so on every note. `verify/` still imports no
 model or provider code.
 
+**S8.2 Comparison verification** (PLAN-025). A separate pure, model-free verifier checks
+source identity, app/scope, immutable snapshot hashes, permitted evidence roles, exact
+span boundaries and quotation using S8's normalization helper. It does not require three
+citations for one change or relax local membership rules. Failed evidence is withheld with
+its reason. Attribution (`passed|failed`) is separate from model-assessed semantic support
+(`supported|uncertain|unsupported`). A displayed case requires source-supported fit to the
+same concrete central mechanic and a comparable player decision or failure pressure.
+Prefer comparable genre/play loops where those affect the mechanism. Generic abstractions
+such as economy balance or option diversity do not qualify; a different genre needs the
+same concrete mechanic and compatible constraints. Abstain when no close example is
+supported rather than stretching an available source. Evidence may be a documented change
+or standing approach, with reported problem, stated design goal and documented rule kept
+distinct through matching citation roles and absent unsupported fields. A developer
+acknowledgment can establish the reported problem, but is not required for a properly
+labelled approach or goal. Outcome defaults to
+`unknown`; only explicit subsequent outcome evidence already in the fetched material
+permits `developer_reported`, with a citation and limitations. “Fixed” wording alone
+never establishes success. No resolved/verified-solution badge or causal claim is permitted.
+
 **S9 Trust breakdown (hand-set, labelled as such)**
+
 
 Same six dimensions as EGKS `TrustBreakdown`; formulas are explicit and served in `run.json`
 `meta.trust_formulas`. Since the 2026-10-24 UI redesign the React UI does not display trust
@@ -737,6 +835,24 @@ total "heuristic trust (hand-set weights)".
     published. `--workers 1` and limits of at most 200 reviews use the original path.
     The date bounds, locale, author hashing and strict/explicit-partial policy are retained.
 
+- **Steam comparisons** (PLAN-025). Hub-only `POST /comparisons` supports manual extraction,
+  which stops at `needs_selection`, and automatic Compare requests for each theme in the current dataset feed. Automatic requests extract grounded complaints, save a deterministic eligible
+  profile selection, and continue to discovery without another confirmation click. No eligible
+  complaint means no search, with an explanation and optional manual refinement. Automatic
+  selection provenance remains distinct from human confirmation. A read-only context route exposes the current
+  fingerprint. `GET /comparisons/{id}` reads persisted state/results and `DELETE` cancels.
+  Preserve Host/Origin/body guards; single-dataset mode reports unavailable. Use one
+  dedicated bounded worker, independent of dataset builds, with atomic persisted status,
+  input snapshots, stale detection, restart-to-interrupted and no automatic resumption.
+  States are running, needs_selection, completed, failed, cancelled and interrupted.
+  Distinguish insufficient detail, no match, partial coverage, offline miss and provider
+  failure. Cancellation/deadlines prevent late publication. Idempotent completed replay
+  pins the confirmed input, dataset, model/prompt/extractor/settings and source manifest;
+  explicit refresh bypasses reuse. Offline viewing/replay makes zero external calls.
+  Steam topic/theme details offer selection, refinement, cancellable progress, quoted
+  source evidence, unknown outcomes, fit/mismatches and a local test hypothesis. Cached,
+  stale and incomplete states remain visible, with keyboard and narrow-screen support.
+
 ### 2.6 Evaluation pass bars (E1–E9)
 
 Results are recorded in `docs/records/` with the date and the commit hash.
@@ -812,6 +928,7 @@ src/unwrapathon/
   temporal/    # bucketing, gated state, emerging score, synthetic trainer
   label/       # Anthropic client, prompt, structured schema, batching
   verify/      # the verifier (pure functions) + failure reasons
+  comparison/  # isolated Steam comparisons, retrieval, snapshots and bounded jobs
   report/      # trust breakdown, run.json writer, FastAPI app
 tests/         # unit tests per module; adversarial verifier set; synthetic topics
 scripts/       # pull_reviews.py, pull_steam.py / pull_reddit.py (optional), run_pipeline.py, train_gate.py
@@ -821,10 +938,47 @@ web/           # React app (added at the event)
 
 ### 3.4 Operational constraints
 
-- The demo runs offline from cached data on one laptop CPU; the API never calls a model at
-  request time except `/ask`.
+- The demo runs offline from cached data on one laptop CPU. Read endpoints never call a
+  model; explicit `/ask`, `/ransom`, builds and comparison jobs may use their bounded
+  model paths. Comparison offline misses fail explicitly.
 - Secrets live in `.env` (gitignored); `.env.example` holds placeholders only.
 - Raw usernames are never stored (salted `author_hash` only).
+- PLAN-025 discovery uses OpenAI Responses `web_search`, explicitly approved as a paid
+  replacement for SearXNG. One search-model request is capped at three built-in tool actions;
+  only actual tool source URLs are leads, never generated prose evidence. Preserve raw
+  responses, visible tool/query/source metadata, usage and hashes. Retrieve the identified
+  canonical developer note through Steam's full-content news API (at most one date-targeted
+  lookup per candidate app), otherwise local Crawl4AI deterministic extraction. Never
+  replace a missing old note with unrelated recent posts. Validate same-app developer
+  origin; external press is only a lead. Preserve raw responses and extracted snapshots
+  under `data/cache/comparison/`, and jobs/results under
+  `data/processed/<dataset>/comparisons/<request-id>/`.
+- Discovery bounds: three built-in search-tool actions in one search-model request, ten
+  retained leads per search action, five candidate games, eight document targets and 24
+  application-side source operations including retries within 180 seconds. Provider-internal
+  query/page counts are not fully observable. Track search calls separately from fetches.
+  Discovery permits three model requests: search, assessment, optional assessment repair on
+  the same eight documents/60,000 characters. Extraction keeps 60 seconds/two attempts.
+  Disable SDK transport retries. Use the existing OpenAI key/configured model; record model
+  and search usage without secrets. Provider/search settings enter cache and acquisition
+  identity; preserve historical SearXNG evidence without silently upgrading it.
+- Automatic Compare composes those existing stages: at most two extraction and three
+  discovery model requests, with 60 seconds for extraction and 180 seconds for discovery,
+  within a 240-second overall deadline. Preserve stage and total usage. Workflow/selection
+  policy enters cache identity. Each theme is attempted once per current input/policy; cache hits are reused. The feed
+  processes a finite list sequentially, stops submitting when left or stopped, exposes progress
+  and failures, and never expands into other datasets. Re-render/remount must not duplicate paid work;
+  failed, cancelled or interrupted runs do not automatically retry or resume.
+- Use one lazy browser, one page at a time, close owned resources on shutdown/interruption,
+  bound request counts/time/size, block unnecessary media and reject private/local
+  source destinations, redirects and browser subrequests. No local search service remains.
+  Missing runtime is a setup error, never an automatic installation.
+  Source text is untrusted data. No paid hosting/proxies, autonomous traversal, alternative
+  provider, comparison embeddings, historical reviews or outcome-search stage is included.
+- Acceptance is PLAN-025 C1–C7 with its minimum-sufficient testing policy: frozen 12-case
+  development and separate 20-problem evaluation sets, human evidence review, one live
+  non-seeded discovery and exact offline replay, plus desktop/mobile interaction checks.
+  Cached fixtures do not establish live discovery or held-out semantic quality.
 
 ### 3.5 Read-only reference repository (UT-DOM)
 
@@ -989,3 +1143,11 @@ labelled hand-set so judges cannot mistake it for a learned score.
 | 2026-10-23 | PLAN-018 completed and archived: `scripts/hub.py` and the React build page build and open any Steam game or Google Play app; the H7 live build of Hollow Knight: Silksong used 140 of 400 Gemini answers. No E-number (a feature, not a quality claim). | Claude |
 | 2026-10-24 | S5.3, S5.4, S7 and S10 amended (PLAN-020, approved by Leifeng Chen; for Hao Guo's review): OpenAI `gpt-6-luna` default provider with Gemini when no key is set; bounded concurrency (32) with a shared purity client and pacer; re-ask 0% by default; a model-free 10-topic cap with "Other topics"; batched embedding of new texts; hub builds pull the newest 30 days first and extend while there are fewer than 5 topics, in a warm in-process worker that rehearses the note card beside Unwrapped. | Claude |
 | 2026-10-24 | §1.1, S9 and S10 amended for the "Unwrapped" UI redesign, made at the session user's request and not yet reviewed by the owner: the React UI removes (not hides) the trust breakdown, model confidence, verifier explanations, Unwrapped card computations, the answer-source labels and the footer with its model metadata, and shows a withheld card's state as one plain line (the withholding reason stays in `unwrapped.json`). S8's badge rules, failure codes, the ransom-note disclaimer and every endpoint are unchanged. Record: [`docs/records/2026-10-24-frontend-unwrapped-redesign.md`](../../docs/records/2026-10-24-frontend-unwrapped-redesign.md). | Claude |
+| 2026-10-24 | PLAN-022 approved comparison extension synchronized: separate external evidence and verifier, confirmed Steam problems, bounded SearXNG/Steam/local Crawl4AI collection, OpenAI assessment, isolated jobs and network-free replay; C1–C7 acceptance remains pending execution. | Codex |
+| 2026-10-24 | User clarified PLAN-022's target as higher-level gameplay mechanics and balancing systems. Added independent design eligibility, reported behavior, interpreted mechanism/tradeoffs, cited or unknown developer rationale, and an explicit context-labelled refinement/recheck. Technical defects cannot search; old scope artifacts remain historical. The bug-focused evaluation stopped after extraction and corrected-scope acceptance remains open. | Codex |
+| 2026-10-24 | User approved including documented design approaches even without an acknowledged matching problem. Cases now distinguish change/approach and reported problem/design goal/documented rule, with matching citation roles and absent unsupported fields. Numeric C2–C4 thresholds, live retrieval, technical exclusion and human review remain required. | Codex |
+
+| 2026-10-24 | User clarified direct central-mechanic and player-action/context fit. Prefer comparable play loops, reject generic balancing analogies, preserve documented approaches and separate evidence bases, and withhold abstract or unclear fits. Earlier unapproved evaluation packet is superseded. | Codex |
+
+| 2026-10-24 | With owner approval, renumbered the Steam-comparison plan from this branch's PLAN-022 to PLAN-025 after main introduced a distinct PLAN-022 drift plan. Historical comparison receipts retain their original identifiers; no scope or acceptance change. | Codex |
+| 2026-10-24 | Owner approved outright replacement of SearXNG with metered OpenAI Responses web search using the existing account/model. One search request with at most three built-in actions precedes independent Steam/Crawl4AI capture; discovery permits search, assessment and one repair. Preserve actual tool-source provenance, usage, historical freezes, human confirmation and all quality thresholds. | Codex |

@@ -74,15 +74,22 @@ class Hub:
                                environment=build_environment, warm_worker=warm_worker,
                                worker_command=worker_command)
         self.search = StoreSearch(self.root, offline=offline)
+        from unwrapathon.comparison.jobs import ComparisonJobs
+        from unwrapathon.comparison.routes import comparison_router
+
+        self.comparisons = ComparisonJobs(self.root, self.settings, offline=offline,
+                                         directory=self._directory, building=self.jobs.busy)
 
         @asynccontextmanager
         async def lifespan(app):
             yield
+            await run_in_threadpool(self.comparisons.close)
             await run_in_threadpool(self.jobs.close)
 
         self.api = FastAPI(title="Attributable Theme Tracker Hub", lifespan=lifespan)
         self.state = self.api.state
         self.state.hub = self
+        self.api.include_router(comparison_router(self.comparisons))
 
         @self.api.get("/hub")
         def hub_info():
@@ -268,7 +275,7 @@ class Hub:
         path = scope["path"]
         if not path.startswith("/"):
             return await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
-        if path.split("/", 2)[1] in {"hub", "datasets", "builds", "search"}:
+        if path.split("/", 2)[1] in {"hub", "datasets", "builds", "search", "comparisons"}:
             return await self.api(scope, receive, send)
         try:
             prefix = ""

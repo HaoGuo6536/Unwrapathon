@@ -95,32 +95,41 @@ it('empty hub can reach the Add page without any dataset reads', async () => {
   await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes'))).toBe(false)
 })
-it('every tab always shows, and the picker only on Overview, Unwrapped and Topics', async () => {
+it('every tab always shows, and the picker belongs to dataset tabs including Compare', async () => {
   const tabs = () => within(screen.getByRole('navigation', { name: 'Main navigation' })).getAllByRole('link').map((link) => link.textContent)
   history.replaceState(null, '', '/?dataset=unknown#/topics')
   const view = render(<Shell />)
   await screen.findByText('Unknown dataset: unknown. Choose a dataset above.')
-  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
+  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics', 'Compare'])
   expect(screen.getByRole('combobox', { name: 'Dataset' })).toBeTruthy()
   // Home is the Build page: no hash lands there, and the brand links back to it.
   view.unmount(); history.replaceState(null, '', '/')
   render(<Shell />)
   await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(screen.getByRole('link', { name: 'Unspooled' }).getAttribute('href')).toBe('#/build')
-  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
+  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics', 'Compare'])
   expect(screen.getByRole('link', { name: 'Add a game or app' }).getAttribute('aria-current')).toBe('page')
   expect(screen.queryByRole('combobox', { name: 'Dataset' })).toBeNull()
   window.location.hash = '/topics'
   expect(await screen.findByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
+  window.location.hash = '/compare'
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Compare', exact: true }).getAttribute('aria-current')).toBe('page'))
+  expect(screen.getByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
 })
-it('picker labels title, source and count, and switching opens the dataset Overview with full navigation', () => {
+it('picker labels source and title, defaults to Overview and preserves an explicit Compare route', () => {
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<DatasetPicker datasets={datasets} selected="steam_20" />)
   expect(screen.getByRole('option', { name: 'Steam: Ten' })).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'steam_10' } })
-  expect(open).toHaveBeenCalledWith('steam_10')
+  expect(open).toHaveBeenLastCalledWith('steam_10', undefined)
   const url = new URL(hub.datasetUrl('steam_10'))
   expect(url.search).toBe('?dataset=steam_10'); expect(url.hash).toBe('#/overview')
+  history.replaceState(null, '', '/#/compare')
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: 'steam_10' } })
+  expect(open).toHaveBeenLastCalledWith('steam_10', '#/compare')
+  const compareUrl = new URL(hub.datasetUrl('steam_10', '#/compare'))
+  expect(compareUrl.search).toBe('?dataset=steam_10'); expect(compareUrl.hash).toBe('#/compare')
 })
 it('dataset cache boundary cannot reuse records across dataset configurations', async () => {
   fetchMock.mockImplementation(async (url) => json({ record_id: 'shared', content_raw: String(url) }))

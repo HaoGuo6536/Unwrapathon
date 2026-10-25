@@ -154,6 +154,16 @@ cluster floor. An output folder missing `dataset.json` is an incomplete earlier 
 command refuses it and explains that `data/processed/<name>` is regenerable and may be deleted
 manually. The command never deletes these files or folders for you.
 
+## Gameplay comparisons
+
+Open **Compare** for the Steam game selected in the header. It identifies clear gameplay
+complaints, proposes a game-inspired change to test, and uses metered OpenAI web search to
+seek developer sources. Direct mechanic matches are preferred; broader inspirations remain
+labelled as unverified. Steam/local Crawl4AI captures original source material for publisher
+and quotation checks. Saved issues can receive a proposal without repeating their searches.
+The existing OpenAI key is used; no local search service is required. See the
+[operator guide](docs/steam-comparisons.md) for limits, saved evidence and evaluation status.
+
 ## Layout
 
 | Path | What it is |
