@@ -292,13 +292,20 @@ def test_rejected_and_skipped_child_final_labels_not_in_pool(tmp_path):
     ("Please call +1 (805) 555-1234 about this terrible experience.", "https://example.org/review"),
     ("My details are at https://example.org/private about this failure.", "https://example.org/review"),
     ("Tell @myhandle why this experience is broken and unpleasant.", "https://example.org/review"),
-    ("This experience is broken and unpleasant for regular players.", "https://steamcommunity.com/profiles/123/recommended/1"),
-    ("This experience is broken and unpleasant for regular players.", "https://steamcommunity.com/id/person/recommended/1"),
 ])
 def test_c5_c6_privacy_patterns(tmp_path, text, uri):
     _, records, _ = make_dataset(tmp_path)
     r = records[0].model_copy(update={"content_raw": text, "source_uri": uri})
     assert private_review(r)
+
+
+@pytest.mark.parametrize("uri", ["https://steamcommunity.com/profiles/123/recommended/1/",
+                                 "https://steamcommunity.com/id/person/recommended/1"])
+def test_steam_profile_links_are_not_private(tmp_path, uri):
+    # Every Steam review links to its reviewer's profile, so the link alone must not hide it.
+    _, records, _ = make_dataset(tmp_path)
+    text = "This experience is broken and unpleasant for regular players."
+    assert not private_review(records[0].model_copy(update={"content_raw": text, "source_uri": uri}))
 
 
 def test_c6_steam_playtime_and_partial_single_quote(tmp_path):
