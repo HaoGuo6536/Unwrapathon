@@ -37,7 +37,9 @@
 
 /* Base */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--navy-3) var(--navy); background: var(--navy); overflow-x: clip; }
+/* Keep the viewport width consistent across routes while retaining page scrolling. */
+html { -webkit-text-size-adjust: 100%; scrollbar-width: none; scrollbar-color: var(--navy-3) var(--navy); background: var(--navy); overflow-x: clip; }
+html::-webkit-scrollbar { display: none; width: 0; height: 0; }
 body {
   margin: 0; font-family: var(--font-body); font-size: 1rem; line-height: 1.6; font-weight: 450;
   color: var(--fg); background: var(--ground); font-synthesis: none; text-rendering: optimizeLegibility;
@@ -96,9 +98,11 @@ fieldset { min-width: 0; }
 /* Shell */
 .app-shell { max-width: 1280px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px); }
 .app-shell-overview { max-width: none; padding-inline: clamp(16px, 2vw, 24px); }
+/* The Overview panels stay wide; its header shares the other pages' content edges. */
+.app-shell-overview > .site-header { margin-inline: calc(var(--bleed) - clamp(16px, 2vw, 24px)); }
 .skip-link { position: absolute; top: -100px; left: 16px; padding: 10px 16px; background: var(--cream); color: var(--navy); font-family: var(--font-ui); font-weight: 600; z-index: 10; }
 .skip-link:focus { top: 8px; }
-.site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
+.site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-height: 72px; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
 .site-header::before, .site-header::after { content: ''; position: absolute; bottom: -2px; width: max(0px, (100vw - 100%) / 2); height: 2px; background: var(--rule); pointer-events: none; }
 .site-header::before { right: 100%; }
 .site-header::after { left: 100%; }
@@ -220,9 +224,82 @@ blockquote::after { content: '”'; }
 .raw-text { white-space: pre-wrap; color: var(--fg); }
 .chip { display: inline-flex; align-items: center; padding: 3px 8px; border: 2px solid currentColor; font-family: var(--font-ui); font-weight: 600; font-size: .8125rem; text-transform: uppercase; letter-spacing: .08em; }
 
-/* Topics: member themes open under their topic */
-.topic-card { min-width: 0; }
-.topic-card > .insight-card { padding-bottom: 12px; }
+/* Topics: the page pages downwards one topic per screen, like the Unwrapped deck turned on
+   its side, with the deck's yarn unrolling down a rail on the left. Each topic's parts are
+   boxed: a panel behind the title and summary, the review count beside it, and chart panels
+   (topic-charts.css) that stretch to fill the rest of the screen. Quotes live on the topic's
+   evidence page. Anything taller than the screen (open member themes) scrolls inside its
+   page before the next gesture moves on. */
+html.topics-view, html.topics-view body { height: 100%; overflow: hidden; }
+.topics-view .app-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; }
+.topics-view .site-header { flex: none; }
+.topics-view main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding-top: clamp(12px, 2dvh, 24px); }
+.topics-view main > .page { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.topics-view .page-title { font-size: clamp(2rem, 1.4rem + 2vw, 3.25rem); margin-bottom: clamp(8px, 1.5dvh, 16px); }
+.topics-deck { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: clamp(12px, 2vw, 28px); }
+.topics-rail { position: relative; min-height: 0; overflow: hidden; }
+/* Turned a quarter clockwise about its corner: the deck's line runs down the rail's right edge. */
+.topics-rail-turn { position: absolute; top: 0; left: 100%; transform: rotate(90deg); transform-origin: 0 0; }
+.topics-track { min-height: 0; overflow-y: auto; scroll-snap-type: y mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+.topics-track::-webkit-scrollbar { display: none; }
+.topics-track:focus-visible { outline-offset: -3px; }
+.topic-slide { height: 100%; overflow-y: auto; scroll-snap-align: start; scroll-snap-stop: always; overscroll-behavior: contain; scrollbar-width: thin; }
+.topic-slide > .topic-card { height: 100%; padding-block: 4px 24px; }
+/* Exactly the page's height, so the chart row (or the summaries in its place) shares what is
+   left instead of growing; open member themes overflow below and the page scrolls. */
+.topic-slide > .topic-card > .insight-card { flex: 1 1 0; min-height: 0; grid-template-rows: auto auto auto minmax(0, 1fr) auto auto; }
+.topic-card { display: flex; flex-direction: column; min-width: 0; padding-block: clamp(24px, 3vw, 40px); }
+.topic-card > .insight-card {
+  flex: 1 0 auto; grid-template-areas: 'heading aside' 'summary aside' 'note aside' 'charts charts' 'evidence evidence' 'bottom bottom';
+  grid-template-rows: auto auto auto auto auto auto; align-content: start; padding: 20px 0; column-gap: 16px;
+}
+.topic-card > .insight-card::before { content: ''; grid-row: 1 / 4; grid-column: 1; margin: -20px 0; border-radius: var(--radius); background: var(--panel); }
+.topic-card > .insight-card > :is(.card-heading, .summary, .card-note) { padding-inline: 20px; }
+.topic-card > .insight-card > .card-aside { align-self: stretch; margin: -20px 0; padding: 20px; border-radius: var(--radius); background: var(--panel); }
+.topic-card > .insight-card > :is(.summary, .card-note) { padding-bottom: 4px; }
+.topic-card > .insight-card > .topic-charts { grid-area: charts; }
+/* Short windows (laptops) tighten the type and spacing so a topic still fits its page. */
+@media (max-height: 820px) {
+  .topics-view main { padding-top: 8px; }
+  .topics-view .page-title { font-size: clamp(1.75rem, 1.2rem + 1.4vw, 2.5rem); margin-bottom: 8px; }
+  .topic-slide > .topic-card { padding-bottom: 12px; }
+  .topic-slide .card-heading h2 { font-size: clamp(1.5rem, 1rem + 1.4vw, 2.125rem); }
+  .topic-slide .summary { margin-top: 8px; font-size: .9375rem; line-height: 1.5; }
+  .topic-slide .stat strong { font-size: clamp(2.25rem, 1.8rem + 1.4vw, 3rem); }
+  .topic-slide .topic-charts { margin-top: 28px; }
+  .topic-slide .tc-panel { padding: 12px 14px; }
+  .topic-slide .tc-head { margin-bottom: 8px; }
+  .topic-slide .tc-foot { padding-top: 8px; }
+  .summaries-open { min-height: 44px; padding-block: 8px; }
+}
+/* The count box: the number at the top, the review-summaries button across its foot. */
+.topic-card > .insight-card > .card-aside { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
+.summaries-open { margin-top: auto; min-height: 52px; padding: 12px 18px; gap: 10px; border-color: var(--signal-fill); background: var(--signal-fill); color: var(--on-signal); font-size: 1.0625rem; letter-spacing: .04em; }
+.summaries-open:hover:not(:disabled) { border-color: var(--fg); background: var(--fg); color: var(--ground); }
+/* The review-summaries popup: a modal over the topic page. Its quotes sit in equal columns
+   (one, two, two by two, else three across); a long quote scrolls inside its own box. No blur
+   on the backdrop (performance brief). */
+.summaries-dialog { width: min(1120px, calc(100vw - 32px)); max-width: none; max-height: min(840px, calc(100dvh - 48px)); padding: 0; border: 2px solid var(--rule); border-radius: var(--radius); background: var(--ground); color: var(--fg); overflow: hidden; }
+.summaries-dialog[open] { display: flex; flex-direction: column; }
+.summaries-dialog::backdrop { background: rgb(15 16 30 / .78); }
+.summaries-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px 16px; border-bottom: 2px solid var(--rule); }
+.summaries-kicker { font-family: var(--font-ui); font-size: .8125rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--signal); }
+.summaries-head h2 { margin-top: 4px; font-family: var(--font-display); font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem); font-weight: 700; line-height: 1.05; text-wrap: balance; }
+.summaries-dialog .topic-quotes { flex: 1 1 auto; min-height: 0; padding: 20px 24px 24px; overflow-y: auto; overscroll-behavior: contain; }
+.topic-quotes > .evidence { margin: 0; }
+.topic-quotes .quotes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.topic-quotes .quotes:has(> li:only-child) { grid-template-columns: minmax(0, 1fr); }
+.topic-quotes .quotes:has(> li:nth-child(2):last-child), .topic-quotes .quotes:has(> li:nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.topic-quotes .quote { display: flex; flex-direction: column; max-height: 420px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.topic-quotes .quote blockquote { font-size: 1.125rem; line-height: 1.5; overflow-wrap: anywhere; }
+.topic-quotes .quote { overflow-x: hidden; }
+.topic-quotes .quote-actions { margin-top: auto; padding-top: 8px; }
+.topic-card > .insight-card > .evidence { margin-top: 16px; }
+.topic-card .quotes { gap: 16px; }
+.topic-card .quote { padding: 16px 18px; border: 2px solid var(--rule); border-radius: var(--radius); background: var(--panel); }
+.topic-card .quote-failed { border-style: dashed; border-color: var(--danger); }
+.topic-card .quote blockquote { margin-top: 4px; }
+.topic-card .quote .record-panel { background: var(--navy-deep); }
 .member-disclosure { padding-bottom: clamp(20px, 3vw, 32px); }
 .member-disclosure > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; font-family: var(--font-ui); font-weight: 700; font-size: 1.0625rem; letter-spacing: .1em; text-transform: uppercase; color: var(--signal); }
 .member-disclosure > summary::-webkit-details-marker { display: none; }
@@ -301,7 +378,7 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .unwrapped-deck:focus-visible { outline-offset: -3px; }
 .deck-progress { flex: none; padding: 10px var(--bleed) 4px; }
 .deck-window { margin: 0 0 2px; font-family: var(--font-ui); font-size: clamp(1rem, .85rem + .5vw, 1.25rem); font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-2); }
-.deck-days { color: var(--signal); }
+.deck-days { margin-left: .5em; color: var(--signal); }
 .deck-track { flex: 1 1 auto; min-height: 0; display: flex; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .deck-track::-webkit-scrollbar { display: none; }
 /* Positioned, so screen-reader-only text inside an off-screen page stays inside the track */
@@ -451,11 +528,13 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .build-page input:not([type='radio'], [type='checkbox']) { background: var(--navy-2); border-color: var(--navy-2); }
 .build-page input:not([type='radio'], [type='checkbox']):hover { border-color: var(--navy-3); }
 .build-page input:not([type='radio'], [type='checkbox']):focus { border-color: var(--fg-2); }
+.build-page .build-search input:focus { border-color: var(--navy-2); outline: none; }
 .yarn-hero { position: sticky; top: 24px; height: min(80vh, 780px); min-height: 420px; }
 .yarn-hero > canvas { display: block; width: 100%; height: 100%; }
 @media (max-width: 960px) { .build-page { grid-template-columns: minmax(0, 1fr); } .yarn-hero { display: none; } }
-.source-tabs { display: flex; margin-bottom: 20px; }
-.source-tabs [aria-selected='true'] { background: var(--fg); border-color: var(--fg); color: var(--ground); }
+.source-tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+/* The picked option is lit (cream), the rest stay dark; the Topics charts' unit pickers share it. */
+.source-tabs :is([aria-selected='true'], [aria-checked='true']) { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .build-search > label { display: block; margin-bottom: 8px; font-family: var(--font-ui); font-weight: 600; }
 .build-search .ask-controls button[aria-busy='true'] { color: var(--fg-3); }
 .build-hint { margin-top: 8px; font-size: .9375rem; }
@@ -531,13 +610,19 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   .site-header { gap: 0 16px; }
   .brand { min-height: 60px; font-size: 1.125rem; }
   .site-nav { order: 2; flex-basis: 100%; align-self: auto; margin: 0 -10px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
-  .site-nav a { min-height: 48px; padding: 0 10px; font-size: 1rem; }
+  .site-nav a { flex: none; min-height: 48px; padding: 0 10px; font-size: 1rem; white-space: nowrap; }
   .dataset-picker { order: 3; margin-left: 0; flex-basis: 100%; padding: 12px 0; border-top: 2px solid var(--rule); }
   .dataset-picker label { flex-basis: 100%; }
   .dataset-picker select { flex: 1 1 200px; width: auto; }
   .dataset { margin-left: auto; }
   .insight-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'heading' 'summary' 'note' 'aside' 'evidence' 'bottom'; grid-template-rows: none; }
   .card-aside { margin-top: 20px; }
+  .topics-deck { grid-template-columns: minmax(0, 1fr); }
+  .topics-rail { display: none; }
+  .topic-card > .insight-card { grid-template-areas: 'heading' 'summary' 'note' 'aside' 'charts' 'evidence' 'bottom'; grid-template-rows: none; }
+  .topic-card > .insight-card > .card-aside { margin: 40px 0 0; }
+  .topic-quotes .quotes, .topic-quotes .quotes:is(:has(> li:nth-child(2):last-child), :has(> li:nth-child(4):last-child)) { grid-template-columns: minmax(0, 1fr); }
+  .summaries-head, .summaries-dialog .topic-quotes { padding-inline: 16px; }
   .unwrapped-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'badge' 'title' 'lede' 'visual' 'quotes' 'foot'; grid-template-rows: auto auto auto auto minmax(0, 1fr) auto; align-content: start; --column: 100cqi; }
   .unwrapped-card:not(:has(.visual-stage)) { grid-template-areas: 'badge' 'title' 'lede' 'quotes' 'foot'; grid-template-rows: auto auto auto minmax(0, 1fr) auto; }
   /* Keep the visual compact so the original review has its own usable scroll area. */
