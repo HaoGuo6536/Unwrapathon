@@ -106,9 +106,9 @@
   .app-shell-overview > .site-header { flex: none; }
   .app-shell-overview > main { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-top: var(--ov-gap); }
   .overview-page { display: flex; flex-direction: column; flex: 1; padding-bottom: var(--ov-gap); }
-  .overview-grid { flex: 1; gap: var(--ov-gap); align-items: stretch; }
-  .ov-column { gap: var(--ov-gap); grid-template-rows: auto auto auto; }
-  .overview-grid:has(.ov-reviews.is-expanded) { flex: none; align-items: start; }
+  /* Review expansion changes only its own panel; columns never stretch each other's rows. */
+  .overview-grid { flex: 1; gap: var(--ov-gap); align-items: start; }
+  .ov-column { gap: var(--ov-gap); grid-template-rows: auto auto auto; align-content: start; }
   .ov-panel { padding: var(--ov-space); }
   .ov-panel-heading { margin-bottom: clamp(10px, 1.4dvh, 16px); }
   .ov-product { grid-template-columns: clamp(120px, 16dvh, 168px) minmax(0, 1fr); gap: var(--ov-gap); }

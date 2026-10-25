@@ -6,7 +6,7 @@ const LAST_DATASET = 'unwrapathon.dataset'
 export function rememberDataset(slug: string) {
   try { localStorage.setItem(LAST_DATASET, slug) } catch { /* Storage may be blocked. The URL still works. */ }
 }
-export function datasetUrl(slug: string, hash = '#/unwrapped'): string {
+export function datasetUrl(slug: string, hash = '#/overview'): string {
   const url = new URL(window.location.href)
   url.searchParams.set('dataset', slug)
   url.hash = hash
