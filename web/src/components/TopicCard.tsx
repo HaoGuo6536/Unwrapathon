@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { getTheme } from '../api/client'
+import { topicTone } from '../api/share'
 import type { RunMeta, Theme, Topic } from '../api/types'
 import { useResource } from '../hooks/useResource'
 import { Icon } from './Icon'
@@ -7,6 +8,17 @@ import { InsightCard } from './InsightCard'
 import { TopicCharts } from './TopicCharts'
 import { LoadState } from './LoadState'
 import { QuoteList } from './QuoteList'
+
+const share = (value: number, total: number) => `${Math.round(value / total * 100)}%`
+// One line under the review count, in the topic's tone colour: the share of rated reviews
+// behind a red or green topic, or both shares for a mixed (grey) one. Screen readers also
+// hear which way a red or green share points, since the colour alone carries it on screen.
+function ToneNote({ counts }: { counts: NonNullable<Topic['sentiment']> }) {
+  const { tone, share: majority, rated } = topicTone(counts)
+  return <p className={`topic-tone tone-${tone}`}>{!rated ? 'No star ratings'
+    : tone === 'mixed' ? `${share(counts.positive, rated)} positive, ${share(counts.negative, rated)} negative`
+      : <>{Math.round(majority * 100)}% of rated reviews<span className="sr-only"> are {tone === 'bad' ? 'negative' : 'positive'}</span></>}</p>
+}
 
 function Members({ topic, themes, meta }: { topic: Topic; themes: Theme[]; meta: RunMeta | null }) {
   const load = useCallback((signal: AbortSignal) => Promise.all(topic.theme_ids.map((id) => {
@@ -56,9 +68,12 @@ export function TopicCard({ topic, themes, meta, paged = false }: { topic: Topic
   }, [summaries])
   const daily = !!topic.state?.n?.length
   const citations = (topic.label?.citations.length ?? 0) + (topic.verification?.failures.length ?? 0)
-  const control = paged && citations > 0 ? <button ref={opener} type="button" className="summaries-open" aria-haspopup="dialog" aria-expanded={summaries} onClick={() => setSummaries(true)}>
-    <Icon name="quote" size={20} />Show review summaries
-  </button> : undefined
+  const control = paged ? <>
+    {topic.sentiment && <ToneNote counts={topic.sentiment} />}
+    {citations > 0 && <button ref={opener} type="button" className="summaries-open" aria-haspopup="dialog" aria-expanded={summaries} onClick={() => setSummaries(true)}>
+      <Icon name="quote" size={20} />Show review summaries
+    </button>}
+  </> : undefined
   return <section className="topic-card">
     <InsightCard insight={topic} meta={meta} kind="Topic" quotes={!paged} charts={daily ? <TopicCharts topic={topic} /> : undefined} control={control} />
     {summaries && <ReviewSummaries topic={topic} onClose={closeSummaries} />}
