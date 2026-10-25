@@ -21,7 +21,7 @@ try {
   await page.goto(base)
   await page.locator('.dataset strong').filter({ hasText: 'fixture' }).waitFor()
   assert.equal(await page.locator('.dataset strong').textContent(), 'fixture')
-  await page.getByText('2 member themes · open cards', { exact: true }).waitFor()
+  await page.locator('.topic-card').first().waitFor()
   assert.equal(await page.getByText('No Unwrapped recap for this dataset, so here are its topics.', { exact: true }).count(), 1)
   assert.equal(new URL(page.url()).hash, '#/topics')
   console.log('PASS real fixture /unwrapped 404 opens Topics with an inline notice')

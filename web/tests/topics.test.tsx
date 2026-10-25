@@ -17,25 +17,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('served topic list', () => {
-  it('keeps server order, labels, singular/plural header counts and lazy members', async () => {
+  it('keeps server order and labels, with no member cards', () => {
     const topics = [...structuredClone(run.topics!)].reverse()
     const { container } = render(<TopicList topics={topics} themes={run.themes} meta={run.meta} />)
     expect([...container.querySelectorAll('.topic-card > article h2')].map((node) => node.textContent))
       .toEqual(topics.map((value) => value.label!.label))
-    // The member count is said once, on the disclosure that opens the members.
-    const summaries = container.querySelectorAll('.topic-card > .member-disclosure > summary')
-    expect(summaries[0].textContent).toBe('2 member themes · open cards')
-    // A one-theme topic is that theme, so it offers no member disclosure.
-    expect(summaries).toHaveLength(topics.filter((value) => value.theme_ids.length > 1).length)
-    expect(screen.queryByText(/1 member theme/)).toBeNull()
-    expect(container.querySelector('.topic-card > article .card-heading')?.textContent).not.toContain('member')
-    expect(container.querySelector('.topic-members')).toBeNull()
-    fireEvent.click(screen.getByText('2 member themes · open cards'))
-    const members = await screen.findByText('Member themes · server order')
-    const region = members.closest('.topic-members') as HTMLElement
-    await within(region).findByText('Verified downloads')
-    expect([...region.querySelectorAll('h2')].map((node) => node.textContent))
-      .toEqual(['Partial downloads', 'Verified downloads'])
+    // Member themes stay on the topic's evidence page, not the Topics deck.
+    expect(topics.some((value) => value.theme_ids.length > 1)).toBe(true)
+    expect(container.querySelector('.member-disclosure, .topic-members')).toBeNull()
+    expect(screen.queryByText(/member theme/)).toBeNull()
   })
   it('collapses topics set aside by the cap under Other topics (PLAN-020 D2)', () => {
     const topics = structuredClone(run.topics!)

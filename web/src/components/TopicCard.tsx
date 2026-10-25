@@ -54,7 +54,8 @@ function ReviewSummaries({ topic, onClose }: { topic: Topic; onClose: () => void
 
 // A topic of one theme offers no member disclosure, since that theme is the topic itself.
 // With daily counts it carries chart panels. `paged` (the Topics page, one topic per screen)
-// keeps the quotes off the page; "Show review summaries" opens them in a popup.
+// keeps the quotes and member cards off the page; "Show review summaries" opens the quotes
+// in a popup. The member cards stay on the topic's own evidence page.
 export function TopicCard({ topic, themes, meta, paged = false }: { topic: Topic; themes: Theme[]; meta: RunMeta | null; paged?: boolean }) {
   const [opened, setOpened] = useState(false)
   const [summaries, setSummaries] = useState(false)
@@ -77,7 +78,7 @@ export function TopicCard({ topic, themes, meta, paged = false }: { topic: Topic
   return <section className="topic-card">
     <InsightCard insight={topic} meta={meta} kind="Topic" quotes={!paged} charts={daily ? <TopicCharts topic={topic} /> : undefined} control={control} />
     {summaries && <ReviewSummaries topic={topic} onClose={closeSummaries} />}
-    {topic.theme_ids.length > 1 && <details className="member-disclosure" onToggle={(event) => { if (event.currentTarget.open) setOpened(true) }}>
+    {!paged && topic.theme_ids.length > 1 && <details className="member-disclosure" onToggle={(event) => { if (event.currentTarget.open) setOpened(true) }}>
       <summary><Icon name="chevron" />{topic.theme_ids.length} member themes · open cards</summary>
       {opened && <Members topic={topic} themes={themes} meta={meta} />}
     </details>}
