@@ -77,7 +77,7 @@ it('pages sideways by keys, the wheel and yarn checkpoints, ending on the Ask pa
   expect(ahead()).toBe('scaleX(1.0000)')
   // Off-screen pages are inert, so Tab never lands on a card you cannot see.
   expect(document.querySelectorAll('.deck-slide[inert]')).toHaveLength(2)
-  expect(screen.getAllByText(/Every fragment is a real review/)).toHaveLength(1)
+  expect(screen.queryByText(/Every fragment is a real review/)).toBeNull()
 })
 it('keeps review scrolling and paging keys inside the review, including its bottom edge', () => {
   render(<UnwrappedDeck data={deck()} meta={null} />)
@@ -227,12 +227,13 @@ it('formats UTC dates and cross-year windows without changing unrelated ISO toke
   expect(cardTitle(card, data.window)).toBe('From Oct 1 to Oct 20 and beyond')
   expect(shortLabel('A'.repeat(70))).toBe('A'.repeat(47) + '…')
 })
-it('C8 names its question with no stamp, model source label or topic list', () => {
+it('C8 gives its space to the review notes without question or disclaimer copy', () => {
   const data = deck(), card = data.cards[2]
   const { container } = render(<UnwrappedCard card={card} window={data.window} />)
   expect(container.querySelectorAll('.verdict')).toHaveLength(card.note!.verification.verdict === 'VERIFIED' ? 0 : 1)
   expect(container.querySelector('.ransom-note .related')).toBeNull()
-  expect(screen.getByText(card.note!.question)).toBeTruthy()
+  expect(screen.queryByText(card.note!.question)).toBeNull()
+  expect(container.querySelector('.ransom-note .note-disclaimer')).toBeNull()
   expect(screen.queryByText('Rehearsed answer')).toBeNull()
   expect(container.querySelector('.verification-note')).toBeNull()
 })
