@@ -3,8 +3,10 @@
 import csv
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 from typing import Any
 from urllib.parse import urlencode
 
@@ -26,6 +28,10 @@ _NEWEST = _IntSort(2)
 
 def _inner(token: Any) -> Any:
     return getattr(token, "token", token)
+
+
+class _RatingFeedError(RuntimeError):
+    """A filtered feed cannot establish complete, correctly partitioned coverage."""
 
 
 class GooglePlayAdapter:
@@ -143,6 +149,76 @@ class GooglePlayAdapter:
             else:
                 confirming_end = False
             self.sleep_fn(self.sleep_s)
+
+    def fetch_concurrent(self, app_id: str, since: float, lang: str = "en", country: str = "us",
+                         max_items: int | None = None, until: float | None = None,
+                         workers: int = 5) -> Iterator[RawItem]:
+        """Fetch independent 1–5-star feeds, then merge with one newest-first limit.
+
+        Pages within a feed still depend on the previous continuation token. Each
+        feed keeps up to the global limit, so no globally newest review is lost to
+        a rating quota. Nothing is yielded until all feeds succeed; otherwise the
+        original unfiltered fetch establishes coverage (including partial policy).
+        """
+        if not 1 <= workers <= 5:
+            raise ValueError("workers must be between 1 and 5")
+        if max_items is not None and max_items < 0:
+            raise ValueError("max_items must be non-negative")
+        if max_items == 0:
+            return
+        options = {"since": since, "lang": lang, "country": country,
+                   "max_items": max_items, "until": until}
+        if workers == 1 or (max_items is not None and max_items <= 200):
+            yield from self.fetch(app_id, **options)
+            return
+        reviews_fn = self.reviews_fn
+        if reviews_fn is None:
+            from google_play_scraper import reviews
+
+            reviews_fn = reviews
+        cancelled = Event()
+        logger = get_logger(__name__)
+
+        def fetch_rating(score: int) -> list[RawItem]:
+            def page(*args, **kwargs):
+                if cancelled.is_set():
+                    raise _RatingFeedError("another rating feed failed")
+                batch, token = reviews_fn(*args, **kwargs, filter_score_with=score)
+                if not batch:
+                    # An empty feed and a swallowed scraper error look identical.
+                    # Let the unfiltered path establish coverage instead of waiting
+                    # through every retry separately for an absent star rating.
+                    raise _RatingFeedError(f"{score}-star feed returned an empty page")
+                if any(row.get("score") not in (None, score) for row in batch):
+                    raise _RatingFeedError(f"{score}-star feed returned a different rating")
+                return batch, token
+
+            adapter = GooglePlayAdapter(self.salt, reviews_fn=page, sleep_s=self.sleep_s,
+                                        sleep_fn=self.sleep_fn, allow_partial=False)
+            try:
+                return list(adapter.fetch(app_id, **options))
+            except Exception:
+                cancelled.set()
+                raise
+
+        logger.info("fetching Google Play rating feeds with up to %d workers", workers)
+        try:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = {pool.submit(fetch_rating, score): score for score in range(1, 6)}
+                batches = {}
+                for future in as_completed(futures):
+                    batches[futures[future]] = future.result()
+        except Exception as exc:  # noqa: BLE001 -- any optional feed failure retries the strict source.
+            log_fallback(logger, "Google Play concurrent pull",
+                         f"{exc}; retrying with the unfiltered feed")
+            yield from self.fetch(app_id, **options)
+            return
+        unique = {}
+        for item in sorted((item for score in sorted(batches) for item in batches[score]),
+                           key=lambda item: (-item.source_timestamp, item.external_id)):
+            unique.setdefault(item.external_id, item)
+        items = list(unique.values())
+        yield from items if max_items is None else items[:max_items]
 
     def fetch_csv(self, path: str | Path, app_id: str = "", since: float = 0,
                   max_items: int | None = None) -> Iterator[RawItem]:

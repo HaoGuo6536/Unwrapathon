@@ -372,6 +372,8 @@ caught by step 2; a planted paraphrase with one word changed is caught by step 3
     its recorded encoding scheme. Normalise each, subtract the mean of **all unit block embeddings**
     (including noise; do not normalise the mean), and re-normalise. Concatenate the
     centred views weighted by √0.75 (title) and √0.25 (full label).
+    PLAN-020 J: the OpenAI cache fills both views in one batched encode operation;
+    the two views, weights, exact-text keys and legacy local-encoding path stay the same.
   - Start with singleton themes. Greedily merge by highest centroid cosine at
     **τ_group = 0.53**, only if the proposed union centroid also has cosine ≥ 0.53 to
     **every founding theme vector**. Give each founder one vote, recompute after a merge,
@@ -586,6 +588,15 @@ known week make sense to a human (e.g. finals week → "study spaces", move-in �
   make quoting more reliable, but it is **not** the verifier. S8 runs regardless and is the
   only thing that sets the badge.
 
+- **Startup and request ceilings** (PLAN-020 J, user-authorized 2026-10-24).
+  Provider SDKs load on demand. OpenAI theme/topic labels use
+  `label_max_output_tokens` (4,096), and purity uses its independent
+  `theme_purity_max_output_tokens` (4,096). Other providers and generic Q&A retain
+  their existing ceilings. New requests have budget-specific cache keys; a complete,
+  error-free legacy 16k response to the same request can still replay and is checked
+  normally. Truncated, malformed or refused legacy responses do not qualify for this
+  compatibility fallback. Parsing, citation verification and the existing retry remain.
+
 **S8 Verifier (the one that matters)**
 
 Pure function, no model, fully unit-tested (`verify/verifier.py`). For each citation in a `ThemeLabel`:
@@ -706,8 +717,9 @@ total "heuristic trust (hand-set weights)".
   builds change no pipeline rule. State-changing requests need JSON and a loopback Host and
   Origin. Protected datasets, including the E11–E13 evaluation sets, cannot be rebuilt.
   - **Fast builds** (amended 2026-10-24, PLAN-020 D3, D5, D6). The hub keeps one spare build
-    worker (`unwrapathon.hub.worker`) that has already imported torch, sentence-transformers,
-    UMAP and HDBSCAN, loaded the embedding model and compiled UMAP; a build runs
+    worker (`unwrapathon.hub.worker`) that has imported the pipeline, initialized the
+    selected embedding provider and primed UMAP/HDBSCAN; the default OpenAI path does
+    not load torch or sentence-transformers. A build runs
     `build_dataset.py --in-process` inside it (cancel and the cap still kill its tree), and the
     hub starts the next spare when the build ends. A build pulls the newest 30 days first
     (Steam in four parallel date sub-windows), counts themes before any model call, and adds
@@ -717,6 +729,13 @@ total "heuristic trust (hand-set weights)".
     thread once `fragments.json` exists, beside the Unwrapped recap, with the same two-answer
     reservation against the cap. `POST /builds` takes `chunk_days` (default 30; 0 pulls the
     whole window) and `min_topics` (default 5).
+    **Concurrent Google Play pulls** (PLAN-020 I, user request 2026-10-24):
+    `pull_reviews.py` fetches the five star-rating feeds with at most five workers,
+    keeping continuation-token pagination sequential within each feed. It merges by review
+    ID, orders newest first and applies one global limit. Failed, empty or incorrectly
+    filtered feeds fall back to the original unfiltered fetch before any raw cache is
+    published. `--workers 1` and limits of at most 200 reviews use the original path.
+    The date bounds, locale, author hashing and strict/explicit-partial policy are retained.
 
 ### 2.6 Evaluation pass bars (E1–E9)
 

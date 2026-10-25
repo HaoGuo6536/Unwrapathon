@@ -1,6 +1,7 @@
 """Provider adapters shared by theme labelling and the synchronous /ask path."""
 
 import asyncio
+import importlib
 import inspect
 import json
 import math
@@ -8,11 +9,6 @@ import os
 import time
 from dataclasses import dataclass, field
 from typing import Any
-
-import anthropic
-import openai
-from google import genai
-from google.genai import errors, types
 
 from unwrapathon.config import Settings, load_env
 from unwrapathon.contracts import ThemeLabel
@@ -22,6 +18,23 @@ logger = get_logger(__name__)
 PROVIDERS = {"gemini", "anthropic", "openai"}
 # Keywords OpenAI's strict JSON schema mode may reject; every caller validates them locally.
 _OPENAI_DROPPED_KEYWORDS = {"minLength", "maxLength", "minItems", "maxItems"}
+_SDK_MODULES = {"anthropic": "anthropic", "openai": "openai", "genai": "google.genai",
+                "errors": "google.genai.errors", "types": "google.genai.types"}
+
+
+def _sdk(name):
+    """Import only the selected provider; retain the existing module aliases."""
+    if name not in _SDK_MODULES:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module = globals().get(name)
+    if module is None:
+        module = importlib.import_module(_SDK_MODULES[name])
+        globals()[name] = module
+    return module
+
+
+def __getattr__(name):
+    return _sdk(name)
 
 
 @dataclass
@@ -62,10 +75,10 @@ def make_client(provider: str, settings: Settings):
         raise ValueError(f"Unknown label provider: {provider}")
     load_env()
     if provider == "gemini":
-        return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        return _sdk("genai").Client(api_key=os.environ["GEMINI_API_KEY"])
     if provider == "openai":
-        return openai.AsyncOpenAI(max_retries=5)  # Retries 429/5xx, honouring Retry-After.
-    return anthropic.AsyncAnthropic()
+        return _sdk("openai").AsyncOpenAI(max_retries=5)  # Honour Retry-After on 429/5xx.
+    return _sdk("anthropic").AsyncAnthropic()
 
 
 def make_sync_client(provider: str, settings: Settings):
@@ -73,10 +86,10 @@ def make_sync_client(provider: str, settings: Settings):
         raise ValueError(f"Unknown label provider: {provider}")
     load_env()
     if provider == "gemini":
-        return genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        return _sdk("genai").Client(api_key=os.environ["GEMINI_API_KEY"])
     if provider == "openai":
-        return openai.OpenAI(max_retries=5)
-    return anthropic.Anthropic()
+        return _sdk("openai").OpenAI(max_retries=5)
+    return _sdk("anthropic").Anthropic()
 
 
 def openai_schema(schema):
@@ -153,6 +166,7 @@ def _request(client, *, provider, model, system, user, schema, effort, max_token
             "reasoning": {"effort": effort}, "max_output_tokens": max_tokens,
         }
     if provider == "gemini":
+        types = _sdk("types")
         models = client.aio.models if asynchronous else client.models
         return models.generate_content, {
             "model": model, "contents": user,
@@ -179,7 +193,7 @@ def _request(client, *, provider, model, system, user, schema, effort, max_token
 
 
 def _backoff_delay(exc, provider, attempt):
-    if (provider == "gemini" and isinstance(exc, errors.APIError)
+    if (provider == "gemini" and isinstance(exc, _sdk("errors").APIError)
             and exc.code in {429, 503} and attempt < 4):
         delay = _retry_delay(exc.details)
         return delay if delay is not None else 2 ** (attempt + 1)

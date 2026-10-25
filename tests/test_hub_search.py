@@ -112,7 +112,7 @@ def test_search_failure_502(tmp_path, monkeypatch, source, fake_scraper):
             transport=httpx.MockTransport(lambda request: httpx.Response(503)), **kwargs))
     with TestClient(hub_for(tmp_path / "processed", tmp_path), base_url=URL) as client:
         response = client.get("/search", params={"source": source, "q": "fixture app"})
-        assert response.status_code == 502 and response.json()["detail"] == UNAVAILABLE
+        assert response.status_code == 502 and response.json()["detail"] == UNAVAILABLE[source]
 
 
 def test_google_play_timeout(tmp_path, fake_scraper):
@@ -125,7 +125,7 @@ def test_google_play_timeout(tmp_path, fake_scraper):
     with TestClient(hub, base_url=URL) as client:
         started = time.monotonic()
         response = client.get("/search?source=gplay&q=fixture")
-        assert response.status_code == 502 and response.json()["detail"] == UNAVAILABLE
+        assert response.status_code == 502 and response.json()["detail"] == UNAVAILABLE["gplay"]
         assert time.monotonic() - started < 0.2
 
 

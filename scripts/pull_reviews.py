@@ -25,6 +25,8 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--per-app", action="store_true", help="Cache separately by app id")
     parser.add_argument("--lang", default="en")
     parser.add_argument("--country", default="us")
+    parser.add_argument("--workers", type=int, choices=range(1, 6), default=5,
+                        help="Concurrent star-rating feeds (default 5); 1 uses one unfiltered feed")
     parser.add_argument("--extend", action="store_true",
                         help="Add the older part of --days to today's cache instead of skipping it")
     args = parser.parse_args(argv)
@@ -50,13 +52,16 @@ def main(argv=None, client_factory=None) -> int:
     if args.csv:
         items = list(adapter.fetch_csv(args.csv, app_id=args.app_id or "", since=since,
                                        max_items=max_items))
-    elif until < now.timestamp():
-        # Google Play has no date filter: one stream pages newest first past the newer window.
-        items = list(adapter.fetch(args.app_id, since=since, lang=args.lang, country=args.country,
-                                   max_items=max_items, until=until))
     else:
-        items = list(adapter.fetch(args.app_id, since=since, lang=args.lang, country=args.country,
-                                   max_items=max_items))
+        # Google Play has no date filter: each rating feed pages newest first past
+        # the newer window. Small one-page limits keep the ordinary fetch path.
+        concurrent = args.workers > 1 and (max_items is None or max_items > 200)
+        fetch = adapter.fetch_concurrent if concurrent else adapter.fetch
+        options = {"workers": args.workers} if concurrent else {}
+        if until < now.timestamp():
+            options["until"] = until
+        items = list(fetch(args.app_id, since=since, lang=args.lang, country=args.country,
+                           max_items=max_items, **options))
     # Logs count and oldest/newest timestamps.
     pull_window.publish("app_store", items, day, app, target, since, args.days, max_items)
     return 0

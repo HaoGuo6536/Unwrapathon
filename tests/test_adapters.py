@@ -475,6 +475,26 @@ def test_steam_short_pull_is_not_a_genuine_end(allow_partial, caplog):
     assert sum("FALLBACK: Steam partial pull" in m for m in caplog.messages) == 1
 
 
+def test_steam_count_is_one_single_review_request_and_fetch_reports_the_total():
+    handler, calls = steam_pages([steam_review("a"), steam_review("b")], total=2)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        adapter = SteamAdapter(SALT, client, sleep_fn=lambda _: None)
+        assert adapter.count(440, EPOCH - 86400, EPOCH + 3600, language="french") == 2
+    assert calls[0]["num_per_page"] == "1" and calls[0]["languages[0]"] == "french"
+    assert calls[0]["date_range_start"] == str(int(EPOCH - 86400))
+    totals = []
+    handler, _ = steam_pages([steam_review("a"), steam_review("b")], total=2)
+    assert len(steam_fetch(handler, on_total=totals.append)) == 2 and totals == [2]
+
+
+def test_steam_tolerates_reviews_deleted_mid_pull(caplog):
+    # Slay the Spire, 2026-10-25: 10307 of 10308 after 105 pages failed the whole build.
+    page = [steam_review(str(i)) for i in range(100)]
+    handler, _ = steam_pages(page, total=101)
+    assert len(steam_fetch(handler)) == 100
+    assert sum("ended at 100 of 101 matching reviews" in m for m in caplog.messages) == 1
+
+
 def test_steam_stops_at_since_without_completeness_error():
     handler, calls = steam_pages([steam_review("new"), steam_review("old", EPOCH - 10)],
                                  [steam_review("older", EPOCH - 20)], total=1000)

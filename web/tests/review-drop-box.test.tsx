@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { RansomFragment } from '../src/api/types'
+import { getRecord } from '../src/api/client'
+import type { RansomFragment, RecordDetail } from '../src/api/types'
 import { ReviewDropBox } from '../src/components/ReviewDropBox'
+
+vi.mock('../src/api/client', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/api/client')>(), getRecord: vi.fn(),
+}))
 
 const fragment = (quote: string, record_id = 'review/one'): RansomFragment => ({
   record_id, quote, theme_id: 'easy setup', date: '2026-10-20', source_uri: 'https://example.com/reviews/one',
@@ -11,6 +16,9 @@ let fieldHeight = 280
 
 beforeEach(() => {
   fieldHeight = 280
+  vi.mocked(getRecord).mockReset().mockImplementation(async (record_id) => ({
+    record_id, source_type: 'steam', source_uri: 'https://example.com/reviews/one', content_raw: 'A review.', timestamp_source: 0, sentiment: 'unrated',
+  }))
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0))
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
@@ -183,4 +191,52 @@ it('preserves a moved note and its selected state when returning to its page', a
   const restored = container.querySelector<HTMLElement>('.review-drop-field .review-drop-item')!
   expect(restored.style.transform).toBe(moved)
   expect(restored.dataset.selected).toBe('true')
+})
+
+it.each([
+  ['positive', 'rgb(214, 226, 255)'],
+  ['negative', 'rgb(247, 210, 205)'],
+] as const)('updates %s paper after a lookup without resetting an arranged note', async (sentiment, color) => {
+  let resolveRecord!: (record: RecordDetail) => void
+  const pending = new Promise<RecordDetail>((resolve) => { resolveRecord = resolve })
+  vi.mocked(getRecord).mockImplementation(() => pending)
+  const fragments = [fragment('The setup is easy.'), fragment('The results are clear.', 'review/two')]
+  const { container } = render(<ReviewDropBox fragments={fragments} failures={[]} play={false} active />)
+  await waitFor(() => expect(container.querySelectorAll('.review-drop-field .review-drop-item')).toHaveLength(2))
+  const items = [...container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-item')]
+  const tile = items[0].querySelector<HTMLElement>('.review-drop-tile')!
+  const other = items[1].querySelector<HTMLElement>('.review-drop-tile')!
+  const source = tile.querySelector('a')!
+  const initial = items[0].style.transform
+  expect(tile.style.backgroundColor).toBe('rgb(225, 223, 219)')
+  fireEvent.click(other)
+  fireEvent.keyDown(tile, { key: 'ArrowDown' })
+  const moved = items[0].style.transform
+  const front = items[0].style.zIndex
+  expect(moved).not.toBe(initial)
+  expect(Number(front)).toBeGreaterThan(Number(items[1].style.zIndex))
+  expect(items[0].dataset.selected).toBe('true')
+  await act(async () => resolveRecord({
+    record_id: 'review/one', source_type: 'steam', source_uri: 'https://example.com/reviews/one', content_raw: fragments[0].quote, timestamp_source: 0, sentiment,
+  }))
+  expect(tile.style.backgroundColor).toBe(color)
+  expect(container.querySelector('.review-drop-field .review-drop-item')).toBe(items[0])
+  expect(items[0].style.transform).toBe(moved)
+  expect(items[0].style.zIndex).toBe(front)
+  expect(items[0].dataset.selected).toBe('true')
+  expect(tile.querySelector('a')).toBe(source)
+  expect(source.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(source.getAttribute('aria-label')).toContain('Topic: easy setup')
+  expect(fireEvent.click(source)).toBe(true)
+})
+
+it('keeps grey paper and its source action when the sentiment lookup fails', async () => {
+  vi.mocked(getRecord).mockRejectedValue(new Error('Record lookup unavailable'))
+  const { container } = render(<ReviewDropBox fragments={[fragment('The setup is easy.')]} failures={[]} play={false} active />)
+  await waitFor(() => expect(container.querySelector('.review-drop-field .review-drop-tile')).toBeTruthy())
+  const tile = container.querySelector<HTMLElement>('.review-drop-field .review-drop-tile')!
+  expect(getRecord).toHaveBeenCalledTimes(1)
+  expect(tile.style.backgroundColor).toBe('rgb(225, 223, 219)')
+  expect(tile.querySelector('a')?.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(fireEvent.click(tile.querySelector('a')!)).toBe(true)
 })

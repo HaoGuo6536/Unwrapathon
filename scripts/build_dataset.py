@@ -157,8 +157,11 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
             command.extend([flag, str(value)])
     if extend:
         command.append("--extend")
-    if args.chunk_days and source == "steam":
-        command.extend(["--windows", "4"])  # Steam filters by date: fetch four sub-windows at once.
+    if source == "steam":
+        # Steam filters by date: fetch sub-windows at once, about one per 30 days (4 to 8).
+        window = days if days is not None else args.days if args.days is not None else DEFAULT_DAYS
+        # Above --max-items, keep one share of every day rather than only the newest reviews.
+        command.extend(["--sample", "--windows", str(min(8, max(4, -(-window // 30))))])
     return command
 
 
@@ -480,6 +483,12 @@ def main(argv: list[str] | None = None) -> int:
             pull_hint()
         return exc.returncode if exc.returncode > 0 else 1
     except (OSError, ValueError, KeyError, TypeError) as exc:
+        print(f"FAILED {step}: {exc}", file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        if not step.startswith("pull "):
+            raise
+        # A store that stops answering (Steam or Google Play down) is a message, not a traceback.
         print(f"FAILED {step}: {exc}", file=sys.stderr)
         return 1
 

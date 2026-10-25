@@ -118,8 +118,11 @@ def label_vectors(themes: Sequence[Theme], embedder, corpus_embeddings: np.ndarr
     titles = [theme.label.label for theme in themes]
     full = [theme.label.label + ". " + theme.label.summary for theme in themes]
     views, has_direction = [], np.ones(len(themes), dtype=bool)
-    for texts in (titles, full):
-        vectors = np.asarray(embedder.encode(texts), dtype=np.float64)
+    encode_views = getattr(embedder, "encode_views", None)
+    encoded = (encode_views(titles, full) if callable(encode_views)
+               else (embedder.encode(texts) for texts in (titles, full)))
+    for rows in encoded:
+        vectors = np.asarray(rows, dtype=np.float64)
         if vectors.shape != (len(themes), corpus.shape[1]) or not np.isfinite(vectors).all():
             raise ValueError("label vectors must be finite and row-aligned with the corpus dimension")
         raw_norms = np.linalg.norm(vectors, axis=1)

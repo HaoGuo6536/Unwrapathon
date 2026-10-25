@@ -141,6 +141,8 @@ def test_records_by_id_and_404(client):
     assert response.json() == {
         "record_id": record_id, "source_type": "app_store", "source_uri": "https://example.org/reviews/0",
         "content_raw": "Review 0: downloads stop playing when the phone screen locks.", "timestamp_source": 0,
+        # The fixture has no star ratings, so the Overview's polarity is unrated.
+        "sentiment": "unrated",
     }
     assert client.get("/records/unknown").status_code == 404
 

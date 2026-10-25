@@ -1,13 +1,16 @@
 """Windowed review pulls shared by the pull scripts (PLAN-020 D3).
 
 A first pull covers [now - days, now]. An extension pulls only the older part,
-[now - days, coverage since), and merges it into the same day's raw file.
+[now - days, coverage since), and merges it into the same day's raw file. A first pull
+whose window holds more than max_items reviews can instead sample every day at one rate.
 """
 
+import math
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date as Date
 from pathlib import Path
+from threading import Lock
 
 from unwrapathon.contracts import RawItem
 from unwrapathon.ingest.cache import (
@@ -49,20 +52,113 @@ def plan(target: Path, days: float, now: float, extend: bool,
 
 def fetch_windows(fetch: Callable[[float, float], Iterable[RawItem]], since: float, until: float,
                   windows: int, max_items: int | None) -> list[RawItem]:
-    """Fetch equal sub-windows at once, then keep the newest max_items, newest first."""
+    """Fetch equal sub-windows at once, then keep the newest max_items, newest first.
+
+    fetch must yield newest first. A window stops at max_items, or once the newer windows
+    already hold max_items reviews, since none of its older ones could then be kept.
+    """
     windows = max(1, windows)
-    edges = [since + (until - since) * index / windows for index in range(windows + 1)]
+    edges = [until - (until - since) * index / windows for index in range(windows + 1)]
+    counts, done = [0] * windows, [False] * windows
+    failed = False
+    lock = Lock()
+
+    def covered(index: int) -> bool:
+        """Whether newer windows already hold max_items reviews; the caller holds the lock."""
+        total = 0
+        for newer in range(index + 1):
+            total += counts[newer]
+            if max_items is not None and total >= max_items:
+                return True
+            if not done[newer]:
+                return False
+        return False
+
+    def run(index: int) -> list[RawItem]:
+        nonlocal failed
+        start, end = edges[index + 1], edges[index]
+        batch = []
+        try:
+            for item in fetch(start, end):
+                # Edges are inclusive, so a review on one belongs to the newer window only.
+                if index and item.source_timestamp >= end:
+                    continue
+                batch.append(item)
+                with lock:
+                    counts[index] = len(batch)
+                    if failed or covered(index):
+                        break
+        except BaseException:
+            with lock:
+                failed = True  # Stop the other windows instead of finishing them for nothing.
+            raise
+        with lock:
+            done[index] = True
+        return batch
+
     if windows == 1:
-        batches = [list(fetch(since, until))]
+        batches = [run(0)]
     else:
         with ThreadPoolExecutor(windows) as pool:
-            batches = list(pool.map(lambda pair: list(fetch(*pair)), zip(edges, edges[1:])))
+            batches = list(pool.map(run, range(windows)))
+    items = _newest_first(batches)
+    return items[:max_items] if max_items is not None else items
+
+
+def day_edges(since: float, until: float) -> list[float]:
+    """until, each UTC midnight after since, then since: the temporal stage's daily buckets."""
+    edges = [until]
+    midnight = (math.ceil(until / 86400) - 1) * 86400
+    while midnight > since:
+        edges.append(float(midnight))
+        midnight -= 86400
+    return [*edges, since]
+
+
+def sample_days(fetch: Callable[[float, float, Callable[[int], None]], Iterable[RawItem]],
+                since: float, until: float, rate: float, workers: int) -> list[RawItem]:
+    """Keep about `rate` of every UTC day's reviews (each day's newest), newest first.
+
+    One rate for every day keeps each day's theme shares and relative volume, which the
+    daily temporal buckets compare. fetch(start, end, on_total) yields newest first and calls
+    on_total with the day's total before its first review, so most days take one request.
+    """
+    edges = day_edges(since, until)
+    failed = False
+
+    def run(index: int) -> list[RawItem]:
+        nonlocal failed
+        start, end = edges[index + 1], edges[index]
+        quota = 0
+
+        def on_total(total: int) -> None:
+            nonlocal quota
+            quota = round(total * rate)
+        batch = []
+        try:
+            for item in fetch(start, end, on_total):
+                if index and item.source_timestamp >= end:
+                    continue  # A review on a midnight belongs to the newer day.
+                if failed or len(batch) >= quota:
+                    break
+                batch.append(item)
+                if len(batch) >= quota:
+                    break  # Stop before the next page is requested.
+        except BaseException:
+            failed = True  # Stop the other days instead of finishing them for nothing.
+            raise
+        return batch
+
+    with ThreadPoolExecutor(max(1, workers)) as pool:
+        return _newest_first(pool.map(run, range(len(edges) - 1)))
+
+
+def _newest_first(batches: Iterable[list[RawItem]]) -> list[RawItem]:
     unique = {}
     for item in sorted((item for batch in batches for item in batch),
                        key=lambda item: (-item.source_timestamp, item.external_id)):
         unique.setdefault(item.external_id, item)
-    items = list(unique.values())
-    return items[:max_items] if max_items is not None else items
+    return list(unique.values())
 
 
 def publish(source: str, items: list[RawItem], day: Date, app: str | None, target: Path,
