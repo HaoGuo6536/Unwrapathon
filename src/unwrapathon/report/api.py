@@ -1,5 +1,6 @@
 """Read endpoints and verified Q&A over a validated in-memory snapshot."""
 
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
@@ -81,6 +82,15 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     by_emergence = sorted(roots,
                           key=lambda t: (-t.state.emerging_score if t.state else 0, t.theme_id))
     topics_by_id = {topic["topic_id"]: topic for topic in payload["topics"]}
+    # Each topic's reviews by the Overview's per-review polarity (stars, or a Steam
+    # recommendation), over the union of its themes' members, as Unwrapped's C2/C3 count
+    # them. The Topics page colours a topic's charts by its majority.
+    members_by_theme = {theme.theme_id: theme.member_record_ids for theme in run.themes}
+    for topic in run.topics:
+        members = set().union(*(members_by_theme.get(tid, ()) for tid in topic.theme_ids))
+        counts = Counter(sentiments.get(rid, "unrated") for rid in members)
+        topics_by_id[topic.topic_id]["sentiment"] = {
+            key: counts.get(key, 0) for key in ("positive", "neutral", "negative", "unrated")}
     rank_by_id = {theme.theme_id: (theme.state.rank_score or 0) if theme.state else 0 for theme in roots}
     ranked_topics = sorted(run.topics, key=lambda topic: (
         -((topic.state.rank_score or 0) if topic.state is not None

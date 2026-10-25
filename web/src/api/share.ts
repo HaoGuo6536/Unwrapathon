@@ -48,3 +48,16 @@ export function chartCeiling(max: number) {
   const unit = [1, 2, 5, 10].find(value => value * step * 3 >= max) ?? 10
   return unit * step * 3
 }
+
+export type Tone = 'bad' | 'good' | 'mixed'
+export interface TopicTone { tone: Tone; share: number; rated: number }
+// A topic is bad or good when at least 60% of its rated reviews are negative or positive (the
+// pipeline's own majority cut, themes/polarity.py); anything else, or no ratings, is mixed.
+export function topicTone(counts: Partial<Record<'positive' | 'neutral' | 'negative' | 'unrated', number>> | undefined): TopicTone {
+  const positive = counts?.positive ?? 0, negative = counts?.negative ?? 0
+  const rated = positive + negative + (counts?.neutral ?? 0)
+  if (!rated) return { tone: 'mixed', share: 0, rated }
+  if (negative / rated >= .6) return { tone: 'bad', share: negative / rated, rated }
+  if (positive / rated >= .6) return { tone: 'good', share: positive / rated, rated }
+  return { tone: 'mixed', share: Math.max(positive, negative) / rated, rated }
+}

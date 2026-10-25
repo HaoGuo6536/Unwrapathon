@@ -1,5 +1,13 @@
 /* Topic data panels: plain boxed charts in the shell's tokens (orange marks, cream lines,
    rule-coloured gridlines), labelled in HTML so the numbers stay sharp at any size. */
+/* The topic's tone colours every mark: --tc-mark is red (mostly negative), green (mostly
+   positive, the Overview's sentiment green) or grey (mixed or unrated). The red is truer
+   than the shell's salmon --danger, which reads as orange beside the orange buttons; it is
+   4:1 on the panel (marks need 3:1). */
+.topic-charts, .topic-tone { --tc-mark: var(--fg-3); }
+:is(.topic-charts, .topic-tone).tone-bad { --tc-mark: #e8564c; }
+:is(.topic-charts, .topic-tone).tone-good { --tc-mark: var(--ok); }
+.topic-tone { margin: 0; font-family: var(--font-ui); font-size: .875rem; font-weight: 600; color: var(--tc-mark); }
 .topic-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; margin-top: 36px; min-width: 0; }
 .tc-panel { display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 16px 18px; border-radius: var(--radius); background: var(--panel); }
 .tc-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; margin-bottom: 14px; }
@@ -10,7 +18,7 @@
 .tc-units button { min-height: 28px; padding: 3px 10px; color: var(--fg-3); font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; }
 .tc-units button:focus-visible { outline-offset: 2px; }
 .tc-key { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-ui); font-size: .75rem; color: var(--fg-3); }
-.tc-swatch { display: inline-block; width: 9px; height: 9px; background: var(--signal-fill); }
+.tc-swatch { display: inline-block; width: 9px; height: 9px; background: var(--tc-mark); }
 .tc-swatch + .tc-swatch, .tc-key .tc-swatch:not(:first-child) { margin-left: 6px; }
 .tc-swatch-line { width: 14px; height: 2px; background: var(--fg); }
 .tc-swatch-dot { border-radius: 50%; }
@@ -20,11 +28,11 @@
 .tc-plot svg { display: block; width: 100%; height: 120px; overflow: visible; }
 .tc-grid { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .tc-zero { stroke: var(--fg-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.tc-bar { fill: var(--signal-fill); opacity: .7; }
+.tc-bar { fill: var(--tc-mark); opacity: .7; }
 .tc-bar.is-peak { opacity: 1; }
 .tc-line { fill: none; stroke: var(--fg); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.tc-line-accent { stroke: var(--signal-fill); }
-.tc-dot { stroke: var(--signal-fill); stroke-width: 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.tc-line-accent { stroke: var(--tc-mark); }
+.tc-dot { stroke: var(--tc-mark); stroke-width: 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .tc-x { position: relative; grid-column: 2; height: 18px; margin-top: 6px; font-family: var(--font-ui); font-size: .6875rem; color: var(--fg-2); }
 .tc-x span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .tc-x span:first-child { transform: none; }

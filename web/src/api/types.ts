@@ -54,6 +54,8 @@ export interface Topic {
   merged_by_cap?: boolean; set_aside?: boolean
   // Future: PLAN-013 change 9; absent on current runs.
   drift?: { delta: number; p: number; shifting: boolean }
+  // The topic's reviews by per-review polarity (stars or a Steam recommendation); absent on older servers.
+  sentiment?: Record<ReviewSentiment, number>
 }
 export interface RunRecord { source_type: SourceType; source_uri: string; content_raw: string; timestamp_source: number }
 // sentiment: the Overview's per-review polarity (stars or a Steam recommendation).
