@@ -1,0 +1,194 @@
+import { useEffect, useRef } from 'react'
+import { reducedMotion } from '../motion'
+import { YARN_BANDS, YARN_SHADE } from '../visuals/yarn'
+
+// The Build page's hero, on one canvas. A ball of yarn steers itself around the space like a
+// slither.io head, on smooth, gently curving turns. Its thread peels off the ball's side edge,
+// tangent to it, and the ball spins at exactly the rate that pays the thread out, so the yarn
+// visibly unwinds from the edge. The ball keeps most of its size for most of the run (its
+// thread is its volume) and only collapses at the end. A new ball then appears where the old
+// one started, rolls along the laid thread winding it up and growing, and arrives full at
+// the end, where it sets off on a new path. Turning is two slow sine waves plus a pull back
+// from the edges. No blur; frames run only while the hero is on screen and the tab visible.
+const SPEED = 0.17       // box heights per second while unwinding
+const RUN = 20           // seconds to unwind one ball
+const HOLD = 0.6         // seconds between unwinding and picking up
+const PICKUP = 9         // seconds to wind the thread back up
+const START = { x: 0.62, y: 0.26 }
+const TAU = Math.PI * 2
+const easeInOut = (t: number) => t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2
+const angleTo = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
+
+// One laid thread: points where it left the ball's edge, the heading there, and arc length.
+interface Thread { xs: number[]; ys: number[]; headings: number[]; lengths: number[] }
+
+export function YarnHero() {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    const canvas = ref.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx || typeof Path2D !== 'function') return
+    const bands = YARN_BANDS.map((d) => new Path2D(d)), shade = new Path2D(YARN_SHADE)
+    let width = 0, height = 0, ratio = 1, radius = 0, length = 0, speed = 0, line = 3
+    let colors = { yarn: '#d9774f', deep: '#9d4a2b', shade: '#1d1e30' }
+    let phase: 'travel' | 'hold' | 'pickup' = 'travel', clock = 0
+    // The head: centre, heading, distance unwound, spin, and its turning waves.
+    let x = 0, y = 0, heading = 0, travelled = 0, spin = 0, waves = [0, 0, 1, 2], aim = [0, 0]
+    let thread: Thread = { xs: [], ys: [], headings: [], lengths: [] }
+    let frame = 0, previous = -1, visible = true, disposed = false
+
+    // Real yarn: the thread is the ball's volume, so the radius goes with the cube root.
+    const unwinding = () => radius * Math.max(0, 1 - travelled / length) ** (1 / 3)
+    const winding = (wound: number) => radius * Math.max(0.12, Math.min(1, wound / length) ** (1 / 3))
+
+    function setOff(fromX: number, fromY: number, towards: number) {
+      x = fromX; y = fromY; heading = towards; travelled = 0; spin = 0
+      waves = [Math.random() * TAU, Math.random() * TAU, 0.45 + Math.random() * 0.3, 1.3 + Math.random() * 0.5]
+      aim = [width * (0.3 + Math.random() * 0.4), height * (0.3 + Math.random() * 0.4)]
+      thread = { xs: [], ys: [], headings: [], lengths: [] }
+      lay(unwinding())
+      phase = 'travel'; clock = 0
+    }
+    // The thread leaves the ball on its right-hand side, where the spinning surface moves
+    // backward at the ball's own speed, so the laid thread stays still on the ground.
+    function lay(r: number) {
+      const px = x + Math.cos(heading + Math.PI / 2) * r, py = y + Math.sin(heading + Math.PI / 2) * r
+      const n = thread.xs.length
+      if (n && Math.hypot(px - thread.xs[n - 1], py - thread.ys[n - 1]) < 2) return
+      thread.lengths.push(n ? thread.lengths[n - 1] + Math.hypot(px - thread.xs[n - 1], py - thread.ys[n - 1]) : 0)
+      thread.xs.push(px); thread.ys.push(py); thread.headings.push(heading)
+    }
+    function resize() {
+      const w = canvas!.clientWidth, h = canvas!.clientHeight
+      if (!w || !h) return
+      ratio = Math.min(window.devicePixelRatio || 1, 2)
+      canvas!.width = Math.round(w * ratio); canvas!.height = Math.round(h * ratio)
+      width = w; height = h
+      radius = Math.min(w, h) * 0.09
+      line = Math.max(3, radius * 0.06)
+      speed = SPEED * h
+      length = speed * RUN
+      const style = getComputedStyle(canvas!)
+      colors = { yarn: style.getPropertyValue('--yarn').trim() || colors.yarn, deep: style.getPropertyValue('--yarn-deep').trim() || colors.deep, shade: style.getPropertyValue('--navy').trim() || colors.shade }
+      // Set off down and to the left, into the open space, with a little variety.
+      setOff(START.x * w, START.y * h, Math.PI * (0.62 + Math.random() * 0.3))
+      if (reducedMotion()) {
+        // A still: the ball part-way through its first run.
+        while (travelled < length * 0.5) step(1 / 60)
+        draw()
+      }
+    }
+    // Advance the head: two slow waves turn it, and the edges turn it back toward the middle.
+    function step(dt: number) {
+      const t = travelled / speed, [a, b, f1, f2] = waves
+      let turn = 0.5 * Math.sin(f1 * t + a) + 0.28 * Math.sin(f2 * t + b)
+      // The thread leaves the ball's edge, so the ball never turns tighter than 1.3 radii:
+      // a tighter turn would fold the laid thread into a kink. Smaller balls turn tighter.
+      const r = unwinding(), circle = r * 1.3 + line
+      // Look a turning circle's width ahead; only if that point would leave the box does the
+      // ball bend back toward this run's aim point, so it roams freely until it nears a wall.
+      // The inset is two full radii: the ball that later winds this thread up arrives full
+      // size beside it, and must still fit inside the box.
+      const look = 2 * circle, inset = 2 * radius + line + 4
+      const ahead = [x + Math.cos(heading) * look, y + Math.sin(heading) * look]
+      const over = Math.max(0, inset - ahead[0], ahead[0] - (width - inset), inset - ahead[1], ahead[1] - (height - inset))
+      if (over > 0) {
+        const pull = Math.min(1, over / look)
+        turn = turn * (1 - pull) + angleTo(heading, Math.atan2(aim[1] - y, aim[0] - x)) * 4 * pull
+      }
+      const limit = Math.min(2.6, speed / circle)
+      heading += Math.max(-limit, Math.min(limit, turn)) * dt
+      const distance = speed * dt
+      x += Math.cos(heading) * distance; y += Math.sin(heading) * distance
+      travelled = Math.min(length, travelled + distance)
+      // Rolling without slipping at the edge: the spin pays out exactly the distance moved.
+      spin += distance / Math.max(unwinding(), line)
+      lay(unwinding())
+    }
+
+    // The thread from sample `from` to the end, smoothed with midpoint quadratics.
+    function trail(from: number, startX?: number, startY?: number) {
+      const { xs, ys } = thread, n = xs.length
+      if (n - from < 2) return
+      ctx!.beginPath()
+      ctx!.moveTo(startX ?? xs[from], startY ?? ys[from])
+      for (let i = from + 1; i < n - 1; i++) ctx!.quadraticCurveTo(xs[i], ys[i], (xs[i] + xs[i + 1]) / 2, (ys[i] + ys[i + 1]) / 2)
+      ctx!.lineTo(xs[n - 1], ys[n - 1])
+      ctx!.lineWidth = line; ctx!.lineCap = 'round'; ctx!.lineJoin = 'round'
+      ctx!.strokeStyle = colors.yarn
+      ctx!.stroke()
+    }
+    // The ball, its bands turned by `turn`; the thread meets it at its rim.
+    function ball(cx: number, cy: number, r: number, turn: number) {
+      if (r < 0.5) return
+      ctx!.save()
+      ctx!.translate(cx, cy)
+      ctx!.save(); ctx!.scale(r, r)
+      ctx!.beginPath(); ctx!.arc(0, 0, 1, 0, TAU)
+      ctx!.fillStyle = colors.yarn; ctx!.fill()
+      ctx!.clip()
+      ctx!.save(); ctx!.rotate(turn)
+      ctx!.lineCap = 'round'
+      for (const band of bands) {
+        ctx!.strokeStyle = colors.yarn; ctx!.lineWidth = 0.21; ctx!.stroke(band)
+        ctx!.strokeStyle = colors.deep; ctx!.lineWidth = 0.06; ctx!.stroke(band)
+      }
+      ctx!.restore()
+      ctx!.globalAlpha = 0.24; ctx!.fillStyle = colors.shade; ctx!.fill(shade)
+      ctx!.restore()
+      ctx!.restore()
+    }
+    function draw() {
+      ctx!.setTransform(ratio, 0, 0, ratio, 0, 0)
+      ctx!.clearRect(0, 0, width, height)
+      if (phase === 'pickup') {
+        // The new ball rides the laid thread from its start, winding it up as it goes.
+        const total = thread.lengths[thread.lengths.length - 1] || 0
+        const wound = total * easeInOut(Math.min(1, clock / PICKUP))
+        let i = 0
+        while (i < thread.lengths.length - 1 && thread.lengths[i + 1] <= wound) i++
+        const span = (thread.lengths[i + 1] ?? wound) - thread.lengths[i] || 1, f = Math.min(1, (wound - thread.lengths[i]) / span)
+        const tx = thread.xs[i] + ((thread.xs[i + 1] ?? thread.xs[i]) - thread.xs[i]) * f
+        const ty = thread.ys[i] + ((thread.ys[i + 1] ?? thread.ys[i]) - thread.ys[i]) * f
+        const h = thread.headings[i], r = winding(wound * length / Math.max(total, 1))
+        // The thread joins the ball on its right-hand side, exactly as it left the old one.
+        const cx = tx - Math.cos(h + Math.PI / 2) * r, cy = ty - Math.sin(h + Math.PI / 2) * r
+        trail(i + 1, tx, ty)
+        ball(cx, cy, r, wound / Math.max(r, line))
+      } else {
+        trail(0)
+        ball(x, y, unwinding(), spin)
+      }
+    }
+    function tick(now: number) {
+      frame = 0
+      if (disposed || !visible || document.hidden) { previous = -1; return }
+      const dt = previous < 0 ? 0 : Math.min(0.05, (now - previous) / 1000)
+      previous = now
+      if (phase === 'travel') {
+        step(dt)
+        if (travelled >= length) { phase = 'hold'; clock = 0 }
+      } else {
+        clock += dt
+        if (phase === 'hold' && clock >= HOLD) { phase = 'pickup'; clock = 0 }
+        else if (phase === 'pickup' && clock >= PICKUP) {
+          // Full again at the far end of the thread: set off from there on a new path.
+          const n = thread.xs.length - 1, h = thread.headings[n]
+          setOff(thread.xs[n] - Math.cos(h + Math.PI / 2) * radius, thread.ys[n] - Math.sin(h + Math.PI / 2) * radius, h)
+        }
+      }
+      draw()
+      frame = requestAnimationFrame(tick)
+    }
+    const wake = () => { if (!frame && visible && !document.hidden && !reducedMotion() && width) frame = requestAnimationFrame(tick) }
+
+    const resizer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { resize(); wake() }) : null
+    resizer?.observe(canvas)
+    const watcher = typeof IntersectionObserver === 'function' ? new IntersectionObserver((entries) => { visible = entries.some((entry) => entry.isIntersecting); wake() }) : null
+    watcher?.observe(canvas)
+    document.addEventListener('visibilitychange', wake)
+    resize(); wake()
+    return () => { disposed = true; cancelAnimationFrame(frame); resizer?.disconnect(); watcher?.disconnect(); document.removeEventListener('visibilitychange', wake) }
+  }, [])
+  return <div className="yarn-hero" aria-hidden="true"><canvas ref={ref} /></div>
+}
