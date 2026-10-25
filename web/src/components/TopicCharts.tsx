@@ -1,13 +1,15 @@
 import { useId, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { chartCeiling, percent, rollingMean, RECENT_BUCKETS } from '../api/share'
+import { chartCeiling, percent, rollingMean, RECENT_BUCKETS, topicTone } from '../api/share'
 import type { TemporalState, Topic } from '../api/types'
 import './topic-charts.css'
 
 // Data panels for one topic on the Topics page: plain charts with axes, ticks and numbers
 // rather than decoration. Every figure comes from the served temporal state: n is the
 // topic's reviews per day and x its share of that day's reviews (x = n / N). Each chart
-// groups the days by day, week (from Monday, UTC) or month, picked in its own title.
+// groups the days by day, week (from Monday, UTC) or month, picked in its own title. The
+// marks take the topic's tone: red when its reviews are mostly negative, green when mostly
+// positive, grey when mixed or unrated (topicTone).
 type Unit = 'day' | 'week' | 'month'
 const UNITS: Unit[] = ['day', 'week', 'month']
 const count = (value: number) => Math.round(value).toLocaleString('en-US')
@@ -127,7 +129,7 @@ function ShareOf({ state }: { state: TemporalState }) {
 
 export function TopicCharts({ topic }: { topic: Topic }) {
   const state = topic.state!
-  return <div className="topic-charts">
+  return <div className={`topic-charts tone-${topicTone(topic.sentiment).tone}`}>
     <ReviewsPer state={state} />
     {state.x?.length === state.n?.length && <ShareOf state={state} />}
   </div>

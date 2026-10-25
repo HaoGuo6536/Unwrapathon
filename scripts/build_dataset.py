@@ -45,8 +45,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--country", help="Google Play only")
     parser.add_argument("--offline", action="store_true", help="Use cached raw data and labels only")
     parser.add_argument("--rebuild", action="store_true", help=(
-        "Re-run only the same apps: keep existing records, merge new raw files, and reuse "
-        "window_days. Other cached artifacts remain; use a new --dataset for a fresh build."))
+        "Re-run the same apps with the selected days and review limit, reusing cached raw "
+        "reviews and model answers where available."))
     parser.add_argument("--no-serve", action="store_true")
     parser.add_argument("--no-unwrapped", action="store_true", help="Stop the pipeline at report; skip recap sidecars")
     parser.add_argument("--ui", choices=("react", "streamlit", "none"), default="react")
@@ -160,8 +160,7 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
     if source == "steam":
         # Steam filters by date: fetch sub-windows at once, about one per 30 days (4 to 8).
         window = days if days is not None else args.days if args.days is not None else DEFAULT_DAYS
-        # Above --max-items, keep one share of every day rather than only the newest reviews.
-        command.extend(["--sample", "--windows", str(min(8, max(4, -(-window // 30))))])
+        command.extend(["--windows", str(min(8, max(4, -(-window // 30))))])
     return command
 
 
@@ -386,6 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         window = args.days if args.days is not None else DEFAULT_DAYS
         chunk = args.chunk_days if 0 < args.chunk_days < window and not args.offline else 0
         target = chunk or args.days
+        selection_end = time.time()
 
         def pull_all(days):
             """Pull or extend each app to `days`; returns the per-app review counts."""
@@ -395,9 +395,9 @@ def main(argv: list[str] | None = None) -> int:
                 step = f"pull {source} app {app}"
                 covered = covered_days(path) if path.is_file() else None
                 extend = (path.is_file() and not args.offline and days is not None
-                          and covered is not None and covered < days - 0.01)
+                          and (covered is None or covered < days - 0.01))
                 if path.is_file() and not extend:
-                    print(f"{app}: cached ({path}); existing pull settings are unchanged", flush=True)
+                    print(f"{app}: cached ({path}); applying requested selection", flush=True)
                 else:
                     if args.offline:
                         raise FileNotFoundError(f"Offline raw cache disappeared before build: {path}")
@@ -428,6 +428,10 @@ def main(argv: list[str] | None = None) -> int:
             for path in files:
                 command.extend(["--raw", str(path)])
             command.append("--no-split")
+            command.extend(["--replace-records", "--window-days", str(target or window),
+                            "--selection-end", str(selection_end)])
+            if args.max_items is not None:
+                command.extend(["--max-items", str(args.max_items)])
             if first is not None:
                 command.extend(["--from", first])
             if last is not None:
@@ -442,6 +446,7 @@ def main(argv: list[str] | None = None) -> int:
                      and not args.no_unwrapped else None)
         while True:
             counts = pull_all(target)
+            selection_end = time.time()
             empty = [path for path, count in counts if count == 0]
             if empty:
                 if more_days("no reviews yet in the newest window"):

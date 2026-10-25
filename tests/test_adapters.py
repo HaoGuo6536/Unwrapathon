@@ -495,12 +495,12 @@ def test_steam_count_is_one_single_review_request_and_fetch_reports_the_total():
     assert len(steam_fetch(handler, on_total=totals.append)) == 2 and totals == [2]
 
 
-def test_steam_tolerates_reviews_deleted_mid_pull(caplog):
-    # Slay the Spire, 2026-10-25: 10307 of 10308 after 105 pages failed the whole build.
+def test_steam_rejects_unconfirmed_count_drift():
+    # Preserve this branch's confirmed 0.5% policy rather than silently allowing 1%.
     page = [steam_review(str(i)) for i in range(100)]
     handler, _ = steam_pages(page, total=101)
-    assert len(steam_fetch(handler)) == 100
-    assert sum("ended at 100 of 101 matching reviews" in m for m in caplog.messages) == 1
+    with pytest.raises(RuntimeError, match="ended at 100 of 101 matching reviews"):
+        steam_fetch(handler)
 
 
 def test_steam_stops_at_since_without_completeness_error():

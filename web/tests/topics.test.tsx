@@ -77,6 +77,17 @@ describe('served topic list', () => {
     fireEvent.keyDown(within(share).getByRole('radio', { name: 'day' }), { key: 'ArrowLeft' })
     expect(screen.getByRole('img', { name: /^Share of each month's reviews over 1 month/ })).toBeTruthy()
   })
+  it.each([
+    // Visible text is the share alone; the sr-only tail says which way it points.
+    [{ positive: 2, neutral: 1, negative: 7, unrated: 0 }, 'bad', '70% of rated reviews are negative'],
+    [{ positive: 6, neutral: 0, negative: 4, unrated: 3 }, 'good', '60% of rated reviews are positive'],
+    [{ positive: 5, neutral: 1, negative: 4, unrated: 0 }, 'mixed', '50% positive, 40% negative'],
+    [{ positive: 0, neutral: 0, negative: 0, unrated: 9 }, 'mixed', 'No star ratings'],
+  ])('colours the charts by the topic tone %j', (sentiment, tone, text) => {
+    const { container } = render(<TopicCard topic={{ ...topic(), state: run.themes[0].state, sentiment }} themes={[]} meta={run.meta} paged />)
+    expect(container.querySelector('.topic-charts')?.classList.contains(`tone-${tone}`)).toBe(true)
+    expect(container.querySelector('.topic-tone')?.textContent).toBe(text)
+  })
   it('shows quotes without a popup button off the paged view', () => {
     const { container } = render(<TopicCard topic={topic()} themes={[]} meta={run.meta} />)
     expect(screen.queryByRole('button', { name: 'Show review summaries' })).toBeNull()
