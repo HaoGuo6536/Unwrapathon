@@ -66,7 +66,15 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate }: {
     return () => controller.abort()
   }, [cancelling, job.job_id])
   const active = isActive(job)
-  if (job.state === 'succeeded') return <DatasetBar label={label} slug={job.slug} />
+  if (job.state === 'succeeded') return <div className="build-progress">
+    <DatasetBar label={label} slug={job.slug} />
+    {job.summary.source_exhausted && <p className="build-note">
+      All {job.summary.selected_reviews?.toLocaleString('en-US')} available reviews in the selected {job.request.days} days were used. The source returned no more reviews in that window.
+    </p>}
+    {job.summary.pulled_days != null && <button disabled={busy}
+      onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
+        days: Math.max(job.request.days, job.summary.pulled_days ?? 0) + 30 })}>Add 30 days</button>}
+  </div>
   // One bar: the share of this build's stages that are done. Rehearsal counts only when requested.
   const planned = stages.filter(([key]) => key !== 'rehearse' || (!job.request.offline && job.request.rehearse_c8))
   const done = planned.filter(([key]) => job.stages_done.includes(key)).length
@@ -82,6 +90,9 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate }: {
     {/* Counts only matter while the build runs. */}
     {active && <div className="build-stats">
       {job.raw.records !== null && <p>Processing {job.raw.records.toLocaleString('en-US')} records…</p>}
+      {active && job.stage === 'pull' && job.raw.fetched_reviews != null && <p>
+        Collected {job.raw.fetched_reviews.toLocaleString('en-US')} reviews · {job.raw.fetched_pages?.toLocaleString('en-US')} pages
+      </p>}
       <p>{Math.floor(job.elapsed_s)} s elapsed</p>
       <p>Classification progress {job.gemini_answers} / {job.call_cap}</p>
     </div>}
