@@ -4,13 +4,14 @@ import type { UnwrappedCardData, UnwrappedData } from '../api/types'
 import { canAnimate } from '../motion'
 import { cardTitle } from '../presentation'
 import { CalendarVisual } from './CalendarVisual'
+import { ParkingVisual } from './ParkingVisual'
 import { DiscPainter } from '../visuals/disc'
 import { Painter } from '../visuals/paint'
 import { drawingFor, H, W } from '../visuals/shapes'
 import type { Drawing } from '../visuals/shapes'
 
 // Each Unwrapped card acts out its own number with its own shape: a disc of dots, a pyramid
-// of triangles, a heart of hexagons, two jars, a stack of balls, a grid of calendars. The
+// of triangles, a heart of hexagons, two jars, a parking lot, a grid of calendars. The
 // drawings are decorative and hidden from assistive tech; the legend or jar labels carry the
 // numbers. Shapes play once their page has arrived (`play`); reduced motion and test DOMs
 // get the final picture straight away.
@@ -78,6 +79,7 @@ export function CardVisual({ card, window, legend = [], play = true, active = tr
 }) {
   const [motion] = useState(canAnimate)
   const id = card.card_id
+  if (id === 'C5') return <ParkingVisual votes={card.numbers.helpful_votes} play={play} active={active} />
   if (id === 'C6') return <CalendarVisual hours={card.numbers.playtime_hours} play={play} active={active} />
   const jars = id === 'C4' || id === 'C7' ? jarsFor(card, window) : null
   const drawing = jars ? null : drawingFor(card)

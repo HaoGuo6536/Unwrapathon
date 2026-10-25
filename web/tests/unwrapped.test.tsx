@@ -296,9 +296,19 @@ it('counts the longest goodbye in leap-year calendars with 12 hours per circled 
   expect(container.querySelector('.calendar-stage .sr-only')?.textContent).toContain('8 remaining hours')
   expect(container.querySelector('svg.clock-backdrop')).toBeNull()
 })
-it('names the cards Feedback Summary, Most Loved Feature: and Most Dramatic', () => {
+it('names the cards Feedback Summary, Most Loved Feature: and Most Helpful', () => {
   const data = deck(), card = data.cards[0]
-  expect(['C1', 'C3', 'C5'].map((id) => cardTitle({ ...card, card_id: id }, data.window))).toEqual(['Feedback Summary', 'Most Loved Feature:', 'Most Dramatic'])
+  expect(['C1', 'C3', 'C5'].map((id) => cardTitle({ ...card, card_id: id }, data.window))).toEqual(['Feedback Summary', 'Most Loved Feature:', 'Most Helpful'])
+})
+it('uses exactly one car per helpful vote, including counts above the old visual cap', () => {
+  const data = deck(), card = { ...data.cards[0], card_id: 'C5', numbers: { helpful_votes: 1001 } }
+  const { container } = render(<UnwrappedCard card={card} window={data.window} />)
+  expect(screen.getByRole('heading', { name: 'Most Helpful' })).toBeTruthy()
+  expect(container.querySelector('.parking-lot')?.getAttribute('data-car-count')).toBe('1001')
+  expect(container.querySelector('.parking-stage .sr-only')?.textContent).toBe('1,001 cars, one for each helpful vote on this review.')
+  expect(container.querySelector('.parking-stage figcaption')?.textContent).toBe('people who found this helpful')
+  expect(container.querySelector('.parking-legend-car')).toBeTruthy()
+  expect(container.querySelector('.ball-stack')).toBeNull()
 })
 it('shows Most Loved Feature as the share of positive reviews that mention it, in a heart of hexagons', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C3' }
