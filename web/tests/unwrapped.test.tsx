@@ -34,6 +34,21 @@ it('keeps the selected page when a resize scroll arrives before ResizeObserver',
   expect(track.scrollLeft).toBe(2880)
   expect(screen.getByRole('button', { name: 'Ask the reviews' }).getAttribute('aria-current')).toBe('step')
 })
+it('a page starts playing as it scrolls in, before the scroll settles', () => {
+  render(<UnwrappedDeck data={deck()} meta={null} />)
+  const track = document.querySelector('.deck-track')!, slides = document.querySelectorAll('.deck-slide')
+  Object.defineProperty(track, 'clientWidth', { value: 1000, configurable: true })
+  track.scrollLeft = 150
+  fireEvent.scroll(track)
+  // 15% in: not yet.
+  expect(slides[1].hasAttribute('data-seen')).toBe(false)
+  track.scrollLeft = 300
+  fireEvent.scroll(track)
+  // 30% in and still moving: the page has arrived while page 1 is still the current one.
+  expect(slides[1].hasAttribute('data-seen')).toBe(true)
+  expect(screen.getByRole('button', { name: 'Card 1: Feedback Summary' }).getAttribute('aria-current')).toBe('step')
+  expect(slides[2].hasAttribute('data-seen')).toBe(false)
+})
 it('pages sideways by keys, the wheel and yarn checkpoints, ending on the Ask page, with no Back or Next', () => {
   render(<UnwrappedDeck data={deck()} meta={null} />)
   // The deck names the real window once, above the yarn.
@@ -122,7 +137,7 @@ it.each(['C4', 'C8'])('withheld %s suppresses candidate claims, numbers, quotes 
   expect(card.topic_id).toBeTruthy()
   expect(container.textContent).not.toContain(card.topic_label!)
   expect(container.textContent).not.toContain(card.topic_id!)
-  expect(screen.queryByText(/See the evidence/)).toBeNull()
+  expect(screen.queryByRole('link', { name: /^Evidence/ })).toBeNull()
   if (id === 'C4') expect(screen.getByRole('heading', { name: 'Nothing broke this window' })).toBeTruthy()
 })
 it.each(['VERIFIED', 'PARTIAL', 'REJECTED'] as const)('applies S8 to %s cards and preserves every failure', (verdict) => {
@@ -247,7 +262,7 @@ it('labels the C1 runs in a legend instead of a metric row', () => {
   expect(marks.filter((mark) => mark.tone === 'a')).toHaveLength(90)
   expect(marks.filter((mark) => mark.tone === 'ink')).toHaveLength(10)
   expect(container.querySelector('.deck-metrics')).toBeNull()
-  expect(screen.getAllByRole('link', { name: /^See the evidence/ })).toHaveLength(1)
+  expect(screen.getAllByRole('link', { name: /^Evidence/ })).toHaveLength(1)
 })
 it('rounds Top Complaints to a complete pyramid laid bottom-up, keeping the share, with a mention/other legend', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C2' }

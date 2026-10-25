@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, errorMessage } from '../api/client'
-import { isActive, listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
-import type { BuildJob, BuildRequest, HubInfo, SearchResult } from '../api/types'
-import { BuildProgress } from '../components/BuildProgress'
+import { listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
+import type { BuildJob, BuildRequest, Dataset, HubInfo, SearchResult } from '../api/types'
+import { BuildProgress, DatasetBar } from '../components/BuildProgress'
+import { datasetLabel } from '../components/DatasetPicker'
 import { DotWord } from '../components/DotWord'
 import { YarnHero } from '../components/YarnHero'
 
 // The title's last word cycles through what the page can research.
 const SUBJECTS = ['games', 'apps', 'players', 'feedback']
+const jobLabel = (job: BuildJob) => `${job.request.source === 'steam' ? 'Steam' : 'Google Play'}: ${job.request.title || job.slug}`
+// Fresher copies of a job replace older ones; jobs the hub did not list are kept.
+const mergeJobs = (current: BuildJob[], fresh: BuildJob[]) => [...fresh, ...current.filter((job) => !fresh.some((row) => row.job_id === job.job_id))]
+// The newest job for each dataset slug.
+function latestJobs(jobs: BuildJob[]) {
+  const latest = new Map<string, BuildJob>()
+  for (const job of jobs) if (job.started_at > (latest.get(job.slug)?.started_at ?? -Infinity)) latest.set(job.slug, job)
+  return latest
+}
 
-export function Build({ info }: { info: HubInfo }) {
+export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Dataset[] }) {
   const [source, setSource] = useState<'steam' | 'gplay'>('steam')
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
@@ -19,7 +29,7 @@ export function Build({ info }: { info: HubInfo }) {
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [job, setJob] = useState<BuildJob | null>(null)
+  const [jobs, setJobs] = useState<BuildJob[]>([])
   const [historyError, setHistoryError] = useState('')
   const [historyGeneration, setHistoryGeneration] = useState(0)
   // complete: search saw a valid run.json. The hub's 409 only means the folder exists.
@@ -28,8 +38,8 @@ export function Build({ info }: { info: HubInfo }) {
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     const controller = new AbortController()
-    listBuilds(controller.signal).then((jobs) => {
-      if (!controller.signal.aborted) { setJob((current) => current ?? jobs.find(isActive) ?? jobs[0] ?? null); setHistoryError('') }
+    listBuilds(controller.signal).then((list) => {
+      if (!controller.signal.aborted) { setJobs((current) => mergeJobs(current, list)); setHistoryError('') }
     }).catch((err) => { if (!controller.signal.aborted) setHistoryError(errorMessage(err)) })
     return () => controller.abort()
   }, [historyGeneration])
@@ -57,7 +67,7 @@ export function Build({ info }: { info: HubInfo }) {
     setBusy(true); setSearching(false); setError(''); setExists(null)
     try {
       const next = await submitBuild(body, controller.signal)
-      if (!controller.signal.aborted) setJob(next)
+      if (!controller.signal.aborted) setJobs((current) => mergeJobs(current, [next]))
     } catch (err) {
       if (controller.signal.aborted) return
       if (err instanceof ApiError && err.status === 409) {
@@ -68,8 +78,8 @@ export function Build({ info }: { info: HubInfo }) {
         } else {
           setError(err.error || 'Another build is running.')
           try {
-            const jobs = await listBuilds(controller.signal)
-            if (!controller.signal.aborted) setJob(jobs.find(isActive) ?? jobs[0] ?? null)
+            const list = await listBuilds(controller.signal)
+            if (!controller.signal.aborted) setJobs((current) => mergeJobs(current, list))
           } catch (listError) { if (!controller.signal.aborted) setHistoryError(errorMessage(listError)) }
         }
       } else setError(err instanceof ApiError ? err.error || err.message : errorMessage(err))
@@ -80,6 +90,13 @@ export function Build({ info }: { info: HubInfo }) {
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
   const disabled = busy || searching
+  // One row per dataset, as in the picker. A dataset whose newest build has not succeeded shows that build;
+  // builds with no dataset yet (new, failed or cancelled) come first, newest on top.
+  const latest = latestJobs(jobs)
+  const known = new Set(datasets.map((row) => row.slug))
+  const unlisted = [...latest.values()].filter((job) => !known.has(job.slug)).sort((a, b) => b.started_at - a.started_at)
+  const progress = (job: BuildJob, label: string) => <BuildProgress key={job.job_id} initial={job} label={label}
+    onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />
   return <section className="page build-page">
     <div className="build-main">
     <h1 className="page-title build-title"><span aria-hidden="true">Research</span><DotWord words={SUBJECTS} /><span className="sr-only">Research a game or app</span></h1>
@@ -127,7 +144,13 @@ export function Build({ info }: { info: HubInfo }) {
     {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
-    {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />}
+    {(unlisted.length > 0 || datasets.length > 0) && <ul className="build-list" aria-label="Datasets">
+      {unlisted.map((job) => <li key={job.slug}>{progress(job, jobLabel(job))}</li>)}
+      {datasets.map((row) => {
+        const job = latest.get(row.slug)
+        return <li key={row.slug}>{job && job.state !== 'succeeded' ? progress(job, datasetLabel(row)) : <DatasetBar label={datasetLabel(row)} slug={row.slug} />}</li>
+      })}
+    </ul>}
     </div>
     <YarnHero />
   </section>

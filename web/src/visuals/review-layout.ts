@@ -67,12 +67,14 @@ export function layoutReviews(sizes: ReviewSize[], width: number, height: number
   if (batch.length) batches.push(batch)
   return batches.map((pageRows) => {
     const usedHeight = pageRows.reduce((total, row) => total + row.height, 0) + gap * (pageRows.length - 1)
-    let y = height - inset - usedHeight
+    // Rows stack from the top of the field, right under the card's title, each tile hanging
+    // from its row's top edge.
+    let y = inset
     const items: ReviewPlacement[] = []
     for (const row of pageRows) {
       let x = (width - row.width) / 2
       for (let index = row.start; index < row.end; index++) {
-        items.push({ ...sizes[index], index, x, y: y + row.height - bounds[index].height, boundsWidth: bounds[index].width, boundsHeight: bounds[index].height })
+        items.push({ ...sizes[index], index, x, y, boundsWidth: bounds[index].width, boundsHeight: bounds[index].height })
         x += bounds[index].width + gap
       }
       y += row.height + gap

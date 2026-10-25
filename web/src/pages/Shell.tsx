@@ -14,8 +14,9 @@ import { Unwrapped } from './Unwrapped'
 import { RecordView, TopicDetail } from './EvidenceDetail'
 import { EvidenceLabels } from '../components/EvidenceLabels'
 
-function readRoute() {
-  const hash = window.location.hash.slice(1) || '/unwrapped'
+// Home is the Build page on a hub and the deck in single mode, which cannot build.
+function readRoute(home = '/unwrapped') {
+  const hash = window.location.hash.slice(1) || home
   if (hash === '/emerging') return { path: '/overview' }
   if (hash === '/overview' || hash === '/unwrapped' || hash === '/topics' || hash === '/build') return { path: hash }
   for (const kind of ['topics', 'records']) {
@@ -28,23 +29,24 @@ function readRoute() {
   }
   return { path: '/not-found' }
 }
-const brand = <a href="#/unwrapped" className="brand"><BrandMark /><span>Unspooled</span></a>
+const brand = (home = '/unwrapped') => <a href={`#${home}`} className="brand"><BrandMark /><span>Unspooled</span></a>
 export default function Shell() {
   const mode = useResource(detectHub)
   useEffect(() => () => configureDataset(null), [])
   if (mode.data) return <DatasetShell mode={mode.data} />
   // Keep the page frame while the mode is unknown; a hub error never falls back to single mode.
   return <div className="app-shell">
-    <header className="site-header">{brand}</header>
+    <header className="site-header">{brand()}</header>
     <main id="main" tabIndex={-1}><LoadState {...mode} /></main>
   </div>
 }
 function DatasetShell({ mode }: { mode: HubMode }) {
-  const [route, setRoute] = useState(readRoute)
+  const home = mode.info ? '/build' : '/unwrapped'
+  const [route, setRoute] = useState(() => readRoute(home))
   const [deckVisited, setDeckVisited] = useState(route.path === '/unwrapped')
   const [recordBack, setRecordBack] = useState('#/topics')
   const positions = useRef<Record<string, number>>({})
-  const previousHash = useRef(window.location.hash || '#/unwrapped')
+  const previousHash = useRef(window.location.hash || `#${home}`)
   const [deckMissing, setDeckMissing] = useState(false)
   const onUnavailable = useCallback(() => {
     setDeckMissing(true)
@@ -65,35 +67,39 @@ function DatasetShell({ mode }: { mode: HubMode }) {
   useEffect(() => {
     let frame = 0
     const navigate = () => {
-      const next = window.location.hash || '#/unwrapped'
+      const next = window.location.hash || `#${home}`
       positions.current[previousHash.current] = window.scrollY
       if (next.startsWith('#/records/') && !previousHash.current.startsWith('#/records/')) setRecordBack(previousHash.current)
       previousHash.current = next
       if (next === '#/unwrapped') setDeckVisited(true)
-      setRoute(readRoute())
+      setRoute(readRoute(home))
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => window.scrollTo(0, positions.current[next] ?? 0))
     }
     window.addEventListener('hashchange', navigate)
     return () => { window.removeEventListener('hashchange', navigate); cancelAnimationFrame(frame) }
-  }, [])
+  }, [home])
   const tab = (path: string, name: string) => <a href={`#${path}`} aria-current={route.path === path ? 'page' : undefined}>{name}</a>
+  // The dataset picker belongs to the three dataset tabs, not to Build or detail pages.
+  const datasetTab = route.path === '/overview' || route.path === '/unwrapped' || route.path === '/topics'
   return <EvidenceLabels themes={result.data?.themes ?? []} enabled={canRead}><div className={`app-shell${route.path === '/overview' ? ' app-shell-overview' : ''}`}>
     <a className="skip-link" href="#main" onClick={(event) => {
       event.preventDefault()
       document.getElementById('main')?.focus()
     }}>Skip to content</a>
     <header className="site-header">
-      {brand}
-      <nav className="site-nav" aria-label="Main navigation">{tab('/overview', 'Overview')}{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}</nav>
-      {mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
-        <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>}
+      {brand(home)}
+      <nav className="site-nav" aria-label="Main navigation">
+        {mode.info && tab('/build', 'Add a game or app')}{tab('/overview', 'Overview')}{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}</nav>
+      {datasetTab && (mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
+        <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>)}
     </header>
     <main id="main" tabIndex={-1}>
-      {mode.info && !canRead && <p className="notice">{mode.unknown !== null ? `Unknown dataset: ${mode.unknown}. Choose a dataset above.`
-        : mode.datasets.length ? `${mode.info.default_dataset ? `Default dataset ${mode.info.default_dataset} not found. ` : ''}Choose a dataset above.`
-        : 'No datasets available. Add a game or app to get started.'}</p>}
-      {route.path === '/build' ? (mode.info ? <Build info={mode.info} /> :
+      {/* With no dataset in the link, the hub picks the last one used or the top of the list,
+          so nothing is selected only for an unknown link or an empty hub. */}
+      {mode.info && !canRead && route.path !== '/build' && <p className="notice">{mode.unknown !== null ? `Unknown dataset: ${mode.unknown}. Choose a dataset above.`
+        : <>No datasets available. <a href="#/build">Add a game or app</a> to get started.</>}</p>}
+      {route.path === '/build' ? (mode.info ? <Build info={mode.info} datasets={mode.datasets} /> :
         <section className="page"><h1 className="page-title">Add a game or app</h1><p className="page-lede">Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
       {route.path === '/overview' && canRead && <Overview dataset={mode.datasets.find((row) => row.slug === mode.selected)} />}
       {canRead && route.path !== '/overview' && <LoadState {...result} />}
