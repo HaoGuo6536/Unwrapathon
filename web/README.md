@@ -104,8 +104,10 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
   by transform only. Reduced motion shows the completed figures.
 - The Build page is titled "Research" over a cycling dot-matrix word
   (src/components/DotWord.tsx: each word sampled from the display face into dots that
-  move to random places in the next word), with the yarn ball unravelling on the right
-  (src/components/YarnHero.tsx, CSS only). Builds default to 30 days.
+  move to random places in the next word), with a yarn ball unspooling on the right
+  (src/components/YarnHero.tsx: one canvas; the ball steers like a slither.io head,
+  shrinking as it lays its thread, then a new ball winds up at the start and reels the
+  thread in). Builds default to 30 days.
 - The app is called Unspooled. Its mark (src/components/BrandMark.tsx) is the deck's ball
   of yarn at rest, drawn from the same geometry as the progress bar's ball
   (src/visuals/yarn.ts); public/favicon.svg is the same drawing in fixed colours.
