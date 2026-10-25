@@ -8,7 +8,7 @@ import { useResource } from '../hooks/useResource'
 import { BrandMark } from '../components/BrandMark'
 import { LoadState } from '../components/LoadState'
 import { Themes } from './Themes'
-import { Emerging } from './Emerging'
+import { Overview } from './Overview'
 import { ThemeDetail } from './ThemeDetail'
 import { Unwrapped } from './Unwrapped'
 import { RecordView, TopicDetail } from './EvidenceDetail'
@@ -16,7 +16,8 @@ import { EvidenceLabels } from '../components/EvidenceLabels'
 
 function readRoute() {
   const hash = window.location.hash.slice(1) || '/unwrapped'
-  if (hash === '/unwrapped' || hash === '/topics' || hash === '/emerging' || hash === '/build') return { path: hash }
+  if (hash === '/emerging') return { path: '/overview' }
+  if (hash === '/overview' || hash === '/unwrapped' || hash === '/topics' || hash === '/build') return { path: hash }
   for (const kind of ['topics', 'records']) {
     if (hash.startsWith(`/${kind}/`)) {
       try { return { path: `/${kind}/detail`, id: decodeURIComponent(hash.slice(kind.length + 2)) } } catch { /* Show not found. */ }
@@ -77,14 +78,14 @@ function DatasetShell({ mode }: { mode: HubMode }) {
     return () => { window.removeEventListener('hashchange', navigate); cancelAnimationFrame(frame) }
   }, [])
   const tab = (path: string, name: string) => <a href={`#${path}`} aria-current={route.path === path ? 'page' : undefined}>{name}</a>
-  return <EvidenceLabels themes={result.data?.themes ?? []} enabled={canRead}><div className="app-shell">
+  return <EvidenceLabels themes={result.data?.themes ?? []} enabled={canRead}><div className={`app-shell${route.path === '/overview' ? ' app-shell-overview' : ''}`}>
     <a className="skip-link" href="#main" onClick={(event) => {
       event.preventDefault()
       document.getElementById('main')?.focus()
     }}>Skip to content</a>
     <header className="site-header">
       {brand}
-      <nav className="site-nav" aria-label="Main navigation">{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}{tab('/emerging', 'Emerging')}</nav>
+      <nav className="site-nav" aria-label="Main navigation">{tab('/overview', 'Overview')}{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}</nav>
       {mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
         <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>}
     </header>
@@ -94,11 +95,11 @@ function DatasetShell({ mode }: { mode: HubMode }) {
         : 'No datasets available. Add a game or app to get started.'}</p>}
       {route.path === '/build' ? (mode.info ? <Build info={mode.info} /> :
         <section className="page"><h1 className="page-title">Add a game or app</h1><p className="page-lede">Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
-      {canRead && <LoadState {...result} />}
+      {route.path === '/overview' && canRead && <Overview dataset={mode.datasets.find((row) => row.slug === mode.selected)} />}
+      {canRead && route.path !== '/overview' && <LoadState {...result} />}
       {result.data && <>
         {deckVisited && <div className="deck-host" hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} meta={meta} /></div>}
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing} />}
-        {route.path === '/emerging' && <Emerging meta={meta} />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
         {route.path === '/topics/detail' && route.id && <TopicDetail key={route.id} id={route.id} themes={result.data.themes} meta={meta} />}
         {route.path === '/records/detail' && route.id && <RecordView key={route.id} id={route.id} backHref={recordBack} />}
