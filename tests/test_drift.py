@@ -349,3 +349,43 @@ def test_preregistration_required_before_preparation_or_fit(tmp_path, monkeypatc
         with pytest.raises(ValueError, match="pre-registration changed"):
             module[name]()
     assert not (tmp_path / "training.started.json").exists()
+
+
+def test_trainer_selects_one_embedding_space(monkeypatch, tmp_path):
+    module = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/train_vector_gate.py"))
+    spaces, names = module["SPACES"], module["main"].__globals__
+    assert spaces["BAAI/bge-small-en-v1.5"] == ("v2", module["PREREGISTRATION_SHA256"], HELDOUT_SEEDS)
+    directory, _, seeds = spaces["text-embedding-3-small"]
+    assert directory == "openai_v1" and seeds == list(range(9000, 9064)) and not set(seeds) & set(HELDOUT_SEEDS)
+    seen = []
+    monkeypatch.setitem(names, "ROOT", tmp_path)
+    monkeypatch.setitem(names, "prepare_experiment", lambda: seen.append(
+        (names["CACHE"], names["EMBED_MODEL"], names["HELDOUT_SEEDS"], names["PREREGISTRATION_SHA256"])))
+    assert module["main"](["prepare", "--embed-model", "text-embedding-3-small"]) == 0
+    assert seen == [(tmp_path / "data/cache/drift/openai_v1", "text-embedding-3-small", seeds,
+                     spaces["text-embedding-3-small"][1])]
+    with pytest.raises(SystemExit):
+        module["main"](["real", "--embed-model", "text-embedding-3-small"])
+
+
+def test_template_bank_records_its_model_and_never_mixes(monkeypatch, tmp_path):
+    from unwrapathon.temporal import drift_synthetic
+
+    class Fake:
+        def __init__(self, model, fallback, batch_size):
+            assert fallback is None
+            self.encoding_scheme = "openai_scheme" if model == "text-embedding-3-small" else "single_text_v1"
+
+        def encode(self, texts):
+            return np.ones((len(texts), 3), np.float32)
+
+    monkeypatch.setattr(drift_synthetic, "Embedder", Fake)
+    for name in ("bge", "oa"):
+        (tmp_path / name).mkdir()
+    _, bge = drift_synthetic.encoded_templates(tmp_path / "bge")
+    assert (bge["model"], bge["encoding_scheme"]) == ("BAAI/bge-small-en-v1.5", "single_text_v1")
+    vectors, meta = drift_synthetic.encoded_templates(tmp_path / "oa", "text-embedding-3-small")
+    assert vectors.shape == (8, 5, 40, 3) and meta["encoding_scheme"] == "openai_scheme"
+    assert drift_synthetic.encoded_templates(tmp_path / "oa", "text-embedding-3-small")[1] == meta
+    with pytest.raises(ValueError, match="provenance mismatch"):
+        drift_synthetic.encoded_templates(tmp_path / "bge", "text-embedding-3-small")

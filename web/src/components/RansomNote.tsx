@@ -1,19 +1,34 @@
 import type { RansomAnswer } from '../api/types'
 import type { CSSProperties } from 'react'
+import { useMemo } from 'react'
 import { evidenceHref, fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT, shortLabel } from '../presentation'
 import { useEvidenceLabels } from './EvidenceLabels'
 import { VerdictBadge } from './VerdictBadge'
+import { ReviewDropBox } from './ReviewDropBox'
 
-export function RansomNote({ answer, showBadge = true, showTopics = true }: { answer: RansomAnswer; showBadge?: boolean; showTopics?: boolean }) {
+export function RansomNote({ answer, showBadge = true, showTopics = true, presentation = 'note', play = true, active = true }: {
+  answer: RansomAnswer; showBadge?: boolean; showTopics?: boolean; presentation?: 'note' | 'box'; play?: boolean; active?: boolean
+}) {
   const labels = useEvidenceLabels()
   const { verification } = answer
   const empty = answer.error === 'NO_FRAGMENTS'
+  const rejected = verification.verdict === 'REJECTED'
+  const fragments = useMemo(() => rejected || answer.error ? [] : answer.fragments.filter((item) => !verification.failures.some(
+    (failure) => failure.record_id === item.record_id && failure.quote === item.quote)), [answer.fragments, answer.error, rejected, verification.failures])
   // Each tile already links to its own review, so the deck's C8 card leaves the topic list out.
   const topics = showTopics && !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={evidenceHref(id, answer.theme_ids)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
-  if (empty) return <section className="ransom-note" aria-label="Ransom answer"><p className="note-question">{answer.question}</p><p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
-  const rejected = verification.verdict === 'REJECTED'
-  const fragments = rejected || answer.error ? [] : answer.fragments.filter((item) => !verification.failures.some(
-    (failure) => failure.record_id === item.record_id && failure.quote === item.quote))
+  if (empty) return <section className={`ransom-note${presentation === 'box' ? ' ransom-note-box is-empty' : ''}`} aria-label="Ransom answer"><p className="note-question">{answer.question}</p><p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
+  if (presentation === 'box') return <section className={`ransom-note ransom-note-box${rejected ? ' is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
+    <div className="note-intro">
+      <p className="note-question">{answer.question}</p>
+      {showBadge && <p className="answer-meta"><VerdictBadge verdict={verification.verdict} /></p>}
+      {answer.window && <p className="quiet">Window: {String(answer.window.label ?? 'filtered')}</p>}
+      {answer.error && <p className="ransom-fallback">{answer.error}</p>}
+      {topics}
+    </div>
+    <ReviewDropBox fragments={fragments} failures={verification.failures} play={play} active={active} />
+    <p className="note-disclaimer">{NOTE_DISCLAIMER}</p>
+  </section>
   return <section className={`ransom-note ${rejected ? 'is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
     <p className="note-question">{answer.question}</p>
     {showBadge && <p className="answer-meta"><VerdictBadge verdict={verification.verdict} /></p>}

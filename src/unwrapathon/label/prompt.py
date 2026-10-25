@@ -14,9 +14,15 @@ from unwrapathon.ingest.spans import build_member_spans
 SYSTEM_PROMPT = """Label a customer-feedback theme using only the listed evidence.
 Return only the JSON object specified by the output schema, with all fields present.
 Write a short descriptive label of at most eight words and a summary of at most
-sixty words. Include three to five citations. Every citation must identify one
-listed record by its exact record_id and copy a quote character-for-character
-from that record's original text. Never paraphrase a quote, fix its spelling,
+sixty words. The label is a noun phrase naming the specific thing the reviews
+are about: the feature, problem or cause they share (for example "Crashes after
+the latest update" or "Steep difficulty of late bosses"). Never make the
+reviewers' emotion, sentiment or reaction the label ("Strong frustration",
+"Love-hate reactions", "Praise for the game"); if the evidence names no cause,
+name what the reviewers are reacting to as plainly as the evidence allows.
+Include three to five citations. Every citation must identify one listed record
+by its exact record_id and copy a quote character-for-character from that
+record's original text. Never paraphrase a quote, fix its spelling,
 change its case, or join text from different records. Each quote must contain at
 least twenty-five characters. Choose quotes that support the label and summary.
 Do not invent evidence or infer facts not present in the listed records.

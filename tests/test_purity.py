@@ -54,12 +54,12 @@ def test_off_stage_never_changes_bytes(data, settings):
     assert (directory / "themes.jsonl").read_bytes() == before
 
 
-@pytest.mark.parametrize("concurrency", [None, 2])
+@pytest.mark.parametrize("concurrency", [None, 2, 64])
 def test_purity_batches_overlap_without_crossing_responses(data, settings, concurrency):
     from threading import Barrier
 
     # All ten requests overlap by default; an explicit limit still supports smaller waves.
-    barrier = Barrier(concurrency or 10, timeout=5)
+    barrier = Barrier(min(concurrency or 10, 10), timeout=5)
 
     class Concurrent(FakeJudge):
         def generate_content(self, **kwargs):
@@ -67,7 +67,7 @@ def test_purity_batches_overlap_without_crossing_responses(data, settings, concu
                 barrier.wait()
             return super().generate_content(**kwargs)
 
-    meta = run_stage("purity", replace(settings, label_concurrency=concurrency, theme_purity_batch_size=1),
+    meta = run_stage("purity", replace(settings, theme_purity_concurrency=concurrency, theme_purity_batch_size=1),
                      client=Concurrent())
     assert meta["status"] == "complete"
     assert meta["removed_blocks"] == 2
@@ -223,7 +223,7 @@ def test_quota_stop_leaves_membership_and_resumes_cached_batches(data, settings,
                 raise errors.ClientError(429, {"error": {"message": "daily quota"}})
             return super().generate_content(**kwargs)
     before = (data[0] / "themes.jsonl").read_bytes()
-    settings = replace(settings, label_concurrency=1)  # Serial: exactly one answer before the stop.
+    settings = replace(settings, theme_purity_concurrency=1)  # Serial: exactly one answer before the stop.
     stopped = run_stage("purity", settings, client=Quota())
     assert stopped["status"] == "quota_stop"
     assert (data[0] / "themes.jsonl").read_bytes() == before
@@ -261,7 +261,7 @@ def test_purity_workers_share_one_client(data, settings, monkeypatch):
     shared = FakeJudge()
     shared.close = lambda: None
     monkeypatch.setattr(purity_judge, "make_sync_client", lambda provider, _: made.append(provider) or shared)
-    meta = run_stage("purity", replace(settings, label_concurrency=None, theme_purity_batch_size=1))
+    meta = run_stage("purity", replace(settings, theme_purity_concurrency=None, theme_purity_batch_size=1))
     assert meta["status"] == "complete" and made == ["gemini"]
 
 
@@ -337,3 +337,45 @@ def test_stale_generation_refuses_new_embeddings(data, settings):
     np.save(data[0] / "block_embeddings.npy", emb)
     with pytest.raises(ValueError, match="generation changed"):
         run_stage("purity", settings, offline=True)
+
+
+def test_prefetch_sends_each_request_once_and_publishes_identical_output(tmp_path, monkeypatch, settings):
+    from unwrapathon.label.models import LabelAttempt
+    from unwrapathon.themes.purity import JudgePrefetch
+
+    def build(name):
+        monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path / name))
+        return make_judge_dataset()[0]
+
+    names = ("themes.jsonl", "purity_spotcheck.md")
+    plain_dir, plain_fake = build("plain"), FakeJudge()
+    plain = run_stage("purity", settings, client=plain_fake)
+    plain_bytes = {n: (plain_dir / n).read_bytes() for n in names}
+
+    directory, early_fake = build("early"), FakeJudge()
+    prefetch = JudgePrefetch("purity", settings, client=early_fake)
+    finals = {a.theme_id: a for a in read_jsonl(directory / "labels.jsonl", LabelAttempt)}
+    for theme in read_jsonl(directory / "themes.jsonl", Theme):  # As label_themes' on_final would.
+        if theme.theme_id in finals:
+            prefetch.on_final(theme, finals[theme.theme_id])
+    for future in list(prefetch.futures.values()):
+        future.result()
+    sent_early = len(early_fake.calls)
+    reasks = sum(b["reask"] for b in plain["batches"])
+    assert sent_early == len(plain_fake.calls) - reasks > 0  # Every first-pass batch, before the stage.
+    early = run_stage("purity", settings, client=early_fake, prefetch=prefetch)
+    assert len(early_fake.calls) == len(plain_fake.calls)  # Nothing sent twice; re-asks sent by the stage.
+    assert {n: (directory / n).read_bytes() for n in names} == plain_bytes
+    for key in ("batches", "themes", "removed_blocks", "api_calls", "cache_hits", "status", "agreement"):
+        assert early[key] == plain[key], key
+    assert prefetch.executor is None and not prefetch.futures
+
+
+def test_prefetch_is_off_for_a_resumed_generation_and_when_purity_is_off(data, settings):
+    from unwrapathon.themes.purity import JudgePrefetch
+
+    assert not JudgePrefetch("purity", replace(settings, theme_purity_rule="off")).enabled
+    (data[0] / "purity_input.json").write_text("{}", encoding="utf-8")
+    prefetch = JudgePrefetch("purity", settings)
+    assert not prefetch.enabled and prefetch.on_final(None, None) is None
+    prefetch.close()

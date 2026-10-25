@@ -16,6 +16,7 @@ from pathlib import Path
 
 import httpx
 
+from unwrapathon.config import require_openai_key
 from unwrapathon.devserver import check_port, start_child, wait_for_ui
 from unwrapathon.devserver import stop_children as _stop_children
 from unwrapathon.ingest.cache import read_coverage
@@ -357,6 +358,8 @@ def serve(args: argparse.Namespace, dataset: str, env: dict[str, str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if not args.offline:
+        require_openai_key()  # Before any pull: embedding would fail after it.
     source = "steam" if args.steam else "app_store"
     apps = args.steam or args.gplay
     step = "validation"
@@ -371,8 +374,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Raw {app}: {path} ({'cached' if path.is_file() else 'pull planned'})")
         stages = STAGES.removesuffix(" -> unwrapped") if args.no_unwrapped else STAGES
         print(f"Stages: {'cached raw' if args.offline else 'pull/cache'} -> {stages} (--no-split)")
+        print("Embeddings: OpenAI text-embedding-3-small" + (" (cached vectors only)" if args.offline else ""))
         print("Labelling and purity checks: " + ("offline; no live calls" if args.offline
-                                                 else "LIVE (cache misses); OpenAI when OPENAI_API_KEY is set, else Gemini"))
+                                                 else "LIVE (cache misses); OpenAI"))
         print("Serve: " + ("disabled" if args.no_serve else f"API port {args.port}; UI {args.ui}"), flush=True)
         step = "port precheck"
         check_ports(args)
