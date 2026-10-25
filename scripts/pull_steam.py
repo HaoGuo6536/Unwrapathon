@@ -1,6 +1,8 @@
 """Pull Steam user reviews of one app once into the offline raw cache."""
 
 import argparse
+import hashlib
+import json
 from datetime import UTC, date, datetime
 
 import httpx
@@ -10,7 +12,7 @@ from unwrapathon.ingest import pull_window
 from unwrapathon.ingest.adapters.base import load_salt
 from unwrapathon.ingest.adapters.steam import SteamAdapter
 from unwrapathon.log import get_logger
-from unwrapathon.paths import raw_path
+from unwrapathon.paths import cache_dir, raw_path
 
 
 def main(argv=None, client_factory=None) -> int:
@@ -52,9 +54,18 @@ def main(argv=None, client_factory=None) -> int:
         return 0
     since, until, max_items = window
     salt = load_salt()
+    identity = hashlib.sha256(json.dumps([
+        args.app_id, args.language, args.profile_links, SteamAdapter.adapter_version,
+        hashlib.sha256(salt).hexdigest(),
+    ]).encode()).hexdigest()
+    checkpoint = cache_dir("steam-pulls") / day.isoformat() / identity
+    mode = "newest-first windows, shared review budget" if max_items is not None else "parallel windows"
+    print(f"Steam pull: {args.windows} {mode}; "
+          f"{max_items if max_items is not None else 'all'} additional reviews requested", flush=True)
     with (client_factory or httpx.Client)(timeout=30.0) as client:
         adapter = SteamAdapter(salt=salt, client=client, allow_partial=args.allow_partial,
-                               profile_links=args.profile_links)
+                               profile_links=args.profile_links,
+                               sleep_s=0.1 if max_items is not None else 1.0)
         # An extension keeps newest-first, so a dataset never mixes two sampling rates.
         if args.sample and max_items and not args.extend:
             total = adapter.count(args.app_id, since, until, language=args.language)
@@ -72,8 +83,11 @@ def main(argv=None, client_factory=None) -> int:
                 return 0
         items = pull_window.fetch_windows(
             lambda start, end: adapter.fetch(args.app_id, since=start, until=end,
-                                             language=args.language),
-            since, until, args.windows, max_items)
+                                             language=args.language, max_items=max_items),
+            since, until, args.windows, max_items,
+            checkpoint_dir=None if args.allow_partial else checkpoint,
+            fetch_limited=lambda start, end, budget: adapter.fetch(
+                args.app_id, since=start, until=end, language=args.language, max_items=budget))
         # Logs count and oldest/newest timestamps.
         pull_window.publish("steam", items, day, app, target, since, args.days, max_items)
     return 0
