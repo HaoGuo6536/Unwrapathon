@@ -1,7 +1,7 @@
 /* Unspooled — "Unwrapped" world: an Unwrap-navy shell with retro-futurist story cards
    (muted space-age orange, rose, ochre, oxide, paper, indigo, teal, avocado; 2026-10-24).
    3px corners on controls and boxes (user brief, 2026-10-24; bands and bars stay square), 2px rules,
-   no shadows and no blur anywhere (performance brief).
+   no shadows; blur is limited to the rebuild confirmation backdrop (user brief, 2026-10-24).
    Type is geometric sans throughout (user brief, 2026-10-24): Futura for the big titles where the
    system has it (macOS does), else Jost, the open Futura revival bundled from @fontsource
    (imported in main.tsx), which also sets UI and reading text. No runtime CDN requests.

@@ -164,7 +164,7 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
 - Plain CSS (semantic tokens as custom properties at the top of src/styles.css) supports
   360px through desktop in one committed world: an Unwrap-navy shell, drenched story
   cards and a cream question box. It does not follow the system colour scheme. Square
-  corners throughout, and no blur or shadow anywhere (performance brief); reduced
+  corners throughout, no shadows, and blur only on the rebuild confirmation backdrop; reduced
   motion is honoured. Type is geometric sans throughout: Futura for the big titles where
   the system has it (macOS), else Jost, the open Futura revival (@fontsource-variable),
   which also sets UI and reading text. Deck
