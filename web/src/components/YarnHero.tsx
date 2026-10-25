@@ -118,11 +118,8 @@ export function YarnHero() {
       ctx!.strokeStyle = colors.yarn
       ctx!.stroke()
     }
-    // The ball, its bands turned by `turn`, with the outer strand running round its rim to the
-    // point `at` (an angle) where the thread leaves it, or on from there once it is wound on.
-    // The ball turns clockwise either way, so an unwinding strand arrives at `at` from behind
-    // and a winding one is carried on past it.
-    function ball(cx: number, cy: number, r: number, turn: number, at: number, wind = false) {
+    // The ball, its bands turned by `turn`; the thread meets it at its rim.
+    function ball(cx: number, cy: number, r: number, turn: number) {
       if (r < 0.5) return
       ctx!.save()
       ctx!.translate(cx, cy)
@@ -139,14 +136,6 @@ export function YarnHero() {
       ctx!.restore()
       ctx!.globalAlpha = 0.24; ctx!.fillStyle = colors.shade; ctx!.fill(shade)
       ctx!.restore()
-      // The outer strand hugs the rim for a stretch before it peels off at `at`.
-      if (r > line * 2) {
-        const rim = r - line / 2
-        ctx!.beginPath(); ctx!.arc(0, 0, rim, wind ? at : at - 1.4, wind ? at + 1.4 : at)
-        ctx!.lineCap = 'round'
-        ctx!.lineWidth = line + 2; ctx!.strokeStyle = colors.deep; ctx!.stroke()
-        ctx!.lineWidth = line; ctx!.strokeStyle = colors.yarn; ctx!.stroke()
-      }
       ctx!.restore()
     }
     function draw() {
@@ -165,10 +154,10 @@ export function YarnHero() {
         // The thread joins the ball on its right-hand side, exactly as it left the old one.
         const cx = tx - Math.cos(h + Math.PI / 2) * r, cy = ty - Math.sin(h + Math.PI / 2) * r
         trail(i + 1, tx, ty)
-        ball(cx, cy, r, wound / Math.max(r, line), h + Math.PI / 2, true)
+        ball(cx, cy, r, wound / Math.max(r, line))
       } else {
         trail(0)
-        ball(x, y, unwinding(), spin, heading + Math.PI / 2)
+        ball(x, y, unwinding(), spin)
       }
     }
     function tick(now: number) {
