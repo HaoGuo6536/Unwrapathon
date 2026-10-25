@@ -422,38 +422,48 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes beat { 0%, 30%, 100% { transform: none; } 14% { transform: scale(1.07); } 46% { transform: scale(1.045); } }
 
-/* Build page */
-.build-page form { margin-bottom: 24px; max-width: 860px; }
-.build-page form > label { display: block; margin-bottom: 8px; }
-.source-tabs { display: flex; margin-bottom: 24px; }
+/* Build page: one column, 760px, ruled rather than boxed. Source, search, results, options and
+   Build read top to bottom; the progress panel is the only filled surface. */
+.build-page > .source-tabs, .build-page #source-panel, .build-progress { max-width: 760px; }
+.source-tabs { display: flex; margin-bottom: 20px; }
 .source-tabs button { margin-right: -2px; }
 .source-tabs [aria-selected='true'] { background: var(--fg); color: var(--ground); }
-.build-options, .search-results { margin: 20px 0; padding: 20px; border: 2px solid var(--rule); min-width: 0; max-width: 860px; }
-.build-options legend, .search-results legend { padding: 0 8px; font-family: var(--font-display); font-weight: 700; font-size: 1.125rem; letter-spacing: .1em; text-transform: uppercase; }
-.build-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 16px; }
-.build-options label { display: grid; gap: 8px; min-width: 0; font-size: .9375rem; }
-.build-options input:not([type='checkbox']) { width: 100%; min-width: 0; }
-.build-options .check-option { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
-.search-result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 2px solid var(--rule); }
-.search-result:first-of-type { border-top: 0; }
-.search-result label { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 260px; }
-.search-result strong { font-family: var(--font-display); font-size: 1.25rem; font-weight: 700; }
-.result-id { display: block; font-family: var(--font-ui); font-size: .8125rem; color: var(--fg-3); }
-.tag + button, .search-result button { min-height: 38px; padding: 4px 14px; }
-.build-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 24px; }
-.build-progress { margin-bottom: 48px; padding: clamp(20px, 3vw, 32px); background: var(--panel); max-width: 980px; }
-.build-progress h2 { margin-bottom: 18px; font-family: var(--font-display); font-weight: 800; font-size: 2rem; line-height: 1.05; }
-.build-progress > p { margin-top: 6px; font-family: var(--font-ui); }
+.build-search > label { display: block; margin-bottom: 8px; font-family: var(--font-ui); font-weight: 600; }
+.build-search .ask-controls button[aria-busy='true'] { color: var(--fg-3); }
+.build-hint { margin-top: 8px; font-size: .9375rem; }
+.search-results { margin: 24px 0 0; padding: 0; border: 0; border-top: 2px solid var(--rule); min-width: 0; }
+.search-result { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 10px 0; border-bottom: 2px solid var(--rule); }
+.search-result label { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1 1 auto; cursor: pointer; }
+.search-result label > span { min-width: 0; }
+.search-result strong { display: block; font-family: var(--font-display); font-size: 1.375rem; font-weight: 700; line-height: 1.1; overflow-wrap: anywhere; }
+.result-meta { display: block; margin-top: 2px; font-family: var(--font-ui); font-size: .875rem; color: var(--fg-3); }
+.search-result button { flex: none; min-height: 40px; padding: 4px 16px; }
+.build-empty { margin-top: 20px; color: var(--fg-2); }
+.build-page form + form, .search-results + form, .build-empty + form { margin-top: 32px; }
+.build-options { margin: 0; padding: 0; border: 0; min-width: 0; }
+.build-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 16px; }
+.build-fields label { display: grid; gap: 6px; min-width: 0; font-family: var(--font-ui); font-size: .875rem; color: var(--fg-2); }
+.build-fields input { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.build-checks { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 16px; }
+.build-checks label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-family: var(--font-ui); font-size: .9375rem; cursor: pointer; }
+.build-checks label:has(input:disabled) { color: var(--fg-3); cursor: default; }
+.build-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
+.build-page > #source-panel > .error { margin-top: 16px; }
+.build-progress { margin: 40px 0 48px; padding: clamp(20px, 3vw, 32px); background: var(--panel); }
+.build-progress h2 { margin-bottom: 18px; font-family: var(--font-display); font-weight: 800; font-size: 2rem; line-height: 1.05; overflow-wrap: anywhere; }
 /* One bar for the whole build; the line under it names the step in progress. */
 .build-bar { height: 8px; background: var(--rule); overflow: hidden; }
 .build-bar > span { display: block; height: 100%; background: var(--signal-fill); transform-origin: 0 50%; transition: transform .6s var(--ease-out); }
 .build-bar[data-state='succeeded'] > span { background: var(--ok); }
 .build-bar:is([data-state='failed'], [data-state='quota_stopped'], [data-state='capped'], [data-state='cancelled'], [data-state='interrupted']) > span { background: var(--fg-3); }
-.build-progress > .build-step { margin: 10px 0 14px; font-weight: 600; color: var(--fg); }
-.build-progress ul { margin: 10px 0 16px; padding-left: 20px; font-family: var(--font-ui); }
-.build-progress details { margin-top: 18px; font-family: var(--font-ui); }
-.build-progress summary { min-height: 40px; font-weight: 600; }
-.build-progress pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; padding: 12px; background: var(--navy-deep); font-size: .8125rem; }
+.build-progress > .build-step { margin: 12px 0 0; font-family: var(--font-ui); font-weight: 600; font-size: 1.0625rem; }
+.build-stats { margin-top: 10px; font-family: var(--font-ui); font-size: .9375rem; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.build-stats p + p { margin-top: 2px; }
+.build-progress > .error, .build-note { margin-top: 14px; font-family: var(--font-ui); }
+.build-progress .build-actions:empty { display: none; }
+.build-log { margin-top: 20px; font-family: var(--font-ui); }
+.build-log summary { min-height: 40px; padding-top: 8px; color: var(--fg-2); font-weight: 600; cursor: pointer; }
+.build-log pre { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; margin-top: 8px; padding: 12px; background: var(--navy-deep); font-size: .8125rem; }
 
 @media (forced-colors: active) {
   .sparkline-area { display: none; }

@@ -58,23 +58,26 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
     <div className="build-bar" role="progressbar" aria-label="Build progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={step}
       data-state={job.state}><span style={{ transform: `scaleX(${percent / 100})` }} /></div>
     <p className="build-step" aria-live="polite" aria-atomic="true">{step}</p>
-    {records && <p>{records}</p>}
-    <p>{Math.floor(job.elapsed_s)} s elapsed</p>
-    <p>Classification progress {job.gemini_answers} / {job.call_cap}</p>
+    <div className="build-stats">
+      {records && <p>{records}</p>}
+      <p>{Math.floor(job.elapsed_s)} s elapsed</p>
+      <p>Classification progress {job.gemini_answers} / {job.call_cap}</p>
+    </div>
     {job.error && <p className="error">{job.error}</p>}
-    {job.hint && <p>{job.hint}</p>}
-    {job.raw.cached_today && !job.hint?.includes("today's pull") && <p>This rebuild reuses today's pull; its window and limit stay as first pulled.</p>}
-    {job.state === 'succeeded' && <>
-      <ul>{Object.entries(job.summary.verdicts).map(([verdict, count]) => <li key={verdict}>{verdict}: {count}</li>)}</ul>
-      <button className="btn-primary" onClick={() => openDataset(job.slug)}>Open {title}</button>
-      {job.summary.pulled_days != null && job.summary.pulled_days < 365 && <button disabled={busy}
-        onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
-          days: Math.min(365, (job.summary.pulled_days ?? 0) + 30) })}>
-        Add 30 more days (now {job.summary.pulled_days})</button>}
-    </>}
-    {active ? <button disabled={cancelling} onClick={() => setCancelling(true)}>{cancelling ? 'Cancelling…' : 'Cancel'}</button> :
-      job.state !== 'succeeded' && <button disabled={busy} onClick={() => onResume({ ...job.request, rebuild: true })}>Resume</button>}
+    {job.hint && <p className="build-note">{job.hint}</p>}
+    {job.raw.cached_today && !job.hint?.includes("today's pull") && <p className="build-note">Reusing today's pull.</p>}
+    <div className="build-actions">
+      {job.state === 'succeeded' && <>
+        <button className="btn-primary" onClick={() => openDataset(job.slug)}>Open {title}</button>
+        {job.summary.pulled_days != null && job.summary.pulled_days < 365 && <button disabled={busy}
+          onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
+            days: Math.min(365, (job.summary.pulled_days ?? 0) + 30) })}>
+          Add 30 days</button>}
+      </>}
+      {active ? <button disabled={cancelling} onClick={() => setCancelling(true)}>{cancelling ? 'Cancelling…' : 'Cancel'}</button> :
+        job.state !== 'succeeded' && <button disabled={busy} onClick={() => onResume({ ...job.request, rebuild: true })}>Resume</button>}
+    </div>
     {error && <p role="alert" className="error">{error} <button onClick={() => setGeneration((value) => value + 1)}>Retry progress</button></p>}
-    <details className="computation"><summary>Last 20 log lines</summary><pre>{job.log_tail?.slice(-20).join('\n') || 'No log lines yet.'}</pre></details>
+    <details className="build-log"><summary>Log</summary><pre>{job.log_tail?.slice(-20).join('\n') || 'No log lines yet.'}</pre></details>
   </section>
 }

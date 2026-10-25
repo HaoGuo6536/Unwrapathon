@@ -59,8 +59,7 @@ export function Build({ info }: { info: HubInfo }) {
         if (typeof err.body === 'object' && err.body && 'exists' in err.body && err.body.exists === true) {
           const complete = !!selected?.exists
           setExists({ request: body, complete })
-          setError(complete ? 'This dataset is already built. Open it or rebuild with these options.'
-            : 'An earlier build of this product did not finish. Rebuild to continue from its cached answers.')
+          setError(complete ? 'Already built.' : 'An earlier build did not finish.')
         } else {
           setError(err.error || 'Another build is running.')
           try {
@@ -75,6 +74,7 @@ export function Build({ info }: { info: HubInfo }) {
   const body = selected ? { ...options, source: selected.source, app_id: selected.app_id,
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
+  const disabled = busy || searching
   return <section className="page build-page">
     <h1 className="page-title">Add a game or app</h1>
     <div className="source-tabs" role="tablist" aria-label="Source" onKeyDown={(event) => {
@@ -88,40 +88,42 @@ export function Build({ info }: { info: HubInfo }) {
     </div>
     <div role="tabpanel" id="source-panel" aria-labelledby={`source-${source}`}>
     {/* One field: the hub reads a store link or ID first and only falls back to a name search. */}
-    <form onSubmit={(event) => { void search(event, query) }}>
+    <form className="build-search" onSubmit={(event) => { void search(event, query) }}>
       <label htmlFor="store-search">Search by name</label>
-      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required aria-describedby="store-search-hint" disabled={busy || searching} onChange={(event) => setQuery(event.target.value)} />
-        <button disabled={busy || searching}>Search</button></div>
-      <p className="quiet" id="store-search-hint">Links/IDs are also accepted</p>
+      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required aria-describedby="store-search-hint" disabled={disabled} onChange={(event) => setQuery(event.target.value)} />
+        <button disabled={disabled} aria-busy={searching}>{searching ? 'Searching…' : 'Search'}</button></div>
+      <p className="quiet build-hint" id="store-search-hint">Links/IDs are also accepted</p>
     </form>
-    {searching && <p role="status">Searching…</p>}
-    {rows && (rows.length ? <fieldset className="search-results"><legend>Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
+    {rows && (rows.length ? <fieldset className="search-results"><legend className="sr-only">Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
       <label><input type="radio" name="product" checked={selected?.app_id === row.app_id} onChange={() => { setSelected(row); setExists(null) }} />
-        <span><strong>{row.title}</strong>{row.developer && <span className="quiet"> · {row.developer}</span>}<span className="result-id">ID: {row.app_id}</span></span></label>
-      {row.exists && <><span className="tag">already built</span><button onClick={() => openDataset(resultSlug(row))}>Open {row.title}</button></>}
-      {row.protected && <span className="tag">protected</span>}
-    </div>)}</fieldset> : <p>No products found. Try a store link or ID.</p>)}
+        <span><strong>{row.title}</strong>{row.developer && <span className="result-meta">{row.developer}</span>}</span></label>
+      {row.protected && <span className="tag">Protected</span>}
+      {row.exists && <button type="button" aria-label={`Open ${row.title}`} onClick={() => openDataset(resultSlug(row))}>Open</button>}
+    </div>)}</fieldset> : <p className="build-empty">No matches. Try a store link or ID.</p>)}
     <form onSubmit={(event) => { event.preventDefault(); if (body) void start(body) }}>
-      <fieldset className="build-options" disabled={busy}><legend>Build options</legend>
-        <label>Days<input type="number" min={1} max={365} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
-        <label>Review limit<input type="number" min={100} max={50000} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
-        {source === 'steam' ? <label>Steam language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
-          <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
-          <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
-        </>}
-        <label className="check-option"><input type="checkbox" checked={options.chunk_days > 0} onChange={(event) => update('chunk_days', event.target.checked ? 30 : 0)} /> Start with the newest 30 days (adds 30 more while there are fewer than 5 topics)</label>
-        <label className="check-option"><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Use cached data only (no model calls)</label>
-        <label className="check-option"><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse the note card (1–2 model calls)</label>
+      <fieldset className="build-options" disabled={busy}><legend className="sr-only">Build options</legend>
+        <div className="build-fields">
+          <label>Days<input type="number" min={1} max={365} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
+          <label>Review limit<input type="number" min={100} max={50000} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
+          {source === 'steam' ? <label>Language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
+            <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
+            <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
+          </>}
+        </div>
+        <div className="build-checks">
+          <label><input type="checkbox" checked={options.chunk_days > 0} onChange={(event) => update('chunk_days', event.target.checked ? 30 : 0)} /> Newest 30 days first</label>
+          <label><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Cached data only</label>
+          <label><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse note card</label>
+        </div>
       </fieldset>
-      {info.offline && <p className="quiet">Offline hub: builds use cached data only; note-card rehearsal is skipped.</p>}
-      <p className="quiet">Usually 80–350 model answers; stops at {info.call_cap}</p>
-      {!info.builds_enabled && <p>Builds are disabled on this hub.</p>}
-      {selected?.protected && <p>Protected dataset: it cannot be rebuilt.</p>}
-      <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
-      {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+      {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
+      <div className="build-actions">
+        <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
+        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+      </div>
     </form>
     {error && <p role="alert" className="error">{error}</p>}
-    {exists && <div className="build-actions">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
+    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
     {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />}
