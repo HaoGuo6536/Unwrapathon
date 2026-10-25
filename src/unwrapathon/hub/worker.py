@@ -1,8 +1,9 @@
 """A warm, single-use build worker the hub keeps ready (PLAN-020 D5).
 
-Before any build is requested it imports torch, sentence-transformers, UMAP and
-HDBSCAN, loads the embedding model and compiles UMAP once, writing nothing to
-stdout. It then reads one JSON line {"argv": [...]} from stdin, runs
+Before any build is requested it imports the pipeline, initializes the selected
+embedding provider and primes UMAP/HDBSCAN once, writing nothing to stdout.
+The default OpenAI path does not load torch or sentence-transformers. It then
+reads one JSON line {"argv": [...]} from stdin, runs
 build_dataset.main(argv) in this process (pulls, pipeline and rehearsal included)
 and exits with that code. Cancel and the cap still kill its whole process tree,
 and the hub starts a fresh spare for the next build, so no state carries over.
@@ -34,7 +35,7 @@ def warm() -> None:
     settings = Settings()
     for name in MODULES:
         importlib.import_module(name)
-    # The shared registry keeps this model for the embed and group stages and the rehearsal.
+    # Prime provider setup; local encoders also enter the process-wide model registry.
     Embedder(settings.embed_model, fallback=settings.embed_fallback).load()
     # Compile UMAP's numba kernels on the same path a build takes (exact kNN, cosine).
     rows = np.random.default_rng(0).normal(size=(300, 384)).astype(np.float32)

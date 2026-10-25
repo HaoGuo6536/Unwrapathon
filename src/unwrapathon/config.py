@@ -82,6 +82,9 @@ class Settings:
     # PLAN-020 A: bounded, so the hub's answer cap and provider rate limits stay meaningful.
     # None sends every independent request at once.
     label_concurrency: int | None = 32
+    # OpenAI label/judge calls are short structured answers; Q&A keeps its own budget.
+    label_max_output_tokens: int = 4096
+    theme_purity_max_output_tokens: int = 4096
     citations_min: int = 3
     citations_max: int = 5
     quote_min_chars: int = 25

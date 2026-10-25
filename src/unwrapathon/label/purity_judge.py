@@ -14,7 +14,7 @@ from dataclasses import replace
 from threading import Lock
 from types import SimpleNamespace
 
-from unwrapathon.label.cache import cache_key, read_cached, write_cached
+from unwrapathon.label.cache import cache_key, read_cached_request, write_cached
 from unwrapathon.label.client import (
     CallResult,
     call_structured,
@@ -65,7 +65,8 @@ def request_kwargs(theme, candidates, settings, model=None, *, reask=False, prov
     return {"provider": provider, "model": resolve_model(settings, provider, model),
             "system": SYSTEM_PROMPT, "user": json.dumps(payload, ensure_ascii=False, sort_keys=True),
             "schema": SCHEMA, "effort": request_effort(settings, provider),
-            "thinking_level": settings.gemini_thinking_level}
+            "thinking_level": settings.gemini_thinking_level,
+            "max_tokens": settings.theme_purity_max_output_tokens if provider == "openai" else 16000}
 
 
 def batches(rows, size):
@@ -231,7 +232,7 @@ class Judge:
 
     def request(self, kwargs):
         key = cache_key(**kwargs)
-        result = read_cached(key)
+        result = read_cached_request(kwargs)
         if result is not None:
             with self.lock:
                 self.cache_hits += 1

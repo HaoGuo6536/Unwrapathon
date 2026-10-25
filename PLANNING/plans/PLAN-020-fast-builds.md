@@ -91,6 +91,14 @@ rounds of requests; the unbounded default sends every purity batch at once (see 
 
 ## 4. Sequence
 
+**J — follow-up authorized by the session user on 2026-10-24:** defer unused provider
+SDK imports; batch the OpenAI title/full-label embedding views without changing local
+encoding; apply independent 4,096-token OpenAI label and purity budgets; retain complete
+legacy cached answers but exclude old exhausted-token failures from budget fallback.
+Evaluate compiled-kernel caching before adopting it. Preserve grouping, verifier rules,
+per-build isolation, cancellation and quota behavior. Compare offline outputs and a fresh
+live Silksong build; record measured startup/build results and any rejected experiment.
+
 A → B → C → E → D → F → G, each with its tests. Then the full suite, a timed CPU-stage run on
 `steam_1030300`, and a live build once an `OPENAI_API_KEY` is in `.env`.
 
@@ -111,6 +119,14 @@ fetching and fallback → check concurrency, date bounds, cap and atomic failure
 | V4 | Live: E5 on `gpt-6-luna` reaches 100% VERIFIED (or the shortfall is reported), and one new product is built from the UI with per-stage times. Needs the user's OpenAI key. |
 
 ## 6. Risks and open questions
+
+- **J impact check (2026-10-24, text/AST only):** `gitnexus impact label_vectors -r
+  Unwrapathon` could not run because GitNexus is unavailable; ast-grep is also unavailable.
+  Python AST inspection found shared provider/cache callers in label, purity, report/Q&A,
+  serving and rehearsal scripts and their tests; `label_vectors` is called by grouping
+  and the cap. SDK aliases remain available lazily for compatibility. No graph risk or
+  index-freshness result is claimed. The cap was dropping original group-attempt histories
+  from request statistics; capture those histories before cap merges for accurate accounting.
 
 - **Rate limits on OpenAI** depend on the account's usage tier (requests and tokens per minute).
   A build sends roughly 400k input tokens within a minute; a low tier will see 429s, which the
@@ -152,12 +168,18 @@ fetching and fallback → check concurrency, date bounds, cap and atomic failure
   from 12.56 s to 5.23 s on Google Classroom; targeted checks and CLI smoke pass
   ([record](../../docs/records/2026-10-24-google-play-concurrent-fetch.md)).
 - [ ] Live OpenAI build and E5 on Luna (V4)
+- [x] J: deferred provider imports, batched OpenAI grouping views, independent request
+  budgets and complete request accounting; 346 targeted checks pass, legacy replay is
+  semantically identical, and a fresh live build is measured. Broad-suite baseline
+  failures and the rejected kernel-cache experiment are recorded
+  [here](../../docs/records/2026-10-24-build-speed-optimization.md).
 
 ## 9. Execution log
 
 | Date | Step | Result | Evidence |
 |---|---|---|---|
 | 2026-10-24 | I: concurrent Google Play rating feeds (Codex, direct user request) | Default five-worker pull, independent token chains, stable ID merge, newest-first global limit, cancellation and unfiltered fallback. 344 targeted checks passed; the final adapter/cache checks and an added extension check also pass. Two repetitions per mode: 365-day median 12.56 s serial vs 5.23 s concurrent, identical 2,997 IDs/texts/timestamps/ratings. Default CLI smoke writes 2,997 reviews in 5.39 s in an isolated data directory | [execution record](../../docs/records/2026-10-24-google-play-concurrent-fetch.md) |
+| 2026-10-24 | J: startup/request follow-up, direct user authorization | Lazy SDKs reduce live warm-up 13.2 → 11.2 s; grouping fills both OpenAI views together. OpenAI theme/topic and purity requests use independent 4,096-token ceilings, with complete legacy-cache reuse and the existing verifier/retry. Saved-run replay preserves themes/topics/states exactly. 346 targeted tests pass. Fresh Silksong: 1,303 reviews, 30/30 theme labels VERIFIED; 60.0 s after warm-up, 71.2 s total, with one capped response recovered on retry. No end-to-end speedup claim. Full offline run: 1,963 passed, 5 failures and 25 setup errors; failure/asset controls reproduce on unmodified HEAD. Compiled-kernel caching was tested and not adopted | [execution record](../../docs/records/2026-10-24-build-speed-optimization.md) |
 | 2026-10-24 | H live timings: BG3 and Silksong, requested 30-day window | Existing warm-worker/build commands, fresh per-game caches, strict complete Steam pulls and live note rehearsal. BG3: 2,172 fetched → 1,478 records; 44.5 s after warm-up (57.8 s including 13.3 s warm-up). Silksong: 1,304 → 844; 42.6 s after warm-up (55.9 s including 13.3 s warm-up). All 36/30 theme labels VERIFIED, no overlap fallback. Single runs; no before/after claim | [live timing record](../../docs/records/2026-10-24-live-runtime-bg3-silksong-30d.md) |
 | 2026-10-24 | H: per-theme relabel overlap (Codex, direct user request) | Fresh live runs release themes in judge-completion order, preserve parent survivor/label dependencies, and reuse the ordinary labeller. Membership, evidence hashes and UTC counts must match before early attempts are published; quota/error paths close the worker. 173 targeted checks pass; controlled local tail median 0.8902 → 0.5170 s (41.9%, same outputs and request counts). Broad offline run: 1,928 pass; missing tokenizer assets and baseline source/import/environment failures remain, with separate HEAD controls. No live speed claim | [execution record](../../docs/records/2026-10-24-purity-relabel-overlap.md) |
 | 2026-10-24 | Parts A–G implemented (Claude, in Leifeng Chen's session) | A: concurrency 32, one purity client and pacer, no sends after a quota answer, re-ask 0% by default, each child waits only for its own parent. B: OpenAI Responses adapter for labels, groups, purity, `/ask` and the note card; offline replays keep a dataset's labelled provider. C: canonical batches of 16 and a shared model registry. D: warm spare worker in `hub/jobs.py` (`scripts/hub.py --no-warm-worker` opts out). E: `fragments.json` first and an in-process rehearsal thread. F: windowed pulls, parallel Steam sub-windows, `--extend`, `<date>.window.json`, `build_dataset.py --chunk-days/--min-topics/--in-process`. G: `cap_topics` and `set_aside`/`merged_by_cap` in `groups.jsonl`, `run.json` and the UI. Evaluation and training scripts keep one-text encoding (`batch_size=1`) so their recorded results and memos stay valid | working tree on `backend-speedup`, not yet committed |

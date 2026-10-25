@@ -4,14 +4,13 @@ import asyncio
 import json
 from collections import Counter
 from time import perf_counter
-from types import SimpleNamespace
 
 import numpy as np
 
 from unwrapathon.config import Settings
 from unwrapathon.contracts import EvidenceRecord, Theme
-from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
 from unwrapathon.embed.cache import EmbeddingCache
+from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
 from unwrapathon.embed.openai_model import MODEL as OPENAI_MODEL
 from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
@@ -34,6 +33,20 @@ from unwrapathon.themes.groups import (
     union_theme,
 )
 from unwrapathon.verify.verifier import verify
+
+
+class _CachedGroupEmbedder:
+    """Batch both label views within the provider's existing request limits."""
+
+    def __init__(self, encoder, cache):
+        self.encoder, self.cache = encoder, cache
+
+    def encode(self, texts):
+        return self.cache.get_or_encode(texts, self.encoder)
+
+    def encode_views(self, titles, full):
+        rows = self.encode(titles + full)
+        return rows[:len(titles)], rows[len(titles):]
 
 
 def run_stage(dataset: str, settings: Settings | None = None, model: str | None = None, *,
@@ -64,8 +77,7 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     if model_name == OPENAI_MODEL:
         embedder.offline = offline
         cache = EmbeddingCache(model_name, encoding_scheme=scheme)
-        encoder = embedder
-        embedder = SimpleNamespace(encode=lambda texts: cache.get_or_encode(texts, encoder))
+        embedder = _CachedGroupEmbedder(embedder, cache)
     corpus_path = directory / "block_embeddings.npy"
     if not corpus_path.exists():
         raise FileNotFoundError(f"Grouping needs {corpus_path.name} as its corpus reference; rerun embed")
@@ -77,6 +89,8 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     # Labels first: the topic cap merges on them, then counts and states use the final topics.
     groups = asyncio.run(label_groups(groups, themes, records, settings, model, provider=provider,
                                      offline=offline, no_label_cache=no_label_cache, client=client))
+    # The cap can replace groups, but their paid requests still belong to this stage.
+    attempts = [attempt for group in groups for attempt in group.label_attempts]
     cap_started = perf_counter()
     groups, topic_cap = cap_topics(groups, themes, records, embedder, corpus_embeddings=corpus,
                                    cap=settings.topic_cap, floor=settings.topic_merge_floor)
@@ -118,7 +132,6 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     else:
         log_fallback(get_logger(__name__), "topic state",
                      "temporal.json missing or without N; states unavailable")
-    attempts = [attempt for group in groups for attempt in group.label_attempts]
     offline_missing = [group.group_id for group in groups
                        if any(attempt.error == "offline" for attempt in group.label_attempts)]
     if offline_missing:
