@@ -37,7 +37,7 @@ class SteamAdapter:
 
     def __init__(self, salt: bytes, client: httpx.Client, sleep_s: float = 1.0,
                  sleep_fn: Callable[[float], None] = time.sleep, allow_partial: bool = False,
-                 profile_links: bool = False):
+                 profile_links: bool = True):
         if sleep_s < 0:
             raise ValueError("sleep_s must be non-negative")
         self.salt = salt

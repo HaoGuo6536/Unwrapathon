@@ -20,6 +20,7 @@ from unwrapathon.report.ask import (
 )
 from unwrapathon.report.overview import OverviewSnapshot
 from unwrapathon.report.run_artifact import RunArtifact
+from unwrapathon.report.source_links import review_source_uri
 from unwrapathon.report.unwrapped import load_fragment_pool, load_unwrapped
 
 logger = get_logger(__name__)
@@ -177,6 +178,7 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
         if record_id not in payload["records"]:
             raise HTTPException(404, "Unknown record")
         return {"record_id": record_id, **payload["records"][record_id],
+                "source_uri": review_source_uri(record_id, run.records[record_id], overview.source_links),
                 "sentiment": sentiments.get(record_id, "unrated")}
 
     @app.post("/ask")

@@ -25,8 +25,9 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--max-items", type=int)
     parser.add_argument("--per-app", action="store_true", help="Cache separately by app id")
     parser.add_argument("--language", default="english")
-    parser.add_argument("--profile-links", action="store_true",
-                        help="Link each review on its author's profile (stores the public steamid)")
+    parser.add_argument("--profile-links", action=argparse.BooleanOptionalAction, default=True,
+                        help="Link each review directly (default; includes the author's public steamid); "
+                             "--no-profile-links uses the game's review list instead")
     parser.add_argument("--extend", action="store_true",
                         help="Add the older part of --days to today's cache instead of skipping it")
     parser.add_argument("--windows", type=int, default=1,
