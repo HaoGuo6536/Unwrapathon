@@ -3,6 +3,7 @@ import { errorMessage, isAbortError } from '../api/client'
 import { cancelBuild, getBuild, isActive, openDataset } from '../api/hub'
 import type { BuildJob, BuildRequest } from '../api/types'
 import { notifyError } from '../toast'
+import { rangeText, requestRange } from '../dates'
 
 // Pipeline stages in order, each with the line shown under the bar while it runs.
 const stages = [
@@ -14,16 +15,25 @@ const stateNames = { queued: 'Queued', running: 'Running', succeeded: 'Build com
   quota_stopped: 'Quota stop', capped: 'Answer cap reached', cancelled: 'Build cancelled', interrupted: 'Build interrupted' }
 const FAILED_STATES = new Set<BuildJob['state']>(['failed', 'quota_stopped', 'capped', 'interrupted'])
 
-// A built dataset: the whole row is one full bar that opens it.
-export function DatasetBar({ label, slug }: { label: string; slug: string }) {
-  return <button type="button" className="build-row build-row-open" aria-label={`Open ${label}`} onClick={() => openDataset(slug)}>
-    <span className="build-row-title">{label}</span>
-    <span className="build-bar" data-state="succeeded" aria-hidden="true"><span /></span>
-  </button>
+// A built dataset: its name and date range, a Rebuild that refills the form above, and a chevron that opens it.
+export function DatasetRow({ label, slug, start, end, onRebuild, rebuildDisabled }: {
+  label: string; slug: string; start?: string | null; end?: string | null; onRebuild?: () => void; rebuildDisabled?: boolean
+}) {
+  return <div className="build-row build-row-done">
+    <div className="build-row-text">
+      <span className="build-row-title">{label}</span>
+      {start && end && <span className="build-row-dates">{rangeText(start, end)}</span>}
+    </div>
+    {onRebuild && <button type="button" className="btn-sm build-row-rebuild" aria-label={`Rebuild ${label}`} disabled={rebuildDisabled} onClick={onRebuild}>Rebuild</button>}
+    <button type="button" className="build-row-open" aria-label={`Open ${label}`} onClick={() => openDataset(slug)}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>
+    </button>
+  </div>
 }
 
-export function BuildProgress({ initial, label, onResume, busy, onUpdate }: {
+export function BuildProgress({ initial, label, onResume, busy, onUpdate, onRebuild }: {
   initial: BuildJob; label: string; onResume: (request: BuildRequest) => void; busy: boolean; onUpdate?: (job: BuildJob) => void
+  onRebuild?: (job: BuildJob) => void
 }) {
   const [job, setJob] = useState(initial)
   // The page needs the live state: it never starts a second build while this one runs.
@@ -66,15 +76,15 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate }: {
     return () => controller.abort()
   }, [cancelling, job.job_id])
   const active = isActive(job)
-  if (job.state === 'succeeded') return <div className="build-progress">
-    <DatasetBar label={label} slug={job.slug} />
-    {job.summary.source_exhausted && <p className="build-note">
-      All {job.summary.selected_reviews?.toLocaleString('en-US')} available reviews in the selected {job.request.days} days were used. The source returned no more reviews in that window.
-    </p>}
-    {job.summary.pulled_days != null && <button disabled={busy}
-      onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
-        days: Math.max(job.request.days, job.summary.pulled_days ?? 0) + 30 })}>Add 30 days</button>}
-  </div>
+  if (job.state === 'succeeded') {
+    const [start, end] = requestRange(job)
+    return <div className="build-progress build-progress-done">
+      <DatasetRow label={label} slug={job.slug} start={start} end={end} rebuildDisabled={busy} onRebuild={onRebuild && (() => onRebuild(job))} />
+      {job.summary.source_exhausted && <p className="build-note">
+        All {job.summary.selected_reviews?.toLocaleString('en-US')} available reviews in the selected {job.request.days} days were used. The source returned no more reviews in that window.
+      </p>}
+    </div>
+  }
   // One bar: the share of this build's stages that are done. Rehearsal counts only when requested.
   const planned = stages.filter(([key]) => key !== 'rehearse' || (!job.request.offline && job.request.rehearse_c8))
   const done = planned.filter(([key]) => job.stages_done.includes(key)).length

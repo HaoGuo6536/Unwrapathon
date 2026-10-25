@@ -13,9 +13,14 @@ try {
   await page.getByLabel('Search by name').fill('381210')
   await page.getByRole('button', { name: 'Search', exact: true }).click()
   await page.getByText('Dead by Daylight', { exact: true }).first().waitFor()
-  await page.getByLabel('Days', { exact: true }).fill('730')
+  // Two years back in the date-range calendar (no 365-day cap): the 1st of the month 24 back, then today.
+  await page.getByText('Advanced options').click()
+  await page.getByRole('button', { name: 'Date range' }).click()
+  for (let i = 0; i < 24; i++) await page.getByRole('button', { name: 'Previous month' }).click()
+  await page.locator('.date-range-grid button:not([disabled])').first().click()
+  for (let i = 0; i < 24; i++) await page.getByRole('button', { name: 'Next month' }).click()
+  await page.locator('.date-range-grid button:not([disabled])').last().click()
   await page.getByLabel('Review limit', { exact: true }).fill('100000')
-  assert.equal(await page.getByLabel('Days', { exact: true }).getAttribute('max'), null)
   assert.equal(await page.getByLabel('Review limit', { exact: true }).getAttribute('max'), null)
   const response = page.waitForResponse(r => r.url().endsWith('/api/builds') && r.request().method() === 'POST')
   await page.getByRole('button', { name: 'Build', exact: true }).click()
@@ -23,12 +28,12 @@ try {
   // Existing dataset + rebuild:false must stop before any job is created.
   assert.equal(result.status(), 409)
   const payload = result.request().postDataJSON()
-  assert.equal(payload.days, 730)
+  assert.ok(payload.days > 700, `days ${payload.days}`)
   assert.equal(payload.max_items, 100000)
   assert.equal(payload.chunk_days, 0)
   assert.equal(payload.rebuild, false)
   assert.equal((await result.json()).exists, true)
-  console.log('Preview form → API: 730 days / 100000 reviews accepted; existing dataset preserved.')
+  console.log(`Preview form → API: ${payload.days} days / 100000 reviews accepted; existing dataset preserved.`)
 } finally {
   await browser.close()
 }

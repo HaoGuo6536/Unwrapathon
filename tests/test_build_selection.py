@@ -1,7 +1,7 @@
 """The requested window and cap apply to cached rebuilds as well as fresh pulls."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from test_build_dataset import cli  # noqa: F401 -- reuse the isolated CLI fixture
@@ -150,3 +150,50 @@ def test_pipeline_cli_applies_selection_to_existing_records(cli, reviews, monkey
                         "--max-items", "2"]) == 0
     records = read_jsonl(processed_dir("steam_1") / "records.jsonl", EvidenceRecord)
     assert {r.provenance.external_id for r in records} == {"0", "1"}
+
+
+def test_a_day_sample_never_claims_exhaustion(reviews):
+    path, _ = reviews
+    write_coverage(path, END - 120 * DAY, 120, sample={"rate": 0.5, "max_items": 100})
+    assert select(path, 90, 100)[2]["selection"]["source_exhausted"] is False
+
+
+def sampled_cache(days, max_items, day=None):
+    path = raw_path("steam", day or datetime.now(UTC).date(), app="1")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"text": "Stub sampled review for mocked pipeline"}\n', encoding="utf-8")
+    write_coverage(path, END - days * DAY, days, sample={"rate": 0.25, "max_items": max_items})
+    return path
+
+
+def steam_pulls(module):
+    return [call[0] for call in module.calls if call[0][1].endswith("pull_steam.py")]
+
+
+@pytest.mark.parametrize("request_args,day,why", [
+    (["--days", "30", "--max-items", "10"], None, "it samples 90 days, not 30"),
+    (["--days", "90", "--max-items", "20"], None, "it samples 10 reviews, not 20"),
+    # That day's file was sampled up to its pull time, not up to the end date's midnight.
+    (["--days", "90", "--max-items", "10", "--end-date", "2020-01-01"], date(2020, 1, 1),
+     "it samples a window with a different end date"),
+])
+def test_a_sample_for_another_request_is_pulled_again(cli, capsys, request_args, day, why):  # noqa: F811
+    path = sampled_cache(90, 10, day)
+    assert cli.main(["--steam", "1", *request_args, "--no-serve"]) == 0
+    pull, = steam_pulls(cli)
+    assert "--extend" not in pull  # A fresh pull, never an extension of the old sample.
+    assert f"cached raw is a day sample for another request ({why}); pulling again" in capsys.readouterr().out
+    assert not path.with_suffix(".window.json").exists()  # Discarded; the fake pull writes none.
+
+
+def test_the_same_sample_request_reuses_the_cache(cli, capsys):  # noqa: F811
+    sampled_cache(90, 10)
+    assert cli.main(["--steam", "1", "--days", "90", "--max-items", "10", "--no-serve"]) == 0
+    assert steam_pulls(cli) == [] and "1: cached (" in capsys.readouterr().out
+
+
+def test_offline_keeps_a_mismatched_sample_with_a_warning(cli, capsys):  # noqa: F811
+    path = sampled_cache(90, 10)
+    assert cli.main(["--steam", "1", "--days", "30", "--max-items", "10", "--offline", "--no-serve"]) == 0
+    assert steam_pulls(cli) == [] and path.exists()
+    assert "WARNING: 1: cached raw is a day sample for another request" in capsys.readouterr().out
