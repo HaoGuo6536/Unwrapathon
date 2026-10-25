@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-import ssl
 import time
 from collections import OrderedDict
 from threading import BoundedSemaphore, Thread
@@ -70,14 +69,9 @@ class StoreSearch:
         def worker():
             value, error = None, None
             try:
-                # Importing this package switches urllib to unverified TLS for the whole
-                # process. Import it only here, and restore certificate checks at once, so
-                # its own requests and every other urllib user in the hub verify.
-                import google_play_scraper
+                from unwrapathon.hub.gplay_search import search
 
-                ssl._create_default_https_context = ssl.create_default_context
-
-                value = google_play_scraper.search(q, lang=lang, country=country, n_hits=10)
+                value = search(q, lang=lang, country=country, n_hits=10)
             except Exception as exc:  # noqa: BLE001 -- deliver third-party failures to the request.
                 error = exc
             finally:
@@ -152,13 +146,15 @@ class StoreSearch:
                 items = await self._gplay(q, lang, country)
             rows = []
             for item in items:
-                app_id = str(item["id"]) if source == "steam" else item["appId"]
-                valid = valid_steam_id if source == "steam" else valid_gplay_package
-                if not valid(app_id):
+                if not isinstance(item, dict):
                     continue
-                title = item["name"] if source == "steam" else item["title"]
-                if not isinstance(title, str):
-                    raise TypeError("invalid store response")
+                app_id = str(item.get("id")) if source == "steam" else item.get("appId")
+                valid = valid_steam_id if source == "steam" else valid_gplay_package
+                if not isinstance(app_id, str) or not valid(app_id):
+                    continue
+                title = item.get("name") if source == "steam" else item.get("title")
+                if not isinstance(title, str) or not title.strip():
+                    continue
                 row = {"source": source, "app_id": app_id, "title": title[:120]}
                 if source == "gplay" and item.get("developer"):
                     row["developer"] = str(item["developer"])[:120]
