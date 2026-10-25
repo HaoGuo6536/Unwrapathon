@@ -121,7 +121,7 @@ def test_u3_flat_series_and_nonsteam(tmp_path):
     directory, _, _ = make_dataset(tmp_path, count=60, days=30)
     artifact = build_unwrapped(directory)
     assert card(artifact, "C4").title.startswith("Nothing broke this window")
-    assert "excess below 20" in card(artifact, "C4").withheld
+    assert "no negative reviews above the usual rate" in card(artifact, "C4").withheld
     assert card(artifact, "C6").withheld == "Not Steam"
     assert card(artifact, "C8").withheld
 
@@ -350,6 +350,49 @@ def test_c4_day_and_driver_excess(tmp_path):
     assert c.numbers["driver_negative"] == 30
     assert c.numbers["app_version"] == "1.0" and c.numbers["app_version_negative"] == 30
     assert c.verification.verdict == Verdict.VERIFIED
+
+
+def test_c4_shows_a_worst_day_below_the_old_floors(tmp_path):
+    # Half of each day is negative, but one day has two more: a lift near 1.4x and an excess
+    # near 2, both under the old 1.5x and 20-review floors.
+    _, records, theme = make_dataset(tmp_path, count=300, days=30)
+    days = {}
+    for record in records:
+        days.setdefault(datetime.fromtimestamp(record.timestamp_source, UTC).date(), []).append(record)
+    peak = sorted(days)[15]
+    metadata = {}
+    for day, group in days.items():
+        bad = len(group) // 2 + (2 if day == peak else 0)
+        metadata.update({r.record_id: {"stars": 1 if i < bad else 5} for i, r in enumerate(group)})
+    cited = [r for r in days[peak] if metadata[r.record_id]["stars"] == 1][:6]
+    theme.label = ThemeLabel(label="Playback trouble", summary="", confidence=0,
+                             citations=[Citation(record_id=r.record_id, quote=r.content_raw) for r in cited])
+    theme.verification = verify(theme.label, theme.member_record_ids, {r.record_id: r.content_raw for r in records})
+    by_id = {r.record_id: r for r in records}
+    cards = compute_cards(by_id, metadata, spare_topics(theme, 3), {}, by_id, observed_window(by_id))
+    c = next(c for c in cards if c.card_id == "C4")
+    assert c.withheld is None and c.numbers["period_start"] == str(peak)
+    assert 1 < c.numbers["negative_share_lift"] < 1.5 and 0 < c.numbers["excess_negative"] < 20
+
+
+def test_c7_shows_a_riser_below_1_5x(tmp_path):
+    _, records, theme = make_dataset(tmp_path, count=300, days=30)
+    by_id = {r.record_id: r for r in records}
+    window = observed_window(by_id)
+    first = [r for r in records if datetime.fromtimestamp(r.timestamp_source, UTC).date() < window.start + timedelta(days=10)]
+    last = [r for r in records if datetime.fromtimestamp(r.timestamp_source, UTC).date() > window.end - timedelta(days=10)]
+    picked = first[:20] + last[:26]  # About a 1.3x rise in share.
+    riser = Theme(theme_id="theme-riser", member_record_ids=[r.record_id for r in picked],
+                  member_block_ids=[b.block_id for r in picked for b in r.blocks], centroid=[1.0, 0.0])
+    raw = {r.record_id: r.content_raw for r in records}
+    for topic, cited in ((theme, records[:3]), (riser, last[:3])):
+        topic.label = ThemeLabel(label="Playback", summary="", confidence=0,
+                                 citations=[Citation(record_id=r.record_id, quote=r.content_raw) for r in cited])
+        topic.verification = verify(topic.label, topic.member_record_ids, raw)
+    metadata = {r.record_id: {"stars": 5} for r in records}
+    c = next(c for c in compute_cards(by_id, metadata, [theme, riser], {}, by_id, window) if c.card_id == "C7")
+    assert c.withheld is None and c.topic_id == "theme-riser"
+    assert 1 < c.numbers["growth_ratio"] < 1.5
 
 
 @pytest.mark.parametrize("text", [
