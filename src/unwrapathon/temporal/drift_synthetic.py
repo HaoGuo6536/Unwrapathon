@@ -16,10 +16,13 @@ from unwrapathon.temporal.vector_gate import shifting_flags
 TRAIN_SEEDS = [1, *range(200, 208)]
 VALIDATION_SEEDS = list(range(3, 107))
 HELDOUT_SEEDS = list(range(8000, 8064))
+# PLAN-022: fresh held-out seeds for the OpenAI replication; 8000-8063 are spent on BGE.
+OPENAI_HELDOUT_SEEDS = list(range(9000, 9064))
 KINDS = ("full", "partial", "within", "blip", "control")
+BGE_MODEL = "BAAI/bge-small-en-v1.5"
 
 
-def encoded_templates(directory: Path):
+def encoded_templates(directory: Path, model: str = BGE_MODEL):
     """Explicit fixture path, no sys.path changes; fallback is disabled."""
     fixture = Path(__file__).resolve().parents[3] / "tests/fixtures/synthetic_topics.py"
     templates = runpy.run_path(str(fixture))["TEMPLATES"]
@@ -28,7 +31,9 @@ def encoded_templates(directory: Path):
              "since Monday", "over the weekend", "after lunch", "before work", "at night")
     texts = [template.format(slot=f"{device} {time}") for topic in templates
              for template in topic for device in devices for time in times]
-    meta = {"model": "BAAI/bge-small-en-v1.5", "encoding_scheme": Embedder.encoding_scheme,
+    embedder = Embedder(model, fallback=None, batch_size=1)
+    # BGE metadata stays byte-identical, so the frozen v2 bank still validates.
+    meta = {"model": model, "encoding_scheme": embedder.encoding_scheme,
             "fixture_sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
             "texts_sha256": hashlib.sha256(json.dumps(texts).encode()).hexdigest()}
     target = directory / "template_encodings.npz"
@@ -37,7 +42,7 @@ def encoded_templates(directory: Path):
             if json.loads(str(cache["metadata"])) != meta:
                 raise ValueError("template cache provenance mismatch; do not overwrite")
             return cache["vectors"].copy(), meta
-    vectors = Embedder(meta["model"], fallback=None, batch_size=1).encode(texts).reshape(8, 5, 40, -1)
+    vectors = embedder.encode(texts).reshape(8, 5, 40, -1)
     np.savez_compressed(target, vectors=vectors, texts=np.asarray(texts),
                         metadata=np.asarray(json.dumps(meta, sort_keys=True)))
     return vectors, meta

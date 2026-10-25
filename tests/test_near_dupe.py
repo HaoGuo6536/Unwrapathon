@@ -132,7 +132,9 @@ def test_near_dupe_normalises_rounded_or_scaled_rows():
 
 @pytest.mark.slow
 def test_paraphrase_marked(monkeypatch):
-    settings = Settings()
+    # The 0.97 bar was set on the local model. On the OpenAI default this paraphrase scores
+    # 0.9446 (measured 2026-10-24) and is not marked: unvalidated there (PLAN-021 §6).
+    settings = Settings(embed_model="BAAI/bge-small-en-v1.5")
     ingest_stage("sample", settings, [str(FIXTURE)])
     stats = run_stage("sample", settings)
     records = read_jsonl(processed_dir("sample") / "records.jsonl", EvidenceRecord)

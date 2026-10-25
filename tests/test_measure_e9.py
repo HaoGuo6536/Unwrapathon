@@ -58,7 +58,8 @@ def test_cli_default_runs_cold_warm_on_production_default(monkeypatch, tmp_path)
 @pytest.fixture(scope="module")
 def planted_embeddings():
     texts, truth = make_corpus()
-    emb = Embedder(model_name=Settings().embed_model, fallback=None).encode(texts)
+    # The E2 variants were measured on the local model, not the OpenAI default (PLAN-021).
+    emb = Embedder(model_name="BAAI/bge-small-en-v1.5", fallback=None).encode(texts)
     order = np.argsort([f"b{i}" for i in range(len(emb))])
     return emb[order], truth[order]
 

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -57,6 +58,9 @@ class Settings:
     theme_purity_reask_percent: float = 0.0
     theme_purity_seed: int = 42
     theme_purity_min_interval: float = 0.0  # Shared request-start spacing; 0 adds no delay.
+    # Judge batches are independent: a typical build (about 50) sends them in one round. Still
+    # bounded, so the hub's answer cap overshoot and the request burst stay limited.
+    theme_purity_concurrency: int | None = 64
     # app_store is daily since 2026-10-21 (PLAN-006 §9; was 7): ~400 countable reviews a day,
     # 75% of theme-days reach n >= 5, and it matches the gate's daily training series.
     bucket_days: dict[str, int] = field(default_factory=lambda: {
@@ -116,3 +120,15 @@ def settings_sha256(settings: Settings, policy: dict | None) -> str:
 
 def load_env() -> None:
     dotenv.load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+
+
+# Embeddings have no local fallback (PLAN-021): a missing key stops the run instead.
+MISSING_OPENAI_KEY = ("OPENAI_API_KEY is not set. Add it to .env (see .env.example); "
+                      "embeddings use OpenAI text-embedding-3-small with no local fallback.")
+
+
+def require_openai_key() -> None:
+    """Exit before a live backend or build starts without the key (--offline runs are exempt)."""
+    load_env()
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise SystemExit("ERROR: " + MISSING_OPENAI_KEY)
