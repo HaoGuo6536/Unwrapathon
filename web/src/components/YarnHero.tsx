@@ -1,23 +1,30 @@
 import { useEffect, useRef } from 'react'
 import { reducedMotion } from '../motion'
 import { YARN_BANDS, YARN_SHADE } from '../visuals/yarn'
+import { follow, grabs, inside, settle } from '../visuals/yarn-hand'
 
-// The Build page's hero, on one canvas. A ball of yarn steers itself around the space like a
-// slither.io head, on smooth, gently curving turns. Its thread peels off the ball's side edge,
+// The Build page's hero, on one canvas. A ball of yarn rolls round and round in ovals, each oval
+// slowly turning and drifting across the space, so the thread it lays loops like a spirograph
+// (user brief, 2026-10-24: circles and ovals, not random directions). Its thread peels off the ball's side edge,
 // tangent to it, and the ball spins at exactly the rate that pays the thread out, so the yarn
 // visibly unwinds from the edge. The ball keeps most of its size for most of the run (its
 // thread is its volume) and only collapses at the end. A new ball then appears where the old
 // one started, rolls along the laid thread winding it up and growing, and arrives full at
-// the end, where it sets off on a new path. Turning is two slow sine waves plus a pull back
-// from the edges. No blur; frames run only while the hero is on screen and the tab visible.
+// the end, where it sets off on a new oval. Each oval's centre drifts toward an aim point kept
+// far enough inside the box that the whole oval fits. No blur; frames run only while the hero
+// is on screen and the tab visible.
+// While it travels the ball can be picked up and dragged: it follows the hand on a short leash
+// (yarn-hand.ts), still unwinding as it rolls, and when let go it carries on from where and
+// how fast it was going, on a new oval that leaves along the throw, easing back to its pace.
 const SPEED = 0.17       // box heights per second while unwinding
 const RUN = 20           // seconds to unwind one ball
 const HOLD = 0.6         // seconds between unwinding and picking up
 const PICKUP = 9         // seconds to wind the thread back up
+const DRIFT = 0.1        // the oval's centre moves at this share of the ball's speed
+const PRECESS = 0.12     // radians per second the oval itself turns
 const START = { x: 0.62, y: 0.26 }
 const TAU = Math.PI * 2
 const easeInOut = (t: number) => t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2
-const angleTo = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from))
 
 // One laid thread: points where it left the ball's edge, the heading there, and arc length.
 interface Thread { xs: number[]; ys: number[]; headings: number[]; lengths: number[] }
@@ -32,22 +39,61 @@ export function YarnHero() {
     let width = 0, height = 0, ratio = 1, radius = 0, length = 0, speed = 0, line = 3
     let colors = { yarn: '#d9774f', deep: '#9d4a2b', shade: '#1d1e30' }
     let phase: 'travel' | 'hold' | 'pickup' = 'travel', clock = 0
-    // The head: centre, heading, distance unwound, spin, and its turning waves.
-    let x = 0, y = 0, heading = 0, travelled = 0, spin = 0, waves = [0, 0, 1, 2], aim = [0, 0]
+    // The head: centre, heading, distance unwound and spin. It rides an oval with half-axes
+    // a and b, turned by tilt, at angle psi (sense +1 or -1) round a centre (cx, cy) that
+    // drifts toward aim.
+    let x = 0, y = 0, heading = 0, travelled = 0, spin = 0
+    let cx = 0, cy = 0, a = 1, b = 1, tilt = 0, psi = 0, sense = 1, aim = [0, 0]
     let thread: Thread = { xs: [], ys: [], headings: [], lengths: [] }
     let frame = 0, previous = -1, visible = true, disposed = false
+    // The pace it rolls at (cruising is `speed`), and the hand holding it, if any.
+    // `course` is the way the hand last moved it, which a released ball sets off along.
+    let pace = 0, held: number | null = null, hand: [number, number] = [0, 0], course = 0
 
     // Real yarn: the thread is the ball's volume, so the radius goes with the cube root.
     const unwinding = () => radius * Math.max(0, 1 - travelled / length) ** (1 / 3)
     const winding = (wound: number) => radius * Math.max(0.12, Math.min(1, wound / length) ** (1 / 3))
 
+    // Where an oval's centre may go: the whole oval, and the full-size ball that later winds
+    // the thread up beside it, stay inside the box.
+    function room(reach: number) {
+      const inset = 2 * radius + line + 4 + reach
+      const span = (low: number, high: number) => low <= high ? [low, high] : [(low + high) / 2, (low + high) / 2]
+      return [span(inset, width - inset), span(inset, height - inset)]
+    }
+    const ovalPoint = (angle: number) => {
+      const ex = a * Math.cos(angle), ey = b * Math.sin(angle)
+      return [ex * Math.cos(tilt) - ey * Math.sin(tilt), ex * Math.sin(tilt) + ey * Math.cos(tilt)]
+    }
     function setOff(fromX: number, fromY: number, towards: number) {
-      x = fromX; y = fromY; heading = towards; travelled = 0; spin = 0
-      waves = [Math.random() * TAU, Math.random() * TAU, 0.45 + Math.random() * 0.3, 1.3 + Math.random() * 0.5]
-      aim = [width * (0.3 + Math.random() * 0.4), height * (0.3 + Math.random() * 0.4)]
+      x = fromX; y = fromY; heading = towards; travelled = 0; spin = 0; pace = speed
+      fit(fromX, fromY, towards)
       thread = { xs: [], ys: [], headings: [], lengths: [] }
       lay(unwinding())
       phase = 'travel'; clock = 0
+    }
+    // A new oval through (fromX, fromY) whose tangent there points `towards`. Of a few tries,
+    // keep the one whose centre needs the least moving to fit inside the box.
+    function fit(fromX: number, fromY: number, towards: number) {
+      // The tightest turn, b * b / a, stays above 1.5 ball radii so the laid thread never kinks.
+      const size = Math.min(width, height)
+      let best = Infinity
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const ta = size * (0.24 + Math.random() * 0.08), tb = Math.max(ta * (0.62 + Math.random() * 0.2), Math.sqrt(1.5 * radius * ta))
+        const tsense = Math.random() < 0.5 ? 1 : -1, tpsi = Math.random() * TAU
+        // The oval's own tangent direction at tpsi, then the tilt that turns it onto `towards`.
+        const ttilt = towards - Math.atan2(tsense * tb * Math.cos(tpsi), -tsense * ta * Math.sin(tpsi))
+        const ex = ta * Math.cos(tpsi), ey = tb * Math.sin(tpsi)
+        const tcx = fromX - (ex * Math.cos(ttilt) - ey * Math.sin(ttilt)), tcy = fromY - (ex * Math.sin(ttilt) + ey * Math.cos(ttilt))
+        const [[left, right], [top, bottom]] = room(ta)
+        const miss = Math.max(0, left - tcx, tcx - right) + Math.max(0, top - tcy, tcy - bottom)
+        if (miss < best) { best = miss; [a, b, sense, psi, tilt, cx, cy] = [ta, tb, tsense, tpsi, ttilt, tcx, tcy] }
+      }
+      retarget()
+    }
+    function retarget() {
+      const [[left, right], [top, bottom]] = room(a)
+      aim = [left + Math.random() * (right - left), top + Math.random() * (bottom - top)]
     }
     // The thread leaves the ball on its right-hand side, where the spinning surface moves
     // backward at the ball's own speed, so the laid thread stays still on the ground.
@@ -78,28 +124,33 @@ export function YarnHero() {
         draw()
       }
     }
-    // Advance the head: two slow waves turn it, and the edges turn it back toward the middle.
+    // Advance the head round its oval at its pace (a thrown ball eases back to `speed`), while
+    // the oval turns and its centre drifts toward the aim point (a new one once it gets there).
     function step(dt: number) {
-      const t = travelled / speed, [a, b, f1, f2] = waves
-      let turn = 0.5 * Math.sin(f1 * t + a) + 0.28 * Math.sin(f2 * t + b)
-      // The thread leaves the ball's edge, so the ball never turns tighter than 1.3 radii:
-      // a tighter turn would fold the laid thread into a kink. Smaller balls turn tighter.
-      const r = unwinding(), circle = r * 1.3 + line
-      // Look a turning circle's width ahead; only if that point would leave the box does the
-      // ball bend back toward this run's aim point, so it roams freely until it nears a wall.
+      pace = settle(pace, speed, dt)
+      const along = Math.hypot(a * Math.sin(psi), b * Math.cos(psi)) || 1
+      psi += sense * pace * dt / along
+      tilt += PRECESS * dt
+      const toAim = Math.hypot(aim[0] - cx, aim[1] - cy), drift = DRIFT * speed * dt
+      if (toAim <= drift) retarget()
+      else { cx += (aim[0] - cx) / toAim * drift; cy += (aim[1] - cy) / toAim * drift }
+      const [ox, oy] = ovalPoint(psi), nx = cx + ox, ny = cy + oy
+      if (Math.hypot(nx - x, ny - y) > 1e-6) heading = Math.atan2(ny - y, nx - x)
       // The inset is two full radii: the ball that later winds this thread up arrives full
       // size beside it, and must still fit inside the box.
-      const look = 2 * circle, inset = 2 * radius + line + 4
-      const ahead = [x + Math.cos(heading) * look, y + Math.sin(heading) * look]
-      const over = Math.max(0, inset - ahead[0], ahead[0] - (width - inset), inset - ahead[1], ahead[1] - (height - inset))
-      if (over > 0) {
-        const pull = Math.min(1, over / look)
-        turn = turn * (1 - pull) + angleTo(heading, Math.atan2(aim[1] - y, aim[0] - x)) * 4 * pull
-      }
-      const limit = Math.min(2.6, speed / circle)
-      heading += Math.max(-limit, Math.min(limit, turn)) * dt
-      const distance = speed * dt
-      x += Math.cos(heading) * distance; y += Math.sin(heading) * distance
+      roll(nx, ny, 2 * radius + line + 4)
+    }
+    // A held frame: the hand pulls the ball toward itself and swings its heading round.
+    function drag(dt: number) {
+      const next = follow({ x, y, heading, pace }, hand, { radius: unwinding(), height }, dt)
+      heading = next.heading; pace = next.pace
+      if (next.moved) course = Math.atan2(next.y - y, next.x - x)
+      roll(next.x, next.y, 2 * radius + line + 4)
+    }
+    function roll(toX: number, toY: number, inset: number) {
+      const fromX = x, fromY = y
+      x = inside(toX, inset, width); y = inside(toY, inset, height)
+      const distance = Math.hypot(x - fromX, y - fromY)
       travelled = Math.min(length, travelled + distance)
       // Rolling without slipping at the edge: the spin pays out exactly the distance moved.
       spin += distance / Math.max(unwinding(), line)
@@ -160,14 +211,17 @@ export function YarnHero() {
         ball(x, y, unwinding(), spin)
       }
     }
+    // Reduced motion leaves the ball still unless a hand is moving it.
+    const running = () => held !== null || !reducedMotion()
     function tick(now: number) {
       frame = 0
-      if (disposed || !visible || document.hidden) { previous = -1; return }
+      if (disposed || !visible || document.hidden || !running()) { previous = -1; return }
       const dt = previous < 0 ? 0 : Math.min(0.05, (now - previous) / 1000)
       previous = now
       if (phase === 'travel') {
-        step(dt)
-        if (travelled >= length) { phase = 'hold'; clock = 0 }
+        if (held !== null) drag(dt); else step(dt)
+        // A ball dragged to its end drops from the hand like one that rolled there.
+        if (travelled >= length) { phase = 'hold'; clock = 0; release() }
       } else {
         clock += dt
         if (phase === 'hold' && clock >= HOLD) { phase = 'pickup'; clock = 0 }
@@ -180,7 +234,45 @@ export function YarnHero() {
       draw()
       frame = requestAnimationFrame(tick)
     }
-    const wake = () => { if (!frame && visible && !document.hidden && !reducedMotion() && width) frame = requestAnimationFrame(tick) }
+    const wake = () => { if (!frame && visible && !document.hidden && running() && width) frame = requestAnimationFrame(tick) }
+
+    // Only a travelling ball can be picked up; while one winds the thread back up, the hand
+    // has nothing to hold.
+    const point = (event: PointerEvent): [number, number] => {
+      const box = canvas!.getBoundingClientRect()
+      return [event.clientX - box.left, event.clientY - box.top]
+    }
+    const over = (event: PointerEvent) => phase === 'travel' && grabs(...point(event), { x, y }, unwinding())
+    function release() {
+      if (held === null) return
+      if (canvas!.hasPointerCapture?.(held)) canvas!.releasePointerCapture(held)
+      held = null
+      // A flick ends before the heading has swung round, so the ball sets off the way it was
+      // thrown rather than the way it happened to face, on a fresh oval leaving along it.
+      heading = course
+      fit(x, y, course)
+      canvas!.style.cursor = ''
+    }
+    function onDown(event: PointerEvent) {
+      if (held !== null || event.button !== 0 || !over(event)) return
+      event.preventDefault()
+      held = event.pointerId
+      hand = point(event)
+      course = heading
+      canvas!.setPointerCapture?.(event.pointerId)
+      canvas!.style.cursor = 'grabbing'
+      wake()
+    }
+    function onMove(event: PointerEvent) {
+      if (held === event.pointerId) hand = point(event)
+      else if (held === null) canvas!.style.cursor = over(event) ? 'grab' : ''
+    }
+    const onUp = (event: PointerEvent) => { if (held === event.pointerId) release() }
+    canvas.addEventListener('pointerdown', onDown)
+    canvas.addEventListener('pointermove', onMove)
+    canvas.addEventListener('pointerup', onUp)
+    canvas.addEventListener('pointercancel', onUp)
+    canvas.addEventListener('lostpointercapture', onUp)
 
     const resizer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { resize(); wake() }) : null
     resizer?.observe(canvas)
@@ -188,7 +280,14 @@ export function YarnHero() {
     watcher?.observe(canvas)
     document.addEventListener('visibilitychange', wake)
     resize(); wake()
-    return () => { disposed = true; cancelAnimationFrame(frame); resizer?.disconnect(); watcher?.disconnect(); document.removeEventListener('visibilitychange', wake) }
+    return () => {
+      disposed = true; cancelAnimationFrame(frame); resizer?.disconnect(); watcher?.disconnect(); document.removeEventListener('visibilitychange', wake)
+      canvas.removeEventListener('pointerdown', onDown)
+      canvas.removeEventListener('pointermove', onMove)
+      canvas.removeEventListener('pointerup', onUp)
+      canvas.removeEventListener('pointercancel', onUp)
+      canvas.removeEventListener('lostpointercapture', onUp)
+    }
   }, [])
   return <div className="yarn-hero" aria-hidden="true"><canvas ref={ref} /></div>
 }
