@@ -139,6 +139,9 @@ def run_one(stage: str, args, settings, *, timings=None):
         raw = args.raw if args.raw is not None else previous.get("raw_files", [])
         window = args.window_days if args.window_days is not None else previous.get("window_days")
         kwargs = {"raw_globs": raw, "window_days": window}
+        if getattr(args, "replace_records", False):
+            kwargs.update(replace_records=True, selection_end=args.selection_end,
+                          max_items=args.max_items)
     elif stage == "embed":
         kwargs = {"embed_model": args.embed_model}
         if args.offline:
@@ -171,6 +174,10 @@ def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
     parser.add_argument("--split-params", help="replacement params.json (requires its explicit SHA-256)")
     parser.add_argument("--split-params-sha256")
     parser.add_argument("--window-days", type=float)
+    parser.add_argument("--selection-end", type=float)
+    parser.add_argument("--max-items", type=int)
+    parser.add_argument("--replace-records", action="store_true",
+                        help="Rebuild records from the selected raw window instead of merging old records")
     parser.add_argument("--label-model")
     parser.add_argument("--purity-model", help="judge model for the label provider (Gemini or OpenAI)")
     parser.add_argument("--purity-reask-percent", type=float, default=None,
