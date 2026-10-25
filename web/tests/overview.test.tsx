@@ -55,7 +55,7 @@ it('sends keyword selection to the API and keeps the full-dataset summaries unch
   expect(screen.queryByRole('button', { name: 'Next reviews' })).toBeNull()
   expect(lastRequest().get('keyword')).toBe('soundtrack')
   expect(lastRequest().get('offset')).toBe('0')
-  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews, 71.4 percent' })
+  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews' })
   expect(keyword.getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByRole('region', { name: 'Review activity' }).textContent).toBe(activity)
   expect(screen.getByRole('region', { name: 'Review sentiment' }).textContent).toBe(sentiment)
@@ -190,7 +190,7 @@ it('keeps sentiment and filters ahead of the supporting charts in reading and ke
   for (let index = 1; index < regions.length; index++) {
     expect(regions[index - 1].compareDocumentPosition(regions[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   }
-  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews, 71.4 percent' })
+  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews' })
   const filter = within(screen.getByRole('group', { name: 'Sentiment' })).getByRole('button', { name: 'All' })
   expect(filter.compareDocumentPosition(keyword) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })

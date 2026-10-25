@@ -42,8 +42,16 @@ describe('share helpers', () => {
 })
 
 describe('share chart on a card', () => {
-  it('headlines observed share and labels the EMA line without a frozen note', () => {
+  it('headlines review counts and charts reviews per day with a 7-day average line', () => {
     const { container } = render(<InsightCard insight={{ ...run.themes[0], state: frozenState() }} meta={{ ...run.meta, fallbacks: [FROZEN] }} />)
+    expect(container.querySelector('.history-latest strong')?.textContent).toBe('5')
+    expect(container.querySelector('.history-latest')?.textContent).toBe('5reviews · last 7 days')
+    expect(screen.getByRole('img', { name: /^Reviews per day over 9 buckets: bars are the reviews each day, the line is the 7-day average; latest count = 0; latest average = 1; zero-based y axis from 0 to 2/ })).toBeTruthy()
+    expect(container.querySelectorAll('rect.sparkline-bar')).toHaveLength(5)
+    expect([...container.querySelectorAll('.sparkline-dates span')].map((item) => item.textContent)).toEqual(['Jul 24', 'Aug 1'])
+  })
+  it('headlines observed share and labels the EMA line when the server sends no counts', () => {
+    const { container } = render(<InsightCard insight={{ ...run.themes[0], state: { ...frozenState(), n: undefined } }} meta={{ ...run.meta, fallbacks: [FROZEN] }} />)
     expect(container.querySelector('.history-latest strong')?.textContent).toBe('7.1%')
     expect(container.querySelector('.history-latest')?.textContent).toBe('7.1%of reviews · last 7 days')
     // The legend and axis scale are removed; the accessible title still names both series and the scale.

@@ -24,8 +24,10 @@ function layout(width: number, count: number) {
   return { radius, ground, height: ground + DOT_DROP + 18, first, span, at, end, length: end - first, originX, originY }
 }
 
-export function YarnProgress({ titles, index, track, onJump }: {
-  titles: string[]; index: number; track: RefObject<HTMLDivElement | null>; onJump: (index: number) => void
+// `axis` is the track's scroll direction: the deck pages sideways ('x'), the Topics rail
+// follows a track that pages downwards ('y') and is drawn turned on its side.
+export function YarnProgress({ titles, index, track, onJump, axis = 'x' }: {
+  titles: string[]; index: number; track: RefObject<HTMLDivElement | null>; onJump: (index: number) => void; axis?: 'x' | 'y'
 }) {
   const host = useRef<HTMLDivElement>(null), ball = useRef<SVGSVGElement>(null), spin = useRef<SVGGElement>(null)
   const strand = useRef<HTMLSpanElement>(null), ahead = useRef<HTMLSpanElement>(null), tail = useRef<SVGPathElement>(null)
@@ -65,16 +67,16 @@ export function YarnProgress({ titles, index, track, onJump }: {
   useEffect(() => {
     const element = track.current
     if (!element || typeof ResizeObserver !== 'function') return
-    const observer = new ResizeObserver(() => { trackWidth.current = element.clientWidth })
+    const observer = new ResizeObserver(() => { trackWidth.current = axis === 'y' ? element.clientHeight : element.clientWidth })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [track])
+  }, [track, axis])
   useLayoutEffect(() => {
     const element = track.current
     // Without a laid-out track (tests, first paint) the ball sits on the current page.
     const position = () => {
-      const pageWidth = trackWidth.current || element?.clientWidth
-      return element && pageWidth ? element.scrollLeft / pageWidth : index
+      const pageWidth = trackWidth.current || (axis === 'y' ? element?.clientHeight : element?.clientWidth)
+      return element && pageWidth ? (axis === 'y' ? element.scrollTop : element.scrollLeft) / pageWidth : index
     }
     draw(position())
     if (!element) return
@@ -82,7 +84,7 @@ export function YarnProgress({ titles, index, track, onJump }: {
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(position()) }) }
     element.addEventListener('scroll', onScroll, { passive: true })
     return () => { element.removeEventListener('scroll', onScroll); cancelAnimationFrame(frame) }
-  }, [draw, index, track])
+  }, [draw, index, track, axis])
   const box = YARN_BOX
   return <div className="yarn" ref={host} style={{ height: shape.height }}>
     {/* The strand, ball and turn are set by draw(), never by React, so a re-render

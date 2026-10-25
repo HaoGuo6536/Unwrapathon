@@ -22,6 +22,14 @@ export function recentShare(state: TemporalState): RecentShare | null {
   return { share: recent.reduce((sum, value) => sum + value, 0) / recent.length, reviews, buckets: x.length - start }
 }
 
+// Trailing mean over the last `window` buckets (fewer at the start), for a smoothed count line.
+export function rollingMean(values: number[], window = RECENT_BUCKETS): number[] {
+  return values.map((_, i) => {
+    const slice = values.slice(Math.max(0, i - window + 1), i + 1).filter(Number.isFinite)
+    return slice.length ? slice.reduce((sum, value) => sum + value, 0) / slice.length : NaN
+  })
+}
+
 export function bucketUnit(seconds: number | null | undefined): string {
   return seconds === 86400 ? 'day' : 'bucket'
 }
@@ -31,4 +39,12 @@ export function bucketDates(origin: number | null | undefined, seconds: number |
   const date = (bucket: number) => new Date((origin + bucket * seconds) * 1000)
     .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
   return [date(0), date(buckets - 1)]
+}
+
+// A round axis top for counts: three equal steps of 1, 2 or 5 times a power of ten.
+export function chartCeiling(max: number) {
+  if (max <= 3) return 3
+  const step = 10 ** Math.floor(Math.log10(max / 3))
+  const unit = [1, 2, 5, 10].find(value => value * step * 3 >= max) ?? 10
+  return unit * step * 3
 }

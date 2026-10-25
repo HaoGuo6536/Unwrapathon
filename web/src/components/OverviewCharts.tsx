@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import type { OverviewActivity, OverviewData, ReviewSentiment } from '../api/types'
+import { chartCeiling } from '../api/share'
 import './overview-charts.css'
 
 const sentimentOrder: ReviewSentiment[] = ['positive', 'neutral', 'negative', 'unrated']
@@ -31,13 +32,6 @@ function latestDays(data: OverviewData): OverviewActivity[] {
     const date = new Date(lastDate.getTime() - (6 - index) * 86_400_000).toISOString().slice(0, 10)
     return byDate.get(date) ?? { date, count: 0, positive: 0, neutral: 0, negative: 0, unrated: 0 }
   })
-}
-
-function chartCeiling(max: number) {
-  if (max <= 3) return 3
-  const step = 10 ** Math.floor(Math.log10(max / 3))
-  const unit = [1, 2, 5, 10].find(value => value * step * 3 >= max) ?? 10
-  return unit * step * 3
 }
 
 function ratingNote(data: OverviewData) {
