@@ -30,8 +30,9 @@ export async function detectHub(signal: AbortSignal): Promise<HubMode> {
   const query = new URLSearchParams(window.location.search)
   let saved: string | null = null
   try { saved = localStorage.getItem(LAST_DATASET) } catch { /* Use the hub default instead. */ }
+  // A dataset in the link wins, then the last one used here, then the top of the list.
   const selected = query.has('dataset') ? query.get('dataset')! :
-    datasets.some((row) => row.slug === saved) ? saved : info.default_dataset
+    datasets.some((row) => row.slug === saved) ? saved : datasets[0]?.slug ?? null
   const known = datasets.some((row) => row.slug === selected)
   if (known && selected) { configureDataset(selected); rememberDataset(selected) }
   return { info, datasets, selected: known ? selected : null, unknown: query.has('dataset') && !known ? selected : null }

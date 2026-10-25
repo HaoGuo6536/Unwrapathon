@@ -56,7 +56,8 @@ export interface Topic {
   drift?: { delta: number; p: number; shifting: boolean }
 }
 export interface RunRecord { source_type: SourceType; source_uri: string; content_raw: string; timestamp_source: number }
-export interface RecordDetail extends RunRecord { record_id: string }
+// sentiment: the Overview's per-review polarity (stars or a Steam recommendation).
+export interface RecordDetail extends RunRecord { record_id: string; sentiment?: ReviewSentiment }
 export interface Counts {
   raw_items: number | null; records: number | null; exact_duplicates: number | null
   near_duplicates: number | null; blocks: number | null; noise_blocks: number | null; themes: number

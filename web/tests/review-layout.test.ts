@@ -9,13 +9,14 @@ it('includes the rotated corners in each strip’s measured bounds', () => {
   expect(bounds).toEqual(rotatedReviewSize({ width: 400, height: 100, angle: 2 }))
 })
 
-it('settles eight varied strips in reading order inside three bottom-anchored rows', () => {
+it('settles eight varied strips in reading order inside three top-anchored rows', () => {
   const sizes: ReviewSize[] = [320, 350, 420, 310, 260, 360, 400, 280].map((width, index) => ({ width, height: index === 2 ? 104 : 82, angle: index % 5 - 2 }))
   const pages = layoutReviews(sizes, 1200, 370)
   expect(pages).toHaveLength(1)
   expect(pages[0].items.map((item) => item.index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7])
-  expect(new Set(pages[0].items.map((item) => Math.round(item.y + item.boundsHeight))).size).toBe(3)
-  expect(Math.max(...pages[0].items.map((item) => item.y + item.boundsHeight))).toBeCloseTo(358)
+  // Rows hang from the top of the field, each strip from its row's top edge.
+  expect(new Set(pages[0].items.map((item) => Math.round(item.y))).size).toBe(3)
+  expect(Math.min(...pages[0].items.map((item) => item.y))).toBe(12)
   for (const item of pages[0].items) {
     expect(item.x).toBeGreaterThanOrEqual(12)
     expect(item.y).toBeGreaterThanOrEqual(12)

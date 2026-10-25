@@ -53,11 +53,10 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(post[1]?.headers).toEqual({ 'Content-Type': 'application/json' })
   current = makeJob({ state: 'succeeded' })
   // A remount represents returning to the latest job; the timer itself is covered below.
-  cleanup(); render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
+  cleanup(); render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Thirty' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Open Steam: Thirty' }))
   expect(open).toHaveBeenCalledWith('steam_30')
-  expect(screen.getByText('Processed 12 records')).toBeTruthy()
   expect(screen.queryByText(/VERIFIED/)).toBeNull()
 })
 it('Google Play results show developer, an Open button when built, and protected status', async () => {
@@ -162,53 +161,74 @@ it('409 busy shows the running job from /builds', async () => {
 it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as const)('%s shows its exact plain hint and Resume preserves request', async (state) => {
   current = makeJob({ state, hint: `hint for ${state}`, error: state === 'failed' ? 'FAILED pipeline: fixture failure' : null })
   const resume = vi.fn()
-  render(<BuildProgress initial={current} onResume={resume} busy={false} />)
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={resume} busy={false} />)
   expect(screen.getByText(`hint for ${state}`)).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
   expect(resume).toHaveBeenCalledWith({ ...body, rebuild: true })
   expect(document.querySelector('[aria-live="polite"]')).toBeTruthy()
+  // Counts belong to a running build only.
+  expect(screen.queryByText(/elapsed|Classification progress|Processing/)).toBeNull()
 })
-it('a finished chunked build offers 30 more days as a whole-window rebuild (PLAN-020 D3)', () => {
+it('a finished build is one bar that opens the dataset, with no counts, log or extra buttons', () => {
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
-  const resume = vi.fn()
-  render(<BuildProgress initial={done} onResume={resume} busy={false} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Add 30 days' }))
-  expect(resume).toHaveBeenCalledWith({ ...body, rebuild: true, chunk_days: 0, days: 60 })
+  const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
+  render(<BuildProgress initial={done} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
+  expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open Steam: Thirty'])
+  expect(screen.queryByText(/records|elapsed|Classification progress|Build complete|Log/)).toBeNull()
+  expect(screen.queryByRole('progressbar')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Open Steam: Thirty' }))
+  expect(open).toHaveBeenCalledWith('steam_30')
 })
 it('Cancel sends JSON DELETE and renders the cancelled hint', async () => {
-  render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   await screen.findByText('Build cancelled')
   expect(screen.getByText('build cancelled; answers so far are cached')).toBeTruthy()
   expect(fetchMock).toHaveBeenCalledWith('/api/builds/job1', expect.objectContaining({ method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
 })
-it('polls every 2 seconds, marks stages, limits logs to 20, and stops at terminal state', async () => {
+it('polls every 2 seconds, marks stages, shows counts while running, and stops at terminal state', async () => {
   vi.useFakeTimers()
-  render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   await act(async () => {})
   expect(fetchMock).toHaveBeenCalledTimes(1)
   // One bar: 2 of the 11 requested stages done, the running step and counts written under it.
-  const bar = screen.getByRole('progressbar', { name: 'Build progress' })
+  const bar = screen.getByRole('progressbar', { name: 'Steam: Thirty build progress' })
   expect(bar.getAttribute('aria-valuenow')).toBe('18')
   expect(bar.getAttribute('aria-valuetext')).toBe('Embedding text…')
   expect(screen.getByText('Processing 12 records…')).toBeTruthy()
   expect(screen.getByText('5 s elapsed')).toBeTruthy()
   expect(screen.getByText('Classification progress 7 / 321')).toBeTruthy()
-  expect(document.querySelector('pre')?.textContent?.split('\n')).toHaveLength(20)
-  expect(document.querySelector('pre')?.textContent).not.toContain('line 9\n')
+  expect(document.querySelector('pre, details')).toBeNull()
   await act(async () => { await vi.advanceTimersByTimeAsync(1999) }); expect(fetchMock).toHaveBeenCalledTimes(1)
   current = makeJob({ state: 'succeeded' })
   await act(async () => { await vi.advanceTimersByTimeAsync(1) }); expect(fetchMock).toHaveBeenCalledTimes(2)
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) }); expect(fetchMock).toHaveBeenCalledTimes(2)
-  expect(screen.getByText('Build complete')).toBeTruthy()
-  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100')
+  // Done: the row turns into the dataset's bar and the counts go away.
+  expect(screen.getByRole('button', { name: 'Open Steam: Thirty' })).toBeTruthy()
+  expect(screen.queryByText(/elapsed/)).toBeNull()
+})
+it('lists every dataset as a bar, shows a dataset’s unfinished build in its row, and puts unlisted builds first', async () => {
+  const datasets = [{ slug: 'steam_10', title: 'Ten', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false, has_unwrapped: true },
+    { slug: 'steam_30', title: 'Thirty', source_type: 'steam' as const, records: 12, topics: 2, window: 30, created_at: 1, protected: false, loaded: false, has_unwrapped: true }]
+  const jobs = [makeJob({ job_id: 'done10', slug: 'steam_10', state: 'succeeded' }), current,
+    makeJob({ job_id: 'new', slug: 'gplay_x', state: 'cancelled', started_at: 2, request: { ...body, source: 'gplay', app_id: 'x', title: 'Ex' } })]
+  fetchMock.mockImplementation(async (url) => url === '/api/builds' ? json(jobs) : json(jobs.find((job) => url === `/api/builds/${job.job_id}`)))
+  const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
+  render(<Build info={info} datasets={datasets} />)
+  await screen.findByText('Embedding text…')
+  const rows = within(screen.getByRole('list', { name: 'Datasets' })).getAllByRole('listitem')
+  expect(rows.map((row) => row.querySelector('.build-row-title')?.textContent)).toEqual(['Google Play: Ex', 'Steam: Ten', 'Steam: Thirty'])
+  expect(within(rows[0]).getByText('Build cancelled')).toBeTruthy()
+  expect(within(rows[2]).getByRole('progressbar', { name: 'Steam: Thirty build progress' })).toBeTruthy()
+  fireEvent.click(within(rows[1]).getByRole('button', { name: 'Open Steam: Ten' }))
+  expect(open).toHaveBeenCalledWith('steam_10')
 })
 it('returning to Build shows active rather than latest terminal job, then latest if none active', async () => {
   const original = fetchMock.getMockImplementation()!
-  fetchMock.mockImplementation(async (url, init) => url === '/api/builds' ? json([makeJob({ job_id: 'old', state: 'failed' }), current]) : original(url, init))
+  fetchMock.mockImplementation(async (url, init) => url === '/api/builds' ? json([makeJob({ job_id: 'old', state: 'failed', started_at: 0 }), current]) : original(url, init))
   render(<Build info={info} />)
   await screen.findByText('Embedding text…')
-  expect(fetchMock.mock.calls.some(([url]) => url === '/api/builds/job1')).toBe(true)
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/builds/job1')).toBe(true))
   cleanup(); current = makeJob({ state: 'capped', hint: 'resume to continue; answers so far are cached' })
   render(<Build info={info} />)
   expect(await screen.findByText('resume to continue; answers so far are cached')).toBeTruthy()
@@ -224,7 +244,7 @@ it('search errors show the hub message and no selected product', async () => {
 })
 it('poll failure is visible with a retry, and unmount aborts pending requests', async () => {
   fetchMock.mockResolvedValue(json({ detail: 'progress unavailable' }, 503))
-  const view = render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
+  const view = render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   await screen.findByRole('alert')
   fetchMock.mockResolvedValue(json(current))
   fireEvent.click(screen.getByRole('button', { name: 'Retry progress' }))
@@ -264,7 +284,7 @@ it('source tabs support arrow, Home and End keyboard navigation', () => {
 })
 it('Cancel stops the polling timer and aborts any older progress request', async () => {
   vi.useFakeTimers()
-  render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   await act(async () => {})
   const signal = fetchMock.mock.calls[0][1]?.signal
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))

@@ -53,6 +53,8 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     meta = {**payload["meta"], "dataset": run.dataset}
     directory = Path(run_path).parent
     overview = OverviewSnapshot(run, directory)
+    # The Overview's per-review polarity, so a single record can say whether it was a good review.
+    sentiments = {row["record_id"]: row["sentiment"] for row in overview.rows}
     unwrapped, unwrapped_fallbacks = load_unwrapped(directory / "unwrapped.json", directory)
     fragment_pool, fragment_fallbacks = load_fragment_pool(
         directory / "fragments.json", directory, allow_embedding_fallback=True)
@@ -174,7 +176,8 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     def record_detail(record_id: str):
         if record_id not in payload["records"]:
             raise HTTPException(404, "Unknown record")
-        return {"record_id": record_id, **payload["records"][record_id]}
+        return {"record_id": record_id, **payload["records"][record_id],
+                "sentiment": sentiments.get(record_id, "unrated")}
 
     @app.post("/ask")
     def ask(request: AskRequest):
