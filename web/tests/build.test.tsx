@@ -28,12 +28,14 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); configureDataset(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); fetchMock.mockReset() })
 async function choose() {
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: '30' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Thirty', { selector: 'strong' })
 }
 it('search only on submit, then build JSON includes chosen title, bounds and defaults', async () => {
   render(<Build info={info} />)
+  expect(screen.queryByLabelText('Store link or ID')).toBeNull()
+  expect(screen.getByText('Links/IDs are also accepted')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'Thirty' } })
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/search'))).toBe(false)
   fireEvent.submit(screen.getByLabelText('Search by name').closest('form')!)
@@ -44,7 +46,7 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
   expect(screen.getByText('Usually 80–350 model answers; stops at 321')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(post[0]).toBe('/api/builds'); expect(JSON.parse(String(post[1]?.body))).toEqual(body)
   expect(post[1]?.headers).toEqual({ 'Content-Type': 'application/json' })
@@ -54,7 +56,7 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   fireEvent.click(await screen.findByRole('button', { name: 'Open Thirty' }))
   expect(open).toHaveBeenCalledWith('steam_30')
-  expect(screen.getByText('12 records · 3 themes · 2 topics')).toBeTruthy()
+  expect(screen.getByText('Processed 12 records')).toBeTruthy()
   expect(screen.getByText('VERIFIED: 1')).toBeTruthy()
 })
 it('Google Play results show developer, ID, already built Open and protected status', async () => {
@@ -63,8 +65,8 @@ it('Google Play results show developer, ID, already built Open and protected sta
   fireEvent.click(screen.getByRole('tab', { name: 'Google Play' }))
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
   fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: 'com.example.app' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
   expect(screen.getByText(/Example Dev/)).toBeTruthy()
   expect(screen.getByText('ID: com.example.app')).toBeTruthy()
@@ -74,13 +76,13 @@ it('Google Play results show developer, ID, already built Open and protected sta
   expect(screen.getByRole('button', { name: 'Build' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('lang=fr&country=ca'))).toBe(true)
 })
-it('offline mode disables name search but parses paste through /search and forces cached builds', async () => {
+it('offline mode keeps the one search field for links and IDs, parsed through /search, and forces cached builds', async () => {
   render(<Build info={{ ...info, search_enabled: false, offline: true }} />)
-  expect(screen.getByLabelText('Search by name')).toHaveProperty('disabled', true)
-  expect(screen.getByText(/Name search is disabled/)).toBeTruthy()
+  expect(screen.getByLabelText('Search by name')).toHaveProperty('disabled', false)
+  expect(screen.getByText('Links/IDs are also accepted')).toBeTruthy()
   await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body)).offline).toBe(true)
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/search?source=steam&q=30'))).toBe(true)
@@ -102,7 +104,7 @@ it('409 exists offers Open and Rebuild; Rebuild posts the same request with rebu
   expect(actions.getByRole('button', { name: 'Open Thirty' })).toBeTruthy()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   expect(JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').at(-1)![1]?.body))).toEqual({ ...body, rebuild: true })
 })
 it('409 for an unfinished earlier build offers Rebuild but no Open', async () => {
@@ -114,17 +116,17 @@ it('409 for an unfinished earlier build offers Rebuild but no Open', async () =>
   expect(actions.queryByRole('button', { name: /^Open/ })).toBeNull()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   expect(JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').at(-1)![1]?.body))).toEqual({ ...body, rebuild: true })
 })
 it('a pasted ID titled with itself sends a null title, keeping any stored title', async () => {
   results = [{ source: 'steam', app_id: '30', title: '30', exists: false, protected: false }]
   render(<Build info={info} />)
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: '30' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('30', { selector: 'strong' })
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, title: null })
 })
@@ -139,14 +141,14 @@ it('starting a build during a search clears the searching state', async () => {
   current = capped
   render(<Build info={info} />)
   await screen.findByText('resume to continue; answers so far are cached')
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: '30' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Searching…')
   current = makeJob({ job_id: 'job2' }); postBody = current
   fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   expect(screen.queryByText('Searching…')).toBeNull()
-  expect(screen.getByLabelText('Store link or ID')).toHaveProperty('disabled', false)
+  expect(screen.getByLabelText('Search by name')).toHaveProperty('disabled', false)
 })
 it('409 busy shows the running job from /builds', async () => {
   postStatus = 409; postBody = { detail: 'Another build is running' }
@@ -155,7 +157,7 @@ it('409 busy shows the running job from /builds', async () => {
   fetchMock.mockImplementation(async (url, init) => url === '/api/builds' && init?.method !== 'POST' ? json([current]) : original(url, init))
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Another build is running')
-  expect(await screen.findByText('Running · Embed text')).toBeTruthy()
+  expect(await screen.findByText('Embedding text…')).toBeTruthy()
 })
 it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as const)('%s shows its exact plain hint and Resume preserves request', async (state) => {
   current = makeJob({ state, hint: `hint for ${state}`, error: state === 'failed' ? 'FAILED pipeline: fixture failure' : null })
@@ -185,8 +187,13 @@ it('polls every 2 seconds, marks stages, limits logs to 20, and stops at termina
   render(<BuildProgress initial={current} onResume={vi.fn()} busy={false} />)
   await act(async () => {})
   expect(fetchMock).toHaveBeenCalledTimes(1)
-  expect(document.querySelectorAll('[data-state="done"]')).toHaveLength(2)
-  expect(document.querySelector('[aria-current="step"]')?.textContent).toContain('Embed text')
+  // One bar: 2 of the 11 requested stages done, the running step and counts written under it.
+  const bar = screen.getByRole('progressbar', { name: 'Build progress' })
+  expect(bar.getAttribute('aria-valuenow')).toBe('18')
+  expect(bar.getAttribute('aria-valuetext')).toBe('Embedding text…')
+  expect(screen.getByText('Processing 12 records…')).toBeTruthy()
+  expect(screen.getByText('5 s elapsed')).toBeTruthy()
+  expect(screen.getByText('Classification progress 7 / 321')).toBeTruthy()
   expect(document.querySelector('pre')?.textContent?.split('\n')).toHaveLength(20)
   expect(document.querySelector('pre')?.textContent).not.toContain('line 9\n')
   await act(async () => { await vi.advanceTimersByTimeAsync(1999) }); expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -194,12 +201,13 @@ it('polls every 2 seconds, marks stages, limits logs to 20, and stops at termina
   await act(async () => { await vi.advanceTimersByTimeAsync(1) }); expect(fetchMock).toHaveBeenCalledTimes(2)
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) }); expect(fetchMock).toHaveBeenCalledTimes(2)
   expect(screen.getByText('Build complete')).toBeTruthy()
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('100')
 })
 it('returning to Build shows active rather than latest terminal job, then latest if none active', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (url, init) => url === '/api/builds' ? json([makeJob({ job_id: 'old', state: 'failed' }), current]) : original(url, init))
   render(<Build info={info} />)
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   expect(fetchMock.mock.calls.some(([url]) => url === '/api/builds/job1')).toBe(true)
   cleanup(); current = makeJob({ state: 'capped', hint: 'resume to continue; answers so far are cached' })
   render(<Build info={info} />)
@@ -209,8 +217,8 @@ it('search errors show the hub message and no selected product', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (url, init) => String(url).startsWith('/api/search') ? json({ detail: 'search unavailable; paste a store link or ID' }, 502) : original(url, init))
   render(<Build info={info} />)
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: '30' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   expect((await screen.findByRole('alert')).textContent).toContain('search unavailable; paste a store link or ID')
   expect(screen.getByRole('button', { name: 'Build' })).toHaveProperty('disabled', true)
 })
@@ -235,11 +243,11 @@ it('Google Play build preserves chosen title and explicit window, locale and cac
   fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
   fireEvent.click(screen.getByLabelText('Use cached data only (no model calls)'))
   fireEvent.click(screen.getByLabelText('Rehearse the note card (1–2 model calls)'))
-  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: 'com.example.app' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Look up ID' }))
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText('Running · Embed text')
+  await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, source: 'gplay', app_id: 'com.example.app', title: 'Example', days: 30, max_items: 500, lang: 'fr', country: 'ca', offline: true, rehearse_c8: false })
 })

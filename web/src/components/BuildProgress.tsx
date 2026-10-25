@@ -3,10 +3,11 @@ import { errorMessage, isAbortError } from '../api/client'
 import { cancelBuild, getBuild, isActive, openDataset } from '../api/hub'
 import type { BuildJob, BuildRequest } from '../api/types'
 
+// Pipeline stages in order, each with the line shown under the bar while it runs.
 const stages = [
-  ['pull', 'Fetch reviews'], ['ingest', 'Prepare records'], ['embed', 'Embed text'], ['themes', 'Find themes'],
-  ['temporal', 'Track changes'], ['label', 'Label themes'], ['purity', 'Check membership'], ['group', 'Group topics'],
-  ['report', 'Write report'], ['unwrapped', 'Build recap'], ['rehearse', 'Rehearse note card'],
+  ['pull', 'Fetching reviews'], ['ingest', 'Preparing records'], ['embed', 'Embedding text'], ['themes', 'Finding themes'],
+  ['temporal', 'Tracking changes'], ['label', 'Labelling themes'], ['purity', 'Checking membership'], ['group', 'Grouping topics'],
+  ['report', 'Writing report'], ['unwrapped', 'Building recap'], ['rehearse', 'Rehearsing note card'],
 ]
 const stateNames = { queued: 'Queued', running: 'Running', succeeded: 'Build complete', failed: 'Build failed',
   quota_stopped: 'Quota stop', capped: 'Answer cap reached', cancelled: 'Build cancelled', interrupted: 'Build interrupted' }
@@ -45,24 +46,25 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
   }, [cancelling, job.job_id])
   const active = isActive(job)
   const title = job.request.title || job.slug
+  // One bar: the share of this build's stages that are done. Rehearsal counts only when requested.
+  const planned = stages.filter(([key]) => key !== 'rehearse' || (!job.request.offline && job.request.rehearse_c8))
+  const done = job.state === 'succeeded' ? planned.length : planned.filter(([key]) => job.stages_done.includes(key)).length
+  const percent = Math.round(100 * done / planned.length)
+  const step = job.state === 'queued' ? 'Queued…' : active ? `${stages.find(([key]) => key === job.stage)?.[1] ?? job.stage}…` : stateNames[job.state]
+  const records = job.state === 'succeeded' ? `Processed ${(job.summary.records ?? job.raw.records ?? 0).toLocaleString('en-US')} records`
+    : active && job.raw.records !== null ? `Processing ${job.raw.records.toLocaleString('en-US')} records…` : null
   return <section className="build-progress" aria-labelledby="build-progress-heading">
     <h2 id="build-progress-heading">{title}</h2>
-    <p aria-live="polite" aria-atomic="true">{stateNames[job.state]}{active ? ` · ${stages.find(([key]) => key === job.stage)?.[1] ?? job.stage}` : ''}</p>
-    <p>{Math.floor(job.elapsed_s)} s elapsed · Model answers: {job.gemini_answers} / {job.call_cap}</p>
-    {job.raw.records !== null && <p>Raw records: {job.raw.records.toLocaleString('en-US')}</p>}
-    <ol className="build-stages">{stages.map(([key, name]) => {
-      const done = job.stages_done.includes(key)
-      const current = active && job.stage === key
-      return <li key={key} aria-current={current ? 'step' : undefined} data-state={done ? 'done' : current ? 'current' : 'pending'}>
-        <span>{done ? 'Done' : current ? 'Current' : 'Pending'}</span> {name}
-        {key === 'rehearse' && (job.request.offline || !job.request.rehearse_c8) && ' (not requested for this build)'}
-      </li>
-    })}</ol>
+    <div className="build-bar" role="progressbar" aria-label="Build progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} aria-valuetext={step}
+      data-state={job.state}><span style={{ transform: `scaleX(${percent / 100})` }} /></div>
+    <p className="build-step" aria-live="polite" aria-atomic="true">{step}</p>
+    {records && <p>{records}</p>}
+    <p>{Math.floor(job.elapsed_s)} s elapsed</p>
+    <p>Classification progress {job.gemini_answers} / {job.call_cap}</p>
     {job.error && <p className="error">{job.error}</p>}
     {job.hint && <p>{job.hint}</p>}
     {job.raw.cached_today && !job.hint?.includes("today's pull") && <p>This rebuild reuses today's pull; its window and limit stay as first pulled.</p>}
     {job.state === 'succeeded' && <>
-      <p>{job.summary.records} records · {job.summary.themes} themes · {job.summary.topics} topics</p>
       <ul>{Object.entries(job.summary.verdicts).map(([verdict, count]) => <li key={verdict}>{verdict}: {count}</li>)}</ul>
       <button className="btn-primary" onClick={() => openDataset(job.slug)}>Open {title}</button>
       {job.summary.pulled_days != null && job.summary.pulled_days < 365 && <button disabled={busy}

@@ -8,7 +8,6 @@ import { BuildProgress } from '../components/BuildProgress'
 export function Build({ info }: { info: HubInfo }) {
   const [source, setSource] = useState<'steam' | 'gplay'>('steam')
   const [query, setQuery] = useState('')
-  const [paste, setPaste] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
   const [options, setOptions] = useState({ days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
@@ -78,7 +77,6 @@ export function Build({ info }: { info: HubInfo }) {
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
   return <section className="page build-page">
     <h1 className="page-title">Add a game or app</h1>
-    <p className="page-lede">Find a product, choose the review window, then press Build.</p>
     <div className="source-tabs" role="tablist" aria-label="Source" onKeyDown={(event) => {
       if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
@@ -89,16 +87,12 @@ export function Build({ info }: { info: HubInfo }) {
       {(['steam', 'gplay'] as const).map((value) => <button key={value} type="button" role="tab" id={`source-${value}`} aria-selected={source === value} aria-controls="source-panel" tabIndex={source === value ? 0 : -1} disabled={busy} onClick={() => changeSource(value)}>{value === 'steam' ? 'Steam' : 'Google Play'}</button>)}
     </div>
     <div role="tabpanel" id="source-panel" aria-labelledby={`source-${source}`}>
+    {/* One field: the hub reads a store link or ID first and only falls back to a name search. */}
     <form onSubmit={(event) => { void search(event, query) }}>
       <label htmlFor="store-search">Search by name</label>
-      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required disabled={!info.search_enabled || busy || searching} onChange={(event) => setQuery(event.target.value)} />
-        <button disabled={!info.search_enabled || busy || searching}>Search</button></div>
-      {!info.search_enabled && <p className="quiet">Name search is disabled. Paste a store link or ID below; it is parsed without a network call.</p>}
-    </form>
-    <form onSubmit={(event) => { void search(event, paste) }}>
-      <label htmlFor="store-paste">Store link or ID</label>
-      <div className="ask-controls"><input id="store-paste" value={paste} required minLength={2} maxLength={100} disabled={busy || searching} onChange={(event) => setPaste(event.target.value)} />
-        <button disabled={busy || searching}>Look up ID</button></div>
+      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required aria-describedby="store-search-hint" disabled={busy || searching} onChange={(event) => setQuery(event.target.value)} />
+        <button disabled={busy || searching}>Search</button></div>
+      <p className="quiet" id="store-search-hint">Links/IDs are also accepted</p>
     </form>
     {searching && <p role="status">Searching…</p>}
     {rows && (rows.length ? <fieldset className="search-results"><legend>Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
