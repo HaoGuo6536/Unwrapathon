@@ -63,7 +63,10 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     try {
       const results = await searchStore(source, value, options.lang, options.country, controller.signal)
       if (!controller.signal.aborted) { setRows(results); setSelected(results[0] ?? null) }
-    } catch (err) { if (!controller.signal.aborted) setError(errorMessage(err)) }
+    } catch (err) {
+      // The hub's own sentence, without the "HTTP 403:" prefix (as for build errors below).
+      if (!controller.signal.aborted) setError(err instanceof ApiError ? err.error || err.message : errorMessage(err))
+    }
     finally { if (!controller.signal.aborted) setSearching(false) }
   }
   async function start(body: BuildRequest) {
@@ -117,12 +120,14 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
       {(['steam', 'gplay'] as const).map((value) => <button key={value} type="button" role="tab" id={`source-${value}`} aria-selected={source === value} aria-controls="source-panel" tabIndex={source === value ? 0 : -1} disabled={busy} onClick={() => changeSource(value)}>{value === 'steam' ? 'Steam' : 'Google Play'}</button>)}
     </div>
     <div role="tabpanel" id="source-panel" aria-labelledby={`source-${source}`}>
-    {/* One field: the hub reads a store link or ID first and only falls back to a name search. */}
+    {/* One field: the hub reads a store link or ID first and only falls back to a name search.
+        An offline hub has no name search, so the field asks for a link or ID instead. */}
     <form className="build-search" onSubmit={(event) => { void search(event, query) }}>
-      <label htmlFor="store-search">Search by name</label>
+      <label htmlFor="store-search">{info.search_enabled ? 'Search by name' : 'Store link or ID'}</label>
       <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required aria-describedby="store-search-hint" disabled={disabled} onChange={(event) => setQuery(event.target.value)} />
         <button disabled={disabled} aria-busy={searching}>{searching ? 'Searching…' : 'Search'}</button></div>
-      <p className="quiet build-hint" id="store-search-hint">Links/IDs are also accepted</p>
+      <p className="quiet build-hint" id="store-search-hint">{info.search_enabled ? 'Links/IDs are also accepted'
+        : 'This hub is offline, so name search is off. Paste a store link or ID.'}</p>
     </form>
     {rows && (rows.length ? <fieldset className="search-results"><legend className="sr-only">Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
       <label><input type="radio" name="product" checked={selected?.app_id === row.app_id} onChange={() => { setSelected(row); setExists(null) }} />
