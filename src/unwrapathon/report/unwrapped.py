@@ -45,9 +45,12 @@ from unwrapathon.verify.verifier import verify
 FIXED_QUESTION = "What do your users want to tell you?"
 MIN_NEGATIVES = 10
 MIN_RISER_RECORDS = 20
-MIN_GROWTH = 1.5
-MIN_EXCESS = 20
-MIN_NEGATIVE_LIFT = 1.5
+# C4 and C7 show the worst period and the biggest riser whenever they beat the window's
+# baseline at all (owner's call, 2026-10-24); the 20-review and 1.5x floors withheld them on
+# most real decks. Lift and growth must stay strictly above 1.
+MIN_GROWTH = 1.0
+MIN_EXCESS = 1
+MIN_NEGATIVE_LIFT = 1.0
 TAKEN = "Every eligible topic is already on an earlier card"
 
 
@@ -531,9 +534,9 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
     nominal_end = (nominal_start if kind == "day" else nominal_start + timedelta(days=6) if kind == "week"
                    else (nominal_start.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
                    ) if period else None
-    withheld = ("Unrated source" if not rated else "Nothing broke this window: excess below 20 reviews"
-                if excess < MIN_EXCESS else "Nothing broke this window: negative share below 1.5x baseline"
-                if period_share < MIN_NEGATIVE_LIFT * share else
+    withheld = ("Unrated source" if not rated else
+                "Nothing broke this window: no negative reviews above the usual rate" if excess < MIN_EXCESS else "Nothing broke this window: negative share not above baseline"
+                if period_share <= MIN_NEGATIVE_LIFT * share else
                 (TAKEN if topics else "No VERIFIED driver topic") if driver is None else None)
     show(_card("C4", "Nothing broke this window" if withheld and rated else
                f"The {kind} everything broke", "excess_negatives", window, scope, {
@@ -598,7 +601,7 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                "growth_ratio": best[8] if best else None, "baseline_zero": bool(best and best[6] == 0)}
     withheld = (TAKEN if topics and not unused() else
                 "No VERIFIED topic with 20 last-third reviews and traffic in both thirds" if not best else
-                "No topic grows by at least 1.5x" if best[8] is not None and best[8] < MIN_GROWTH else None)
+                "No topic grew from the first third to the last" if best[8] is not None and best[8] <= MIN_GROWTH else None)
     show(_card("C7", "Fastest riser", "last_to_first_third_share_growth", window, scope, numbers,
                records, topic=topic, embeddings=embeddings, withheld=withheld, exclude=used_reviews,
                parameters={"min_last_third_records": MIN_RISER_RECORDS, "min_growth": MIN_GROWTH,
