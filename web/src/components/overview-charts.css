@@ -1,0 +1,57 @@
+.ov-activity,
+.ov-sentiment { min-width: 0; }
+.ov-activity { container: review-activity / inline-size; }
+.ov-chart-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 20px; }
+.ov-chart-subtitle { margin-top: 4px; font-size: .8125rem; line-height: 1.5; }
+.ov-chart-date-range { display: block; color: var(--fg-2); }
+.ov-chart-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 3px 0 0; margin: 0; list-style: none; font-family: var(--font-ui); font-size: .8125rem; color: var(--fg-2); }
+.ov-chart-legend li { display: flex; align-items: center; gap: 7px; }
+.ov-chart-key { width: 9px; height: 9px; background: currentColor; flex: none; }
+.ov-tone-positive { color: var(--ok); }
+.ov-tone-neutral { color: var(--warn); }
+.ov-tone-negative { color: var(--danger); }
+.ov-tone-unrated { color: var(--fg-3); }
+.ov-activity-chart { display: grid; grid-template-columns: 40px minmax(0, 1fr); grid-template-rows: 128px auto; gap: 0 8px; margin-top: 22px; }
+.ov-chart-y-axis { position: relative; color: var(--fg-3); font-size: .75rem; font-variant-numeric: tabular-nums; line-height: 1; }
+.ov-chart-y-axis span { position: absolute; right: 0; transform: translateY(-50%); }
+.ov-activity-plot { display: block; width: 100%; height: 128px; overflow: visible; }
+.ov-chart-gridline { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.ov-chart-bar { fill: currentColor; }
+.ov-chart-x-axis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-column: 2; padding-top: 8px; color: var(--fg-2); font-family: var(--font-ui); font-size: .75rem; line-height: 1.5; }
+.ov-chart-x-axis span { text-align: center; white-space: nowrap; }
+.ov-activity-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 14px; font-size: .75rem; }
+.ov-chart-empty { display: flex; align-items: center; min-height: 168px; max-width: 56ch; color: var(--fg-2); font-size: .875rem; }
+.ov-sentiment-total { padding-top: 2px; font-family: var(--font-ui); font-size: .8125rem; }
+.ov-sentiment-bar { display: block; width: 100%; height: 18px; margin-top: 20px; }
+.ov-sentiment-no-data { display: flex; align-items: center; min-height: 24px; margin-top: 16px; padding: 2px 8px; background: var(--ground); color: var(--fg-3); font-size: .75rem; }
+.ov-sentiment-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 20px; }
+.ov-sentiment-metrics-two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ov-sentiment-metrics-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ov-sentiment-metric { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ov-sentiment-face { flex: none; }
+.ov-sentiment-metric dt { font-family: var(--font-ui); font-size: .8125rem; line-height: 1.3; }
+.ov-sentiment-metric dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 10px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.ov-sentiment-metric strong { color: var(--fg); font-family: var(--font-display); font-size: 1.75rem; font-weight: 600; line-height: 1; }
+.ov-sentiment-metric dd span { color: var(--fg-3); font-size: .75rem; line-height: 1.5; }
+.ov-sentiment-note { margin-top: 18px; font-size: .75rem; line-height: 1.5; }
+
+@media (max-width: 760px) {
+  .ov-chart-legend { padding-top: 0; }
+  .ov-activity-chart { margin-top: 20px; grid-template-columns: 32px minmax(0, 1fr); gap: 0 6px; }
+  .ov-sentiment-metric { gap: 8px; }
+  .ov-sentiment-metrics { column-gap: 10px; }
+  .ov-sentiment-metrics-four { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 18px; }
+  .ov-sentiment-metric dd { display: block; }
+  .ov-sentiment-metric dd span { display: block; margin-top: 4px; }
+}
+@container review-activity (max-width: 360px) {
+  .ov-axis-month { display: none; }
+}
+@media (max-width: 440px) {
+  .ov-axis-month { display: none; }
+  .ov-chart-legend { gap: 6px 14px; }
+  .ov-chart-x-axis { font-size: .6875rem; }
+  .ov-sentiment-metric { flex-direction: column; align-items: flex-start; gap: 7px; }
+  .ov-sentiment-metric strong { font-size: 1.625rem; }
+  .ov-sentiment-metrics-four .ov-sentiment-metric { flex-direction: row; gap: 9px; }
+}

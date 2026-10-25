@@ -18,6 +18,7 @@ from unwrapathon.report.ask import (
     normalise_question,
     still_valid,
 )
+from unwrapathon.report.overview import OverviewSnapshot
 from unwrapathon.report.run_artifact import RunArtifact
 from unwrapathon.report.unwrapped import load_fragment_pool, load_unwrapped
 
@@ -51,6 +52,7 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     payload = run.model_dump(mode="json")
     meta = {**payload["meta"], "dataset": run.dataset}
     directory = Path(run_path).parent
+    overview = OverviewSnapshot(run, directory)
     unwrapped, unwrapped_fallbacks = load_unwrapped(directory / "unwrapped.json", directory)
     fragment_pool, fragment_fallbacks = load_fragment_pool(
         directory / "fragments.json", directory, allow_embedding_fallback=True)
@@ -125,6 +127,19 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
         if answer.error not in {None, ransom.NO_FRAGMENTS}:
             return JSONResponse({"error": answer.error}, status_code=503)
         return answer
+
+    @app.get("/overview")
+    def overview_snapshot(
+        sentiment: Literal["all", "positive", "neutral", "negative", "unrated"] = "all",
+        rating: Literal["all", "1", "2", "3", "4", "5"] = "all",
+        keyword: str = "", q: str = "",
+        sort: Literal["newest", "oldest", "helpful"] = "newest",
+        offset: int = 0, limit: int = 6,
+    ):
+        if offset < 0 or not 1 <= limit <= 100 or len(q) > 500 or len(keyword) > 28:
+            raise HTTPException(422, "Invalid review pagination or search")
+        return overview.query(sentiment=sentiment, rating=rating, keyword=keyword, q=q,
+                              sort=sort, offset=offset, limit=limit)
 
     @app.get("/themes")
     def themes():
