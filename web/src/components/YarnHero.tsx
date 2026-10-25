@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { reducedMotion } from '../motion'
 import { YARN_BANDS, YARN_SHADE } from '../visuals/yarn'
+import { follow, grabs, inside, settle } from '../visuals/yarn-hand'
 
 // The Build page's hero, on one canvas. A ball of yarn steers itself around the space like a
 // slither.io head, on smooth, gently curving turns. Its thread peels off the ball's side edge,
@@ -10,6 +11,9 @@ import { YARN_BANDS, YARN_SHADE } from '../visuals/yarn'
 // one started, rolls along the laid thread winding it up and growing, and arrives full at
 // the end, where it sets off on a new path. Turning is two slow sine waves plus a pull back
 // from the edges. No blur; frames run only while the hero is on screen and the tab visible.
+// While it travels the ball can be picked up and dragged: it follows the hand on a short leash
+// (yarn-hand.ts), still unwinding as it rolls, and when let go it carries on from where and
+// how fast it was going, easing back into steering itself.
 const SPEED = 0.17       // box heights per second while unwinding
 const RUN = 20           // seconds to unwind one ball
 const HOLD = 0.6         // seconds between unwinding and picking up
@@ -36,13 +40,16 @@ export function YarnHero() {
     let x = 0, y = 0, heading = 0, travelled = 0, spin = 0, waves = [0, 0, 1, 2], aim = [0, 0]
     let thread: Thread = { xs: [], ys: [], headings: [], lengths: [] }
     let frame = 0, previous = -1, visible = true, disposed = false
+    // The pace it rolls at (cruising is `speed`), and the hand holding it, if any.
+    // `course` is the way the hand last moved it, which a released ball sets off along.
+    let pace = 0, held: number | null = null, hand: [number, number] = [0, 0], course = 0
 
     // Real yarn: the thread is the ball's volume, so the radius goes with the cube root.
     const unwinding = () => radius * Math.max(0, 1 - travelled / length) ** (1 / 3)
     const winding = (wound: number) => radius * Math.max(0.12, Math.min(1, wound / length) ** (1 / 3))
 
     function setOff(fromX: number, fromY: number, towards: number) {
-      x = fromX; y = fromY; heading = towards; travelled = 0; spin = 0
+      x = fromX; y = fromY; heading = towards; travelled = 0; spin = 0; pace = speed
       waves = [Math.random() * TAU, Math.random() * TAU, 0.45 + Math.random() * 0.3, 1.3 + Math.random() * 0.5]
       aim = [width * (0.3 + Math.random() * 0.4), height * (0.3 + Math.random() * 0.4)]
       thread = { xs: [], ys: [], headings: [], lengths: [] }
@@ -96,10 +103,22 @@ export function YarnHero() {
         const pull = Math.min(1, over / look)
         turn = turn * (1 - pull) + angleTo(heading, Math.atan2(aim[1] - y, aim[0] - x)) * 4 * pull
       }
-      const limit = Math.min(2.6, speed / circle)
+      pace = settle(pace, speed, dt)
+      const limit = Math.min(2.6, pace / circle)
       heading += Math.max(-limit, Math.min(limit, turn)) * dt
-      const distance = speed * dt
-      x += Math.cos(heading) * distance; y += Math.sin(heading) * distance
+      roll(x + Math.cos(heading) * pace * dt, y + Math.sin(heading) * pace * dt, inset)
+    }
+    // A held frame: the hand pulls the ball toward itself and swings its heading round.
+    function drag(dt: number) {
+      const next = follow({ x, y, heading, pace }, hand, { radius: unwinding(), height }, dt)
+      heading = next.heading; pace = next.pace
+      if (next.moved) course = Math.atan2(next.y - y, next.x - x)
+      roll(next.x, next.y, 2 * radius + line + 4)
+    }
+    function roll(toX: number, toY: number, inset: number) {
+      const fromX = x, fromY = y
+      x = inside(toX, inset, width); y = inside(toY, inset, height)
+      const distance = Math.hypot(x - fromX, y - fromY)
       travelled = Math.min(length, travelled + distance)
       // Rolling without slipping at the edge: the spin pays out exactly the distance moved.
       spin += distance / Math.max(unwinding(), line)
@@ -160,14 +179,17 @@ export function YarnHero() {
         ball(x, y, unwinding(), spin)
       }
     }
+    // Reduced motion leaves the ball still unless a hand is moving it.
+    const running = () => held !== null || !reducedMotion()
     function tick(now: number) {
       frame = 0
-      if (disposed || !visible || document.hidden) { previous = -1; return }
+      if (disposed || !visible || document.hidden || !running()) { previous = -1; return }
       const dt = previous < 0 ? 0 : Math.min(0.05, (now - previous) / 1000)
       previous = now
       if (phase === 'travel') {
-        step(dt)
-        if (travelled >= length) { phase = 'hold'; clock = 0 }
+        if (held !== null) drag(dt); else step(dt)
+        // A ball dragged to its end drops from the hand like one that rolled there.
+        if (travelled >= length) { phase = 'hold'; clock = 0; release() }
       } else {
         clock += dt
         if (phase === 'hold' && clock >= HOLD) { phase = 'pickup'; clock = 0 }
@@ -180,7 +202,44 @@ export function YarnHero() {
       draw()
       frame = requestAnimationFrame(tick)
     }
-    const wake = () => { if (!frame && visible && !document.hidden && !reducedMotion() && width) frame = requestAnimationFrame(tick) }
+    const wake = () => { if (!frame && visible && !document.hidden && running() && width) frame = requestAnimationFrame(tick) }
+
+    // Only a travelling ball can be picked up; while one winds the thread back up, the hand
+    // has nothing to hold.
+    const point = (event: PointerEvent): [number, number] => {
+      const box = canvas!.getBoundingClientRect()
+      return [event.clientX - box.left, event.clientY - box.top]
+    }
+    const over = (event: PointerEvent) => phase === 'travel' && grabs(...point(event), { x, y }, unwinding())
+    function release() {
+      if (held === null) return
+      if (canvas!.hasPointerCapture?.(held)) canvas!.releasePointerCapture(held)
+      held = null
+      // A flick ends before the heading has swung round, so the ball sets off the way it was
+      // thrown rather than the way it happened to face.
+      heading = course
+      canvas!.style.cursor = ''
+    }
+    function onDown(event: PointerEvent) {
+      if (held !== null || event.button !== 0 || !over(event)) return
+      event.preventDefault()
+      held = event.pointerId
+      hand = point(event)
+      course = heading
+      canvas!.setPointerCapture?.(event.pointerId)
+      canvas!.style.cursor = 'grabbing'
+      wake()
+    }
+    function onMove(event: PointerEvent) {
+      if (held === event.pointerId) hand = point(event)
+      else if (held === null) canvas!.style.cursor = over(event) ? 'grab' : ''
+    }
+    const onUp = (event: PointerEvent) => { if (held === event.pointerId) release() }
+    canvas.addEventListener('pointerdown', onDown)
+    canvas.addEventListener('pointermove', onMove)
+    canvas.addEventListener('pointerup', onUp)
+    canvas.addEventListener('pointercancel', onUp)
+    canvas.addEventListener('lostpointercapture', onUp)
 
     const resizer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { resize(); wake() }) : null
     resizer?.observe(canvas)
@@ -188,7 +247,14 @@ export function YarnHero() {
     watcher?.observe(canvas)
     document.addEventListener('visibilitychange', wake)
     resize(); wake()
-    return () => { disposed = true; cancelAnimationFrame(frame); resizer?.disconnect(); watcher?.disconnect(); document.removeEventListener('visibilitychange', wake) }
+    return () => {
+      disposed = true; cancelAnimationFrame(frame); resizer?.disconnect(); watcher?.disconnect(); document.removeEventListener('visibilitychange', wake)
+      canvas.removeEventListener('pointerdown', onDown)
+      canvas.removeEventListener('pointermove', onMove)
+      canvas.removeEventListener('pointerup', onUp)
+      canvas.removeEventListener('pointercancel', onUp)
+      canvas.removeEventListener('lostpointercapture', onUp)
+    }
   }, [])
   return <div className="yarn-hero" aria-hidden="true"><canvas ref={ref} /></div>
 }
