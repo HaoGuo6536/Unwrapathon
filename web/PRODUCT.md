@@ -49,7 +49,8 @@ theme. A model labels; a model-free verifier decides the badge. Failures stay vi
 - Type is geometric sans throughout: Futura for the big titles (Jost, the open Futura revival,
   where the system lacks Futura), Jost for UI and reading text (user brief, 2026-10-24;
   replaces Barlow Condensed, Manrope and a brief try of Unbounded).
-- No blur effects anywhere, for performance (user brief, 2026-10-23).
+- Blur is limited to the rebuild confirmation's lightly dimmed backdrop (user brief,
+  2026-10-24); other surfaces keep the no-blur performance brief of 2026-10-23.
 
 ## Evidence on Hand
 
