@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import Shell from '../src/pages/Shell'
 import { configureDataset, getRecord, request } from '../src/api/client'
@@ -40,12 +40,13 @@ it('a hub error other than 404 keeps the page frame and never falls back to sing
   expect(screen.getByRole('banner').textContent).toContain('Unspooled')
   expect(fetchMock.mock.calls.every(([url]) => url === '/api/hub')).toBe(true)
 })
-it('a listed hub with a missing default dataset asks for a choice, not for a build', async () => {
+it('with no link or last-used dataset, the top of the list is selected, whatever the hub default', async () => {
   const original = fetchMock.getMockImplementation()!
   fetchMock.mockImplementation(async (url, init) => String(url) === '/api/hub' ? json({ ...info, default_dataset: 'steam_99' }) : original(url, init))
   render(<Shell />)
-  expect(await screen.findByText('Default dataset steam_99 not found. Choose a dataset above.')).toBeTruthy()
-  expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes') || String(url).endsWith('/topics'))).toBe(false)
+  expect(await screen.findByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url === '/api/d/steam_10/themes')).toBe(true))
+  expect(screen.queryByText(/Choose a dataset/)).toBeNull()
 })
 it('single mode build URL points to scripts/hub.py instead of a build form', async () => {
   history.replaceState(null, '', '/#/build'); fetchMock.mockResolvedValue(json({}, 404))
@@ -68,15 +69,15 @@ it('hub query selection prefixes dataset requests, never hub endpoints', async (
     expect(fetchMock.mock.calls.at(-1)![0]).toBe('/api/d/steam_10' + path)
   }
 })
-it.each(['steam_10', 'missing'])('last-used %s is used only if still listed, otherwise hub default', async (saved) => {
+it.each(['steam_20', 'missing'])('last-used %s is used only if still listed, otherwise the top of the list', async (saved) => {
   localStorage.setItem('unwrapathon.dataset', saved)
   const mode = await hub.detectHub(new AbortController().signal)
-  expect(mode.selected).toBe(saved === 'steam_10' ? saved : 'steam_20')
+  expect(mode.selected).toBe(saved === 'steam_20' ? saved : 'steam_10')
 })
 it('blocked localStorage reads and writes do not break hub mode or switching URL', async () => {
   vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-  expect((await hub.detectHub(new AbortController().signal)).selected).toBe('steam_20')
+  expect((await hub.detectHub(new AbortController().signal)).selected).toBe('steam_10')
   expect(() => hub.rememberDataset('steam_10')).not.toThrow()
 })
 it('unknown query shows plain message and picker, without fetching bare dataset endpoints', async () => {
@@ -89,10 +90,28 @@ it('unknown query shows plain message and picker, without fetching bare dataset 
 it('empty hub can reach the Add page without any dataset reads', async () => {
   fetchMock.mockImplementation(async (url) => String(url) === '/api/hub' ? json({ ...info, default_dataset: null }) : json([]))
   render(<Shell />)
-  await screen.findByText(/No datasets available/)
-  fireEvent.click(screen.getByRole('link', { name: 'Add a game or app' }))
+  const notice = await screen.findByText(/No datasets available/)
+  fireEvent.click(within(notice).getByRole('link', { name: 'Add a game or app' }))
   await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes'))).toBe(false)
+})
+it('every tab always shows, and the picker only on Overview, Unwrapped and Topics', async () => {
+  const tabs = () => within(screen.getByRole('navigation', { name: 'Main navigation' })).getAllByRole('link').map((link) => link.textContent)
+  history.replaceState(null, '', '/?dataset=unknown#/topics')
+  const view = render(<Shell />)
+  await screen.findByText('Unknown dataset: unknown. Choose a dataset above.')
+  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
+  expect(screen.getByRole('combobox', { name: 'Dataset' })).toBeTruthy()
+  // Home is the Build page: no hash lands there, and the brand links back to it.
+  view.unmount(); history.replaceState(null, '', '/')
+  render(<Shell />)
+  await screen.findByRole('heading', { name: 'Research a game or app' })
+  expect(screen.getByRole('link', { name: 'Unspooled' }).getAttribute('href')).toBe('#/build')
+  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
+  expect(screen.getByRole('link', { name: 'Add a game or app' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.queryByRole('combobox', { name: 'Dataset' })).toBeNull()
+  window.location.hash = '/topics'
+  expect(await screen.findByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
 })
 it('picker labels title, source and count, and switching uses a full-navigation dataset URL', () => {
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})

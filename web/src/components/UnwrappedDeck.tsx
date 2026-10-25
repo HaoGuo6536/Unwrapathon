@@ -33,6 +33,8 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
   const pages = cards.length + 1
   const [index, setIndex] = useState(0)
   const [seen, setSeen] = useState(() => new Set([0]))
+  // The page scrolling in: it plays while still only partly on screen, before it becomes `index`.
+  const [entering, setEntering] = useState<number | null>(null)
   const current = useRef(0), width = useRef(0)
   // The page a jump is heading for, and a fallback in case its scroll never lands exactly.
   const heading = useRef<number | null>(null), fallback = useRef(0)
@@ -40,11 +42,12 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
     current.current = next
     setIndex(next)
   }, [])
-  // A page's shapes play the first time it arrives, once the sideways scroll has settled,
-  // so its entrance never competes with the scroll for frames.
+  // A page's shapes play the first time it arrives, which is as it scrolls in: the entrance
+  // runs alongside the sideways scroll instead of waiting for it to settle.
   const arrive = useCallback((page: number) => {
     heading.current = null
     window.clearTimeout(fallback.current)
+    setEntering(page)
     setSeen((previous) => previous.has(page) ? previous : new Set(previous).add(page))
   }, [])
   const go = useCallback((target: number) => {
@@ -66,9 +69,14 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
     // divide a new scroll offset by the old width (which can select a nonexistent page).
     if (width.current && element.clientWidth !== width.current) return
     const exact = element.scrollLeft / pageWidth, next = Math.max(0, Math.min(pages - 1, Math.round(exact)))
-    if (next !== current.current) select(next)
-    // Pages passed on the way to a jump's target do not count as arrived.
-    if (Math.abs(exact - next) < 0.005 && (heading.current === null || heading.current === next)) arrive(next)
+    const from = current.current
+    if (next !== from) select(next)
+    // A page arrives once a quarter of it shows. Pages passed on the way to a jump's target
+    // do not count as arrived.
+    for (const page of new Set([Math.floor(exact), Math.ceil(exact), next])) {
+      if (page < 0 || page >= pages || Math.abs(exact - page) >= 0.75) continue
+      if ((page !== from || Math.abs(exact - page) < 0.005) && (heading.current === null || heading.current === page)) arrive(page)
+    }
   }
   useEffect(() => {
     const element = deck.current
@@ -117,14 +125,14 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
   })
   return <section className="unwrapped-deck" aria-label="Unwrapped story deck" tabIndex={0} onKeyDown={onKeyDown} ref={deck}>
     <div className="deck-progress">
-      <p className="deck-window">{windowText(data.window)}</p>
+      <p className="deck-window">{windowText(data.window)}{data.window.days > 0 && <span className="deck-days"> · {data.window.days.toLocaleString('en-US')} {data.window.days === 1 ? 'day' : 'days'}</span>}</p>
       <YarnProgress titles={titles} index={index} track={track} onJump={go} />
       <p className="sr-only" role="status">{titles[index].replace(/^Card \d+: /, `Card ${index + 1} of ${pages}: `)}</p>
     </div>
     <div className="deck-track" ref={track} onScroll={onScroll}>
       {/* Visuals alternate sides from page to page. */}
       {cards.map((card, i) => <div key={card.card_id} {...slide(i)}>
-        <UnwrappedCard card={card} window={data.window} flip={i % 2 === 1} play={seen.has(i)} active={i === index} />
+        <UnwrappedCard card={card} window={data.window} flip={i % 2 === 1} play={seen.has(i)} active={i === index || i === entering} />
       </div>)}
       <div {...slide(pages - 1)} data-page="ask"><AskBox meta={meta} /></div>
     </div>

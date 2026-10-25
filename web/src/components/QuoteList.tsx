@@ -24,20 +24,23 @@ function Quote({ citation, mark, reason, open }: { citation: Citation; mark: str
     return () => controller.abort()
   }, [citation.record_id, retry])
   const source = record && safeSource(record.source_uri)
+  const sourceLink = source ? <a href={source} target="_blank" rel="noopener noreferrer">Source ↗</a> :
+    <span className="quiet">{record ? 'Source link unavailable' : error ? 'Record unavailable' : 'Loading source…'}</span>
   return <li className={`quote ${reason ? 'quote-failed' : ''}`}>
     {mark && <span className="quote-mark"><Icon name={reason ? 'x-circle' : 'dot'} />{mark}</span>}
     <blockquote>{citation.quote}</blockquote>
     {reason && <p className="failure-reason"><code>{reason}</code></p>}
-    <div className="quote-actions">
-      {source ? <a href={source} target="_blank" rel="noopener noreferrer">Source ↗</a> :
-        <span className="quiet">{record ? 'Source link unavailable' : error ? 'Record unavailable' : 'Loading source…'}</span>}
+    {/* Open (the deck): the review always shows, with its source under it and no toggle. */}
+    {!open && <div className="quote-actions">
+      {sourceLink}
       <button type="button" className="btn-link" aria-expanded={shown} onClick={() => setShown(!shown)}>{shown ? 'Hide record' : 'Show record'}</button>
-    </div>
+    </div>}
     {shown && <div className="record-panel" tabIndex={0} role="region" aria-label="Original review">
       {error ? <><p role="alert" className="error">{error}</p><button className="btn-sm" onClick={() => setRetry(retry + 1)}>Retry record</button></> :
         record ? <><p className="record-meta">{humanDate(record.timestamp_source)}</p>
           <p className="raw-text">{record.content_raw}</p></> : <p role="status">Loading record…</p>}
     </div>}
+    {open && <div className="quote-actions">{sourceLink}</div>}
   </li>
 }
 export function QuoteList({ label, verification, recordsOpen = false }: { label: ThemeLabel | null; verification: VerificationResult | null; recordsOpen?: boolean }) {
