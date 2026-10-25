@@ -455,10 +455,11 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .build-page input:not([type='radio'], [type='checkbox']) { background: var(--navy-2); border-color: var(--navy-2); }
 .build-page input:not([type='radio'], [type='checkbox']):hover { border-color: var(--navy-3); }
 .build-page input:not([type='radio'], [type='checkbox']):focus { border-color: var(--fg-2); }
+.build-page .build-search input:focus { border-color: var(--navy-2); outline: none; }
 .yarn-hero { position: sticky; top: 24px; height: min(80vh, 780px); min-height: 420px; }
 .yarn-hero > canvas { display: block; width: 100%; height: 100%; }
 @media (max-width: 960px) { .build-page { grid-template-columns: minmax(0, 1fr); } .yarn-hero { display: none; } }
-.source-tabs { display: flex; margin-bottom: 20px; }
+.source-tabs { display: flex; gap: 8px; margin-bottom: 20px; }
 .source-tabs [aria-selected='true'] { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .build-search > label { display: block; margin-bottom: 8px; font-family: var(--font-ui); font-weight: 600; }
 .build-search .ask-controls button[aria-busy='true'] { color: var(--fg-3); }
