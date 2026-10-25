@@ -7,6 +7,7 @@ import { BuildProgress, DatasetBar } from '../components/BuildProgress'
 import { datasetLabel } from '../components/DatasetPicker'
 import { DotWord } from '../components/DotWord'
 import { YarnHero } from '../components/YarnHero'
+import { RebuildDialog } from '../components/RebuildDialog'
 
 // The title's last word cycles through what the page can research.
 const SUBJECTS = ['games', 'apps', 'players', 'feedback']
@@ -39,6 +40,7 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
   const [historyGeneration, setHistoryGeneration] = useState(0)
   // complete: search saw a valid run.json. The hub's 409 only means the folder exists.
   const [exists, setExists] = useState<{ request: BuildRequest; complete: boolean } | null>(null)
+  const [rebuild, setRebuild] = useState<BuildRequest | null>(null)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
@@ -142,12 +144,12 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
       {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
       <div className="build-actions">
         <button className="btn-primary" disabled={!body || busy || running || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
-        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || running || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || running || !info.builds_enabled} onClick={() => setRebuild({ ...body, rebuild: true })}>Rebuild</button>}
       </div>
       {runningJob && <p className="build-note" role="status">{jobLabel(runningJob)} is still building. Wait for it to finish, or cancel it, before starting another.</p>}
     </form>
     {error && <p role="alert" className="error">{error}</p>}
-    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || running || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
+    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || running || !info.builds_enabled} onClick={() => setRebuild({ ...exists.request, rebuild: true })}>Rebuild</button></div>}
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
     {(unlisted.length > 0 || datasets.length > 0) && <ul className="build-list" aria-label="Datasets">
@@ -159,5 +161,10 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     </ul>}
     </div>
     <YarnHero />
+    <RebuildDialog request={rebuild} disabled={busy || running || !info.builds_enabled} onCancel={() => setRebuild(null)} onConfirm={() => {
+      if (!rebuild || busy || running || !info.builds_enabled) return
+      setRebuild(null)
+      void start(rebuild)
+    }} />
   </section>
 }

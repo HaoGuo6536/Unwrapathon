@@ -113,14 +113,14 @@ it('every tab always shows, and the picker only on Overview, Unwrapped and Topic
   window.location.hash = '/topics'
   expect(await screen.findByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
 })
-it('picker labels title, source and count, and switching uses a full-navigation dataset URL', () => {
+it('picker labels title, source and count, and switching opens the dataset Overview with full navigation', () => {
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<DatasetPicker datasets={datasets} selected="steam_20" />)
   expect(screen.getByRole('option', { name: 'Steam: Ten' })).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'steam_10' } })
   expect(open).toHaveBeenCalledWith('steam_10')
   const url = new URL(hub.datasetUrl('steam_10'))
-  expect(url.search).toBe('?dataset=steam_10'); expect(url.hash).toBe('#/unwrapped')
+  expect(url.search).toBe('?dataset=steam_10'); expect(url.hash).toBe('#/overview')
 })
 it('dataset cache boundary cannot reuse records across dataset configurations', async () => {
   fetchMock.mockImplementation(async (url) => json({ record_id: 'shared', content_raw: String(url) }))
