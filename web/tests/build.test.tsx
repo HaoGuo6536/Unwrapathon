@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Build } from '../src/pages/Build'
 import { BuildProgress } from '../src/components/BuildProgress'
@@ -14,6 +14,20 @@ let postStatus: number
 let postBody: unknown
 let current: BuildJob
 let results: unknown[]
+// jsdom has no modal-dialog methods; browser checks exercise native focus and Escape behavior.
+const dialogMethods = ['showModal', 'close'] as const
+const originalDialogMethods = dialogMethods.map((name) => Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name))
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.setAttribute('open', '') } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.removeAttribute('open') } },
+  })
+})
+afterAll(() => dialogMethods.forEach((name, index) => {
+  const original = originalDialogMethods[index]
+  if (original) Object.defineProperty(HTMLDialogElement.prototype, name, original)
+  else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
+}))
 beforeEach(() => {
   configureDataset(null); postStatus = 202; current = makeJob(); postBody = current
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: false, protected: false }]
@@ -93,7 +107,40 @@ it.each([403, 422])('HTTP %s errors are plain text and do not create progress', 
   expect((await screen.findByRole('alert')).textContent).toContain(status === 403 ? 'Protected dataset' : 'days must be at most 365')
   expect(document.querySelector('.build-progress')).toBeNull()
 })
-it('409 exists offers Open and Rebuild; Rebuild posts the same request with rebuild true', async () => {
+it('rebuilding waits for confirmation and preserves the selected product and options', async () => {
+  results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
+  const nativeConfirm = vi.spyOn(window, 'confirm')
+  render(<Build info={info} />); await choose()
+  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '45' } })
+  fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '5000' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
+  const dialog = screen.getByRole('dialog', { name: 'Rebuild this dataset?' })
+  expect(within(dialog).getByText('Thirty')).toBeTruthy()
+  expect(within(dialog).getByText(/additional model calls/)).toBeTruthy()
+  expect(nativeConfirm).not.toHaveBeenCalled()
+  expect(document.documentElement.style.overflow).toBe('hidden')
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Rebuild dataset' }))
+  await screen.findByText('Embedding text…')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.documentElement.style.overflow).toBe('')
+  const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
+  expect(posts).toHaveLength(1)
+  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ ...body, days: 45, max_items: 5000, rebuild: true })
+})
+it.each(['Cancel', 'Escape', 'backdrop'])('%s dismisses the rebuild confirmation without starting a build', async (action) => {
+  results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
+  render(<Build info={info} />); await choose()
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
+  const dialog = screen.getByRole('dialog', { name: 'Rebuild this dataset?' })
+  if (action === 'Cancel') fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  else if (action === 'Escape') fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  else fireEvent.click(dialog)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  expect(document.documentElement.style.overflow).toBe('')
+})
+it('409 exists offers Open and Rebuild; confirming Rebuild posts the same request with rebuild true', async () => {
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
   postStatus = 409; postBody = { exists: true, slug: 'steam_30' }
   render(<Build info={info} />); await choose()
@@ -103,6 +150,7 @@ it('409 exists offers Open and Rebuild; Rebuild posts the same request with rebu
   expect(actions.getByRole('button', { name: 'Open Thirty' })).toBeTruthy()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rebuild dataset' }))
   await screen.findByText('Embedding text…')
   expect(JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').at(-1)![1]?.body))).toEqual({ ...body, rebuild: true })
 })
@@ -115,6 +163,7 @@ it('409 for an unfinished earlier build offers Rebuild but no Open', async () =>
   expect(actions.queryByRole('button', { name: /^Open/ })).toBeNull()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rebuild dataset' }))
   await screen.findByText('Embedding text…')
   expect(JSON.parse(String(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').at(-1)![1]?.body))).toEqual({ ...body, rebuild: true })
 })
