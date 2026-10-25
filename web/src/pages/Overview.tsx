@@ -28,13 +28,15 @@ function ProductSummary({ data, dataset }: { data: OverviewData; dataset?: Datas
   const [artUnavailable, setArtUnavailable] = useState(false)
   const title = dataset?.title || data.product.title || data.dataset
   const steamId = /^steam_(\d+)$/.exec(data.dataset)?.[1]
+  const appIcon = data.product.source_type === 'app_store'
+  const artwork = steamId ? `https://cdn.akamai.steamstatic.com/steam/apps/${steamId}/library_600x900.jpg`
+    : appIcon ? `/api${dataset ? `/d/${encodeURIComponent(dataset.slug)}` : ''}/product-icon` : null
   const source = steamId ? `https://store.steampowered.com/app/${steamId}/` : safeSource(data.product.source_uri)
   return <section className="ov-panel ov-product" aria-labelledby="ov-product-title">
-    <div className="ov-product-art">
-      {steamId && !artUnavailable ? <img
-        // Steam's public library artwork; unavailable/offline covers use the local fallback.
-        src={`https://cdn.akamai.steamstatic.com/steam/apps/${steamId}/library_600x900.jpg`}
-        alt={`${title} cover artwork`} width="600" height="900" onError={() => setArtUnavailable(true)} />
+    <div className={`ov-product-art${appIcon ? ' ov-product-icon' : ''}`}>
+      {artwork && !artUnavailable ? <img
+        src={artwork}
+        alt={`${title} ${appIcon ? 'app icon' : 'cover artwork'}`} width="600" height={appIcon ? 600 : 900} onError={() => setArtUnavailable(true)} />
         : <div className="ov-art-fallback"><Icon name="quote" size={48} /><span>Artwork unavailable</span></div>}
     </div>
     <div className="ov-product-copy">
