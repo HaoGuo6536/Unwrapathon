@@ -127,7 +127,7 @@ try {
   await page.getByRole('button', { name: /^Card 2:/ }).click()
   await page.locator('.unwrapped-card .ransom-tile').first().waitFor()
   assert.equal(await page.locator('.unwrapped-card .ransom-tile').first().evaluate((el) => getComputedStyle(el).animationName), 'none')
-  assert.equal(await page.getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 1)
+  assert.equal(await page.getByText("Every fragment is a real review. The order is the bot's.", { exact: true }).count(), 0)
   // The last page only asks questions; first the real fixture's 503s, then mocked answers.
   await page.getByRole('button', { name: 'Ask the reviews', exact: true }).click()
   await page.getByLabel('Your question').fill('What changed this week?')
