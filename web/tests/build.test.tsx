@@ -275,3 +275,17 @@ it('Cancel stops the polling timer and aborts any older progress request', async
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
   expect(fetchMock).toHaveBeenCalledTimes(count)
 })
+it('while a Google Play build runs, a second build cannot start and the panel keeps the running build', async () => {
+  const original = fetchMock.getMockImplementation()!
+  current = makeJob({ slug: 'gplay_com_example_app', request: { ...body, source: 'gplay', app_id: 'com.example.app', title: 'Example app' } })
+  fetchMock.mockImplementation(async (url, init) => url === '/api/builds' && init?.method !== 'POST' ? json([current]) : original(url, init))
+  render(<Build info={info} />)
+  await screen.findByText('Embedding text…')
+  await choose()
+  const build = screen.getByRole('button', { name: 'Build' })
+  expect(build).toHaveProperty('disabled', true)
+  expect(screen.getByText('Example app is still building. Wait for it to finish, or cancel it, before starting another.')).toBeTruthy()
+  fireEvent.submit(build.closest('form')!)
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+  expect(screen.getByRole('heading', { name: 'Example app' })).toBeTruthy()
+})

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { errorMessage, isAbortError } from '../api/client'
 import { cancelBuild, getBuild, isActive, openDataset } from '../api/hub'
 import type { BuildJob, BuildRequest } from '../api/types'
+import { notifyError } from '../toast'
 
 // Pipeline stages in order, each with the line shown under the bar while it runs.
 const stages = [
@@ -11,13 +12,19 @@ const stages = [
 ]
 const stateNames = { queued: 'Queued', running: 'Running', succeeded: 'Build complete', failed: 'Build failed',
   quota_stopped: 'Quota stop', capped: 'Answer cap reached', cancelled: 'Build cancelled', interrupted: 'Build interrupted' }
+const FAILED_STATES = new Set<BuildJob['state']>(['failed', 'quota_stopped', 'capped', 'interrupted'])
 
-export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; onResume: (request: BuildRequest) => void; busy: boolean }) {
+export function BuildProgress({ initial, onResume, busy, onUpdate }: {
+  initial: BuildJob; onResume: (request: BuildRequest) => void; busy: boolean; onUpdate?: (job: BuildJob) => void
+}) {
   const [job, setJob] = useState(initial)
+  // The page needs the live state: it never starts a second build while this one runs.
+  useEffect(() => { onUpdate?.(job) }, [job, onUpdate])
   const [error, setError] = useState('')
   const [generation, setGeneration] = useState(0)
   const [cancelling, setCancelling] = useState(false)
   const polling = useRef<{ controller: AbortController; timer?: ReturnType<typeof setTimeout> } | null>(null)
+  const watched = useRef(initial)
   useEffect(() => {
     const controller = new AbortController()
     const session: NonNullable<typeof polling.current> = { controller }
@@ -26,6 +33,12 @@ export function BuildProgress({ initial, onResume, busy }: { initial: BuildJob; 
       try {
         const next = await getBuild(initial.job_id, controller.signal)
         if (controller.signal.aborted) return
+        // A build seen running that then stops short gets a popup, not only a line in the panel.
+        if (isActive(watched.current) && FAILED_STATES.has(next.state)) {
+          notifyError(`${stateNames[next.state]}: ${next.request.title || next.slug}`,
+            next.error || next.hint || 'See the build log for details.')
+        }
+        watched.current = next
         setJob(next)
         setError('')
         if (isActive(next)) session.timer = setTimeout(poll, 2000)

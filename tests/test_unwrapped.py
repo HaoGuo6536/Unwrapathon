@@ -21,6 +21,7 @@ from unwrapathon.io import write_json_atomic, write_jsonl_atomic
 from unwrapathon.label.models import LabelAttempt
 from unwrapathon.report.review_meta import build_review_meta, write_review_meta
 from unwrapathon.report.unwrapped import (
+    TAKEN,
     FragmentPool,
     Unwrapped,
     Window,
@@ -32,6 +33,7 @@ from unwrapathon.report.unwrapped import (
     load_unwrapped,
     observed_window,
     private_review,
+    whole_sentence,
     window_title,
     write_fragment_pool,
     write_unwrapped,
@@ -40,8 +42,14 @@ from unwrapathon.themes.groups import ThemeGroup
 from unwrapathon.verify.verifier import verify
 
 
+def spare_topics(theme, count):
+    """Copies of one topic under new IDs: a deck never repeats a topic, so each card rule
+    under test still finds one that no earlier card has shown."""
+    return [theme] + [theme.model_copy(update={"theme_id": f"{theme.theme_id}-{i}"}) for i in range(1, count)]
+
+
 def make_dataset(directory, *, source="app_store", count=30, days=30, near_duplicate=False,
-                 partial=False, missing_quotes=False, start=date(2026, 7, 23)):
+                 partial=False, missing_quotes=False, start=date(2026, 7, 23), topics=1):
     records = []
     raw = []
     for i in range(count):
@@ -72,12 +80,15 @@ def make_dataset(directory, *, source="app_store", count=30, days=30, near_dupli
     by_id = {r.record_id: r for r in records}
     verification = verify(label, theme.member_record_ids, {r.record_id: r.content_raw for r in records},
                           member_spans=build_member_spans(theme, by_id))
-    attempt = LabelAttempt(theme_id=theme.theme_id, attempt=1, model_requested="offline-fixture",
-                           label=label, verification=verification)
+    themes = spare_topics(theme, topics)
+    attempts = [LabelAttempt(theme_id=t.theme_id, attempt=1, model_requested="offline-fixture",
+                             label=label, verification=verification) for t in themes]
     write_jsonl_atomic(directory / "records.jsonl", records)
-    write_jsonl_atomic(directory / "themes.jsonl", [theme])
-    write_jsonl_atomic(directory / "labels.jsonl", [] if missing_quotes else [attempt])
-    write_jsonl_atomic(directory / "groups.jsonl", [ThemeGroup(group_id="topic-a", theme_ids=[theme.theme_id])])
+    write_jsonl_atomic(directory / "themes.jsonl", themes)
+    write_jsonl_atomic(directory / "labels.jsonl", [] if missing_quotes else attempts)
+    write_jsonl_atomic(directory / "groups.jsonl", [
+        ThemeGroup(group_id="topic-a" if i == 0 else f"topic-a-{i}", theme_ids=[t.theme_id])
+        for i, t in enumerate(themes)])
     write_jsonl_atomic(directory / "raw.jsonl", raw)
     write_json_atomic(directory / "dataset.json", {"dataset": "fixture", "source_type": source,
                                                    "raw_files": ["raw.jsonl"]})
@@ -146,8 +157,8 @@ def test_countable_numbers_and_quote_scopes(tmp_path):
         assert all(25 <= len(q.quote) <= 200 for q in c.quotes)
         assert records[-1].record_id not in c.scope_record_ids
         assert len({q.record_id for q in c.quotes}) == len(c.quotes)
-    assert len(card(artifact, "C5").quotes) == 1
-    assert card(artifact, "C5").verification.verdict == Verdict.PARTIAL
+    # The only topic is already on C2, and a deck never shows a topic twice.
+    assert card(artifact, "C5").withheld == TAKEN and not card(artifact, "C5").quotes
 
 
 def test_u4_real_window_not_requested_duration(tmp_path):
@@ -291,9 +302,12 @@ def test_c5_c6_privacy_patterns(tmp_path, text, uri):
 
 
 def test_c6_steam_playtime_and_partial_single_quote(tmp_path):
-    directory, _, _ = make_dataset(tmp_path, source="steam")
-    c = card(build_unwrapped(directory), "C6")
-    assert c.numbers == {"playtime_hours": 29.0}
+    directory, _, _ = make_dataset(tmp_path, source="steam", topics=4)
+    artifact = build_unwrapped(directory)
+    c = card(artifact, "C6")
+    # The 29-hour review is also the most helpful one, so C5 shows it and C6 takes the next.
+    assert card(artifact, "C5").numbers == {"helpful_votes": 38}
+    assert c.numbers == {"playtime_hours": 27.0}
     assert c.withheld is None and c.verification.verdict == Verdict.PARTIAL
     assert len(c.quotes) == 1
 
@@ -326,7 +340,7 @@ def test_c4_day_and_driver_excess(tmp_path):
         Citation(record_id=r.record_id, quote=r.content_raw) for r in records[:3]])
     by_id = {r.record_id: r for r in records}
     theme.verification = verify(theme.label, theme.member_record_ids, {r.record_id: r.content_raw for r in records})
-    artifact_cards = compute_cards(by_id, metadata, [theme], {b.block_id: np.array([1., 0.])
+    artifact_cards = compute_cards(by_id, metadata, spare_topics(theme, 3), {b.block_id: np.array([1., 0.])
                                   for r in records for b in r.blocks}, by_id, observed_window(by_id))
     c = next(c for c in artifact_cards if c.card_id == "C4")
     assert c.withheld is None and c.numbers["period_kind"] == "day"
@@ -379,8 +393,9 @@ def test_c5_selects_longest_span_across_a_reviews_topics(tmp_path):
         t.label = ThemeLabel(label="Playback", summary="", confidence=0, citations=[
             Citation(record_id=target.record_id, quote=short if t is theme else long)] * 3)
         t.verification = verify(t.label, t.member_record_ids, raw, member_spans=build_member_spans(t, by_id))
-    metadata = {r.record_id: {"stars": 1, "helpful_votes": 1} for r in records}
-    metadata[target.record_id]["helpful_votes"] = 100
+    # Only nine negatives and no positives: C2 and C3 stay withheld, so both topics are free.
+    metadata = {r.record_id: {"stars": 1 if i < 8 else 3, "helpful_votes": 1} for i, r in enumerate(records)}
+    metadata[target.record_id].update(stars=1, helpful_votes=100)
     cards = compute_cards(by_id, metadata, [theme, second], {}, by_id, observed_window(by_id))
     c = next(c for c in cards if c.card_id == "C5")
     assert c.topic_id == second.theme_id and c.quotes[0].quote == long
@@ -393,11 +408,12 @@ def test_c4_spread_excess_chooses_week_or_month(tmp_path, days, spike_days, expe
     start = date(2026, 3, 2)  # Monday: the peak is not a one-day tail of a preceding ISO week.
     metadata = {r.record_id: {"stars": 1 if start <= datetime.fromtimestamp(r.timestamp_source, UTC).date()
                             < start + timedelta(days=spike_days) else 5} for r in records}
-    selected = [r for r in records if metadata[r.record_id]["stars"] == 1][:3]
+    # Six citations: C2 shows three of them, and C4 may not repeat a review.
+    selected = [r for r in records if metadata[r.record_id]["stars"] == 1][:6]
     theme.label = ThemeLabel(label="Playback", summary="", confidence=0,
                              citations=[Citation(record_id=r.record_id, quote=r.content_raw) for r in selected])
     theme.verification = verify(theme.label, theme.member_record_ids, {r.record_id: r.content_raw for r in records})
-    cards = compute_cards(by_id, metadata, [theme], {}, by_id, observed_window(by_id))
+    cards = compute_cards(by_id, metadata, spare_topics(theme, 3), {}, by_id, observed_window(by_id))
     c = next(c for c in cards if c.card_id == "C4")
     assert c.numbers["period_kind"] == expected
     assert c.withheld is None
@@ -661,3 +677,33 @@ def test_note_card_has_no_word_minimum(tmp_path):
     assert "quote_min_words" not in c.parameters
     assert "quote_min_words" in _card("C1", "Numbers", "fixture", observed_window(by_id), set(by_id),
                                       {}, by_id).parameters
+
+
+def test_deck_never_repeats_a_review_or_a_topic(tmp_path):
+    directory, _, _ = make_dataset(tmp_path, source="steam", count=60, topics=6)
+    shown = [c for c in build_unwrapped(directory).cards if not c.withheld]
+    reviews = [q.record_id for c in shown for q in c.quotes]
+    topics = [c.topic_id for c in shown if c.topic_id]
+    assert len(shown) >= 4 and len(reviews) == len(set(reviews)) and len(topics) == len(set(topics))
+
+
+def test_mid_sentence_citation_widens_to_its_sentence(tmp_path):
+    from unwrapathon.report.unwrapped import _quotes
+    _, records, theme = make_dataset(tmp_path, count=12)
+    text = ("I loved the first hour. But why would you ruin the experience by putting in so many "
+            "difficult gauntlet portions? The ending is fine.")
+    target = records[0]
+    target.content = target.content_raw = text
+    target.blocks = [Block(block_id=target.blocks[0].block_id, record_id=target.record_id, ordinal=0,
+                           char_start=0, char_end=len(text), text=text)]
+    by_id = {r.record_id: r for r in records}
+    spans = build_member_spans(theme, by_id)
+    assert whole_sentence("so many difficult gauntlet portions", spans[target.record_id]) == (
+        "But why would you ruin the experience by putting in so many difficult gauntlet portions?")
+    assert whole_sentence("not in this review at all", spans[target.record_id]) == "not in this review at all"
+    theme.label = ThemeLabel(label="Gauntlets", summary="", confidence=0, citations=[
+        Citation(record_id=target.record_id, quote="so many difficult gauntlet portions")])
+    theme.verification = verify(theme.label, theme.member_record_ids, {r.record_id: r.content_raw for r in records},
+                                member_spans=spans)
+    quotes, _, _ = _quotes(theme, by_id, {target.record_id}, {})
+    assert quotes[0].quote.startswith("But why would you ruin")

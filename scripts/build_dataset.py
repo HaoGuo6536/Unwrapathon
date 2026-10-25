@@ -485,6 +485,12 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         print(f"FAILED {step}: {exc}", file=sys.stderr)
         return 1
+    except RuntimeError as exc:
+        if not step.startswith("pull "):
+            raise
+        # A store that stops answering (Steam or Google Play down) is a message, not a traceback.
+        print(f"FAILED {step}: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
