@@ -44,7 +44,8 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(screen.getByLabelText('Days').getAttribute('max')).toBe('365')
   expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('100')
   expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
-  expect(screen.getByText('Usually 80–350 model answers; stops at 321')).toBeTruthy()
+  // Secondary text is gone: no answer estimate, no offline explainer.
+  expect(screen.queryByText(/model answers/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
@@ -57,9 +58,9 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   fireEvent.click(await screen.findByRole('button', { name: 'Open Thirty' }))
   expect(open).toHaveBeenCalledWith('steam_30')
   expect(screen.getByText('Processed 12 records')).toBeTruthy()
-  expect(screen.getByText('VERIFIED: 1')).toBeTruthy()
+  expect(screen.queryByText(/VERIFIED/)).toBeNull()
 })
-it('Google Play results show developer, ID, already built Open and protected status', async () => {
+it('Google Play results show developer, an Open button when built, and protected status', async () => {
   results = [{ source: 'gplay', app_id: 'com.example.app', title: 'Example', developer: 'Example Dev', exists: true, protected: true }]
   render(<Build info={info} />)
   fireEvent.click(screen.getByRole('tab', { name: 'Google Play' }))
@@ -69,9 +70,8 @@ it('Google Play results show developer, ID, already built Open and protected sta
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
   expect(screen.getByText(/Example Dev/)).toBeTruthy()
-  expect(screen.getByText('ID: com.example.app')).toBeTruthy()
-  expect(screen.getByText('already built')).toBeTruthy()
-  expect(screen.getByText('protected')).toBeTruthy()
+  expect(screen.queryByText(/ID:/)).toBeNull()
+  expect(screen.getByText('Protected')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Open Example' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Build' })).toHaveProperty('disabled', true)
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('lang=fr&country=ca'))).toBe(true)
@@ -92,15 +92,15 @@ it.each([403, 422])('HTTP %s errors are plain text and do not create progress', 
   render(<Build info={info} />); await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   expect((await screen.findByRole('alert')).textContent).toContain(status === 403 ? 'Protected dataset' : 'days must be at most 365')
-  expect(screen.queryByLabelText('Thirty')).toBeNull()
+  expect(document.querySelector('.build-progress')).toBeNull()
 })
 it('409 exists offers Open and Rebuild; Rebuild posts the same request with rebuild true', async () => {
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
   postStatus = 409; postBody = { exists: true, slug: 'steam_30' }
   render(<Build info={info} />); await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText(/This dataset is already built/)
-  const actions = within(document.querySelector<HTMLElement>('.build-actions')!)
+  await screen.findByText('Already built.')
+  const actions = within(document.querySelector<HTMLElement>('.build-exists')!)
   expect(actions.getByRole('button', { name: 'Open Thirty' })).toBeTruthy()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
@@ -111,8 +111,8 @@ it('409 for an unfinished earlier build offers Rebuild but no Open', async () =>
   postStatus = 409; postBody = { exists: true, slug: 'steam_30' }
   render(<Build info={info} />); await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
-  await screen.findByText(/An earlier build of this product did not finish/)
-  const actions = within(document.querySelector<HTMLElement>('.build-actions')!)
+  await screen.findByText('An earlier build did not finish.')
+  const actions = within(document.querySelector<HTMLElement>('.build-exists')!)
   expect(actions.queryByRole('button', { name: /^Open/ })).toBeNull()
   postStatus = 202; postBody = current
   fireEvent.click(actions.getByRole('button', { name: 'Rebuild' }))
@@ -172,7 +172,7 @@ it('a finished chunked build offers 30 more days as a whole-window rebuild (PLAN
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
   const resume = vi.fn()
   render(<BuildProgress initial={done} onResume={resume} busy={false} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Add 30 more days (now 30)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add 30 days' }))
   expect(resume).toHaveBeenCalledWith({ ...body, rebuild: true, chunk_days: 0, days: 60 })
 })
 it('Cancel sends JSON DELETE and renders the cancelled hint', async () => {
@@ -241,8 +241,8 @@ it('Google Play build preserves chosen title and explicit window, locale and cac
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '500' } })
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
   fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
-  fireEvent.click(screen.getByLabelText('Use cached data only (no model calls)'))
-  fireEvent.click(screen.getByLabelText('Rehearse the note card (1–2 model calls)'))
+  fireEvent.click(screen.getByLabelText('Cached data only'))
+  fireEvent.click(screen.getByLabelText('Rehearse note card'))
   fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
