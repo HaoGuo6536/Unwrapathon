@@ -27,3 +27,9 @@
   .rebuild-dialog-actions button { flex: 1; padding-inline: 10px; }
 }
 @media (prefers-reduced-motion: reduce) { .rebuild-dialog[open] { animation: none; } }
+/* The delete dialog: the same frame, in the danger colour. */
+.delete-dialog .rebuild-dialog-icon { border-color: color-mix(in srgb, var(--danger) 30%, transparent); background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); }
+.delete-dialog .rebuild-dialog-product { color: var(--danger); }
+.delete-dialog .error { margin-top: 12px; }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: var(--navy); }
+.btn-danger:hover:not(:disabled) { background: var(--fg); border-color: var(--fg); color: var(--ground); }

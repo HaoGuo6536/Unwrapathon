@@ -272,6 +272,30 @@ it('a dataset row’s Rebuild fills the form with its product and dates, then re
   expect(JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]?.body))).toEqual(
     { ...body, app_id: '10', title: 'Ten', days: 16, end_date: daysBefore(5), rebuild: true })
 })
+it('a dataset row’s Delete asks first, sends JSON DELETE, then reloads without it; protected rows have none', async () => {
+  const datasets = [{ slug: 'steam_10', title: 'Ten', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false,
+    has_unwrapped: true, app_id: '10' },
+    { slug: 'spotify_90d', title: 'Spotify', source_type: 'app_store' as const, records: 10, topics: 2, window: 90, created_at: 1, protected: true, loaded: false, has_unwrapped: true }]
+  const forget = vi.spyOn(hub, 'forgetDataset').mockImplementation(() => {})
+  let deleteStatus = 409
+  fetchMock.mockImplementation(async (url, init) => url === '/api/datasets/steam_10' && init?.method === 'DELETE'
+    ? json(deleteStatus === 200 ? { slug: 'steam_10', deleted: true } : { detail: 'Dataset files are in use; try again' }, deleteStatus)
+    : url === '/api/builds' ? json([]) : json(current))
+  render(<Build info={info} datasets={datasets} />)
+  expect(screen.queryByRole('button', { name: 'Delete Google Play: Spotify' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Steam: Ten' }))
+  const dialog = screen.getByRole('dialog', { name: 'Delete this dataset?' })
+  expect(within(dialog).getByText('Steam: Ten')).toBeTruthy()
+  expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false)
+  // A refused delete keeps the dialog open with the hub's sentence.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete dataset' }))
+  expect((await within(dialog).findByRole('alert')).textContent).toBe('Dataset files are in use; try again')
+  expect(forget).not.toHaveBeenCalled()
+  deleteStatus = 200
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Delete dataset' }))
+  await waitFor(() => expect(forget).toHaveBeenCalledWith('steam_10'))
+  expect(fetchMock).toHaveBeenCalledWith('/api/datasets/steam_10', expect.objectContaining({ method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}' }))
+})
 it('a Rebuild whose range ends today with the default locale keeps Advanced options closed', () => {
   const datasets = [{ slug: 'steam_10', title: 'Ten', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false,
     has_unwrapped: true, app_id: '10', start_date: daysBefore(44), end_date: today }]

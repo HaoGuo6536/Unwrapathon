@@ -343,3 +343,41 @@ def test_unknown_dataset_paths_never_grow_load_locks(tmp_path):
         for i in range(50):
             assert client.get(f"/d/nosuch_{i}/themes").status_code == 404
     assert hub.load_locks == {}
+
+
+def test_delete_dataset_removes_folder_cache_and_finished_builds(tmp_path):
+    root = tmp_path / "processed"
+    dataset(root, "steam_10")
+    dataset(root, "steam_20", 2)
+    builds = tmp_path / "cache/builds"
+    for job_id, slug in (("a" * 32, "steam_10"), ("b" * 32, "steam_20")):
+        (builds / job_id).mkdir(parents=True)
+        (builds / job_id / "job.json").write_text(json.dumps({"job_id": job_id, "slug": slug, "state": "succeeded",
+                                                               "started_at": 1, "request": {}}))
+    hub = hub_for(root, tmp_path, offline=True)
+    json_headers = {"Content-Type": "application/json"}
+    with TestClient(hub, base_url=URL) as client:
+        assert client.get("/d/steam_10/themes").status_code == 200
+        response = client.request("DELETE", "/datasets/steam_10", content="{}", headers=json_headers)
+        assert response.status_code == 200 and response.json() == {"slug": "steam_10", "deleted": True}
+        assert [r["slug"] for r in client.get("/datasets").json()] == ["steam_20"]
+        assert client.get("/d/steam_10/themes").status_code == 404
+        assert [j["slug"] for j in client.get("/builds").json()] == ["steam_20"]
+        assert client.request("DELETE", "/datasets/steam_10", content="{}", headers=json_headers).status_code == 404
+    assert "steam_10" not in hub.apps
+    assert sorted(p.name for p in root.iterdir()) == ["steam_20"]
+    assert not (builds / ("a" * 32)).exists() and (builds / ("b" * 32)).exists()
+
+
+def test_delete_dataset_refuses_protected_and_busy(tmp_path):
+    root = tmp_path / "processed"
+    dataset(root, "spotify_90d")
+    dataset(root, "steam_10")
+    hub = hub_for(root, tmp_path, offline=True)
+    hub.jobs.jobs["c" * 32] = {"job_id": "c" * 32, "slug": "steam_10", "state": "running", "started_at": 1}
+    json_headers = {"Content-Type": "application/json"}
+    with TestClient(hub, base_url=URL) as client:
+        assert client.request("DELETE", "/datasets/spotify_90d", content="{}", headers=json_headers).status_code == 403
+        assert client.request("DELETE", "/datasets/steam_10", content="{}", headers=json_headers).status_code == 409
+        assert client.request("DELETE", "/datasets/steam_10", content="{}").status_code == 415
+    assert (root / "spotify_90d/run.json").is_file() and (root / "steam_10/run.json").is_file()

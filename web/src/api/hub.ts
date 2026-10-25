@@ -45,7 +45,20 @@ export const submitBuild = (body: BuildRequest, signal?: AbortSignal) => request
 export const cancelBuild = (id: string, signal?: AbortSignal) => request<BuildJob>(`/builds/${encodeURIComponent(id)}`, {
   method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}', signal,
 })
-export const searchStore = (source: 'steam' | 'gplay', q: string, lang: string, country: string, signal?: AbortSignal) =>
+export const deleteDataset = (slug: string, signal?: AbortSignal) => request<{ slug: string; deleted: boolean }>(`/datasets/${encodeURIComponent(slug)}`, {
+  method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}', signal,
+})
+// After a delete: reload the Research page, dropping the deleted dataset from the link and memory.
+export function forgetDataset(slug: string) {
+  const url = new URL(window.location.href)
+  if (url.searchParams.get('dataset') === slug) url.searchParams.delete('dataset')
+  try { if (localStorage.getItem(LAST_DATASET) === slug) localStorage.removeItem(LAST_DATASET) } catch { /* Storage may be blocked. */ }
+  url.hash = '#/build'
+  window.location.assign(url.href)
+  // Only the hash changed: assign does not reload, so reload to refetch the dataset list.
+  if (url.href.split('#')[0] === window.location.href.split('#')[0]) window.location.reload()
+}
+export const searchStore =(source: 'steam' | 'gplay', q: string, lang: string, country: string, signal?: AbortSignal) =>
   request<SearchResult[]>(`/search?${new URLSearchParams({ source, q, lang, country })}`, { signal })
 export const resultSlug = (row: Pick<SearchResult, 'source' | 'app_id'>) => row.source === 'steam' ? `steam_${row.app_id}` : `gplay_${row.app_id.toLowerCase().replaceAll('.', '_')}`
 export const isActive = (job: BuildJob) => job.state === 'queued' || job.state === 'running'

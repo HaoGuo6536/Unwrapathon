@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { ApiError, errorMessage } from '../api/client'
-import { isActive, listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
+import { deleteDataset, forgetDataset, isActive, listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
 import type { BuildJob, BuildRequest, Dataset, HubInfo, SearchResult } from '../api/types'
 import { BuildProgress, DatasetRow } from '../components/BuildProgress'
 import { datasetLabel } from '../components/DatasetPicker'
@@ -10,6 +10,7 @@ import { formatDay, requestRange, shiftDay, spanDays, todayUtc } from '../dates'
 import { DotWord } from '../components/DotWord'
 import { YarnHero } from '../components/YarnHero'
 import { RebuildDialog } from '../components/RebuildDialog'
+import { DeleteDialog } from '../components/DeleteDialog'
 import { reducedMotion } from '../motion'
 
 // The title's last word cycles through what the page can research.
@@ -57,6 +58,10 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
   const top = useRef<HTMLDivElement>(null)
   const rebuildButton = useRef<HTMLButtonElement>(null)
   const [refilled, setRefilled] = useState(0)
+  // The dataset whose Delete was pressed, while its dialog asks to confirm.
+  const [deleting, setDeleting] = useState<Dataset | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
   useEffect(() => () => pending.current?.abort(), [])
   useEffect(() => {
     const controller = new AbortController()
@@ -149,6 +154,19 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     if (Number.isSafeInteger(days) && days >= 1) setOptions((current) => ({ ...current, start: shiftDay(current.end, 1 - days) }))
     setExists(null); setError('')
   }
+  async function confirmDelete() {
+    if (!deleting || deleteBusy) return
+    setDeleteBusy(true); setDeleteError('')
+    try {
+      await deleteDataset(deleting.slug)
+      // Reload: the picker, this list and any open dataset all come from the hub's list.
+      forgetDataset(deleting.slug)
+    } catch (err) {
+      setDeleteError(err instanceof ApiError ? err.error || err.message : errorMessage(err))
+      setDeleteBusy(false)
+    }
+  }
+  const askDelete = (row: Dataset) => row.protected ? undefined : () => { setDeleteError(''); setDeleting(row) }
   const disabled = busy || searching
   const canRebuild = info.builds_enabled && !busy && !running
   // One row per dataset, as in the picker. A dataset whose newest build has not succeeded shows that build;
@@ -160,16 +178,16 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     const [start, end] = requestRange(job)
     refill({ source: job.request.source, app_id: job.request.app_id, title: job.request.title || job.request.app_id, start, end, request: job.request })
   }
-  const progress = (job: BuildJob, label: string) => <BuildProgress key={job.job_id} initial={job} label={label}
+  const progress = (job: BuildJob, label: string, onDelete?: () => void) => <BuildProgress key={job.job_id} initial={job} label={label}
     onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} onUpdate={onUpdate}
-    onRebuild={info.builds_enabled ? fromJob : undefined} />
+    onRebuild={info.builds_enabled ? fromJob : undefined} onDelete={onDelete} />
   function datasetRow(row: Dataset) {
     const sourceName = row.source_type === 'steam' ? 'steam' : 'gplay'
     // Only a dataset named for its one app can be rebuilt from here (custom and protected ones cannot).
     const app = row.app_id && !row.protected && resultSlug({ source: sourceName, app_id: row.app_id }) === row.slug ? row.app_id : null
     const job = latest.get(row.slug)
     return <DatasetRow label={datasetLabel(row)} slug={row.slug} start={row.start_date} end={row.end_date} rebuildDisabled={!canRebuild}
-      onRebuild={app && info.builds_enabled ? () => refill({ source: sourceName, app_id: app, title: row.title, start: row.start_date, end: row.end_date, request: job?.request }) : undefined} />
+      onRebuild={app && info.builds_enabled ? () => refill({ source: sourceName, app_id: app, title: row.title, start: row.start_date, end: row.end_date, request: job?.request }) : undefined} onDelete={askDelete(row)} />
   }
   return <section className="page build-page">
     <div className="build-main" ref={top}>
@@ -244,7 +262,7 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
       {unlisted.map((job) => <li key={job.slug}>{progress(job, jobLabel(job))}</li>)}
       {datasets.map((row) => {
         const job = latest.get(row.slug)
-        return <li key={row.slug}>{job ? progress(job, datasetLabel(row)) : datasetRow(row)}</li>
+        return <li key={row.slug}>{job ? progress(job, datasetLabel(row), askDelete(row)) : datasetRow(row)}</li>
       })}
     </ul>}
     </div>
@@ -254,5 +272,7 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
       setRebuild(null)
       void start(rebuild)
     }} />
+    <DeleteDialog label={deleting && datasetLabel(deleting)} busy={deleteBusy} error={deleteError}
+      onCancel={() => setDeleting(null)} onConfirm={() => { void confirmDelete() }} />
   </section>
 }

@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -410,6 +411,14 @@ class JobManager:
     def busy(self, slug):
         with self.lock:
             return any(j["slug"] == slug and j["state"] in ACTIVE for j in self.jobs.values())
+
+    def forget(self, slug):
+        """Drop a deleted dataset's finished builds, so no row still offers to open it."""
+        with self.lock:
+            for job_id in [j["job_id"] for j in self.jobs.values() if j["slug"] == slug and j["state"] not in ACTIVE]:
+                del self.jobs[job_id]
+                self.saved.pop(job_id, None)
+                shutil.rmtree(self.builds_root / job_id, ignore_errors=True)
 
     def submit(self, request: BuildRequest):
         with self.lock:

@@ -2,7 +2,9 @@
 
 import json
 import os
+import shutil
 import time
+import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -92,6 +94,10 @@ class Hub:
         @self.api.get("/datasets")
         def datasets():
             return self.datasets()
+
+        @self.api.delete("/datasets/{slug}")
+        def delete_dataset(slug: str):
+            return self.delete(slug)
 
         @self.api.post("/builds", status_code=202)
         def build(request: BuildRequest):
@@ -192,6 +198,25 @@ class Hub:
             self.apps.pop(slug, None)
             self.catalog.pop(slug, None)
             self.generations[slug] = self.generations.get(slug, 0) + 1
+
+    def delete(self, slug):
+        directory = self._directory(slug)
+        if slug in PROTECTED:
+            raise HTTPException(403, "Protected dataset; never deleted from the hub")
+        with self.lock:
+            if self.jobs.busy(slug):
+                raise HTTPException(409, "Dataset is being built; cancel the build first")
+            self.evict(slug)
+            # One rename takes the folder out of the catalog at once; a dot never matches SLUG,
+            # so a leftover is never listed. Open files (Windows) fail the rename, not half the delete.
+            trash = self.root / f".deleted-{slug}-{uuid.uuid4().hex}"
+            try:
+                directory.rename(trash)
+            except OSError:
+                raise HTTPException(409, "Dataset files are in use; try again") from None
+            self.jobs.forget(slug)
+        shutil.rmtree(trash, ignore_errors=True)
+        return {"slug": slug, "deleted": True}
 
     def _load_embedder(self, model):
         embedder = None

@@ -679,7 +679,9 @@ html[data-slide='back']::view-transition-new(root) { animation-name: page-in-bac
 .build-row-done { display: flex; align-items: center; gap: 12px; }
 .build-row-text { display: grid; gap: 4px; flex: 1 1 auto; min-width: 0; }
 .build-row-dates { font-family: var(--font-ui); font-size: .9375rem; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.build-row-rebuild { flex: none; }
+.build-row-rebuild, .build-row-delete { flex: none; }
+.build-row-delete { background: transparent; border-color: transparent; color: var(--fg-3); }
+.build-row-delete:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: var(--navy); }
 .build-row-open { flex: none; width: 44px; min-height: 44px; padding: 0; background: transparent; border-color: transparent; color: var(--fg-2); }
 .build-row-open:hover:not(:disabled) { background: var(--navy-3); border-color: var(--navy-3); color: var(--fg); }
 .build-progress { padding-bottom: 16px; }
