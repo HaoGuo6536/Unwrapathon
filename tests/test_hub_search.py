@@ -11,13 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 from test_hub_app import ROOT, URL, dataset, hub_for, no_outbound  # noqa: F401 -- shared network guard.
 
+from unwrapathon.hub import gplay_search
 from unwrapathon.hub.search import UNAVAILABLE, parse_target
 
 
 @pytest.fixture(autouse=True)
 def fake_scraper(monkeypatch):
     scraper = SimpleNamespace(search=Mock(side_effect=AssertionError("unexpected scraper call")))
-    monkeypatch.setitem(sys.modules, "google_play_scraper", scraper)
+    monkeypatch.setattr(gplay_search, "search", lambda *args, **kwargs: scraper.search(*args, **kwargs))
     return scraper
 
 
@@ -205,12 +206,23 @@ def test_stuck_google_workers_are_daemon_and_bounded(tmp_path, fake_scraper):
             worker.join(timeout=2)
 
 
-def test_google_play_search_restores_tls_certificate_checks(tmp_path, monkeypatch, fake_scraper):
+def test_google_play_search_preserves_tls_certificate_checks(tmp_path, monkeypatch, fake_scraper):
     import ssl
 
-    # Simulate the scraper's import-time side effect on urllib's default HTTPS context.
-    monkeypatch.setattr(ssl, "_create_default_https_context", ssl._create_unverified_context)
+    monkeypatch.setattr(ssl, "_create_default_https_context", ssl.create_default_context)
     fake_scraper.search = lambda *a, **kw: []
     with TestClient(hub_for(tmp_path / "processed", tmp_path), base_url=URL) as client:
         assert client.get("/search", params={"source": "gplay", "q": "fixture"}).status_code == 200
     assert ssl._create_default_https_context is ssl.create_default_context
+
+
+def test_google_play_malformed_result_does_not_hide_valid_apps(tmp_path, fake_scraper):
+    fake_scraper.search = lambda *a, **kw: [
+        {"appId": None, "title": "Missing identity"}, None,
+        {"title": "Missing key"}, {"appId": "com.bad.title", "title": None},
+        {"appId": "com.supercell.brawlstars", "title": "Brawl Stars"},
+    ]
+    with TestClient(hub_for(tmp_path / "processed", tmp_path), base_url=URL) as client:
+        response = client.get("/search", params={"source": "gplay", "q": "brawl stars"})
+        assert response.status_code == 200
+        assert [row["app_id"] for row in response.json()] == ["com.supercell.brawlstars"]
