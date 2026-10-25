@@ -55,7 +55,7 @@ it('sends keyword selection to the API and keeps the full-dataset summaries unch
   expect(screen.queryByRole('button', { name: 'Next reviews' })).toBeNull()
   expect(lastRequest().get('keyword')).toBe('soundtrack')
   expect(lastRequest().get('offset')).toBe('0')
-  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews, 71.4 percent' })
+  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews' })
   expect(keyword.getAttribute('aria-pressed')).toBe('true')
   expect(screen.getByRole('region', { name: 'Review activity' }).textContent).toBe(activity)
   expect(screen.getByRole('region', { name: 'Review sentiment' }).textContent).toBe(sentiment)
@@ -137,6 +137,30 @@ it('omits Steam neutral and rating filters and replaces failed artwork with an h
   expect(screen.queryByRole('img', { name: 'Example game cover artwork' })).toBeNull()
 })
 
+it('shows a square Google Play app icon and falls back if the lookup or image fails', async () => {
+  await open(fixture({ dataset: 'gplay_com_example_app', product: {
+    title: 'Example game', source_type: 'app_store',
+    source_uri: 'https://play.google.com/store/apps/details?id=com.example.app',
+  } }))
+  const icon = screen.getByRole('img', { name: 'Example game app icon' })
+  expect(icon.getAttribute('src')).toBe('/api/product-icon')
+  expect(icon.getAttribute('width')).toBe(icon.getAttribute('height'))
+  expect(icon.parentElement?.classList.contains('ov-product-icon')).toBe(true)
+  fireEvent.error(icon)
+  expect(screen.getByText('Artwork unavailable')).toBeTruthy()
+})
+
+it('loads the selected hub dataset icon rather than the default app icon', async () => {
+  const data = fixture({ dataset: 'gplay_com_example_app', product: {
+    title: 'Example game', source_type: 'app_store', source_uri: null,
+  } })
+  fetchMock.mockResolvedValue(json(data))
+  render(<Overview dataset={{ slug: data.dataset, title: 'Example game', source_type: 'app_store',
+    records: 7, topics: 1, window: 7, created_at: null, protected: false, loaded: true, has_unwrapped: false }} />)
+  const icon = await screen.findByRole('img', { name: 'Example game app icon' })
+  expect(icon.getAttribute('src')).toBe('/api/d/gplay_com_example_app/product-icon')
+})
+
 it('expands a long review and only exposes safe external source links', async () => {
   const long = 'This soundtrack is memorable, but the controls need more adjustment. '.repeat(8)
   await open(fixture({ product: { title: 'Example game', source_type: 'steam', source_uri: 'javascript:alert(1)' },
@@ -190,7 +214,7 @@ it('keeps sentiment and filters ahead of the supporting charts in reading and ke
   for (let index = 1; index < regions.length; index++) {
     expect(regions[index - 1].compareDocumentPosition(regions[index]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   }
-  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews, 71.4 percent' })
+  const keyword = screen.getByRole('button', { name: 'soundtrack: 5 reviews' })
   const filter = within(screen.getByRole('group', { name: 'Sentiment' })).getByRole('button', { name: 'All' })
   expect(filter.compareDocumentPosition(keyword) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })

@@ -78,7 +78,15 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate, onRebu
   const active = isActive(job)
   if (job.state === 'succeeded') {
     const [start, end] = requestRange(job)
-    return <DatasetRow label={label} slug={job.slug} start={start} end={end} rebuildDisabled={busy} onRebuild={onRebuild && (() => onRebuild(job))} />
+    return <div className="build-progress build-progress-done">
+      <DatasetRow label={label} slug={job.slug} start={start} end={end} rebuildDisabled={busy} onRebuild={onRebuild && (() => onRebuild(job))} />
+      {job.summary.source_exhausted && <p className="build-note">
+        All {job.summary.selected_reviews?.toLocaleString('en-US')} available reviews in the selected {job.request.days} days were used. The source returned no more reviews in that window.
+      </p>}
+      {job.summary.pulled_days != null && <div className="build-actions"><button className="btn-sm" disabled={busy}
+        onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
+          days: Math.max(job.request.days, job.summary.pulled_days ?? 0) + 30 })}>Add 30 days</button></div>}
+    </div>
   }
   // One bar: the share of this build's stages that are done. Rehearsal counts only when requested.
   const planned = stages.filter(([key]) => key !== 'rehearse' || (!job.request.offline && job.request.rehearse_c8))
@@ -95,6 +103,9 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate, onRebu
     {/* Counts only matter while the build runs. */}
     {active && <div className="build-stats">
       {job.raw.records !== null && <p>Processing {job.raw.records.toLocaleString('en-US')} records…</p>}
+      {active && job.stage === 'pull' && job.raw.fetched_reviews != null && <p>
+        Collected {job.raw.fetched_reviews.toLocaleString('en-US')} reviews · {job.raw.fetched_pages?.toLocaleString('en-US')} pages
+      </p>}
       <p>{Math.floor(job.elapsed_s)} s elapsed</p>
       <p>Classification progress {job.gemini_answers} / {job.call_cap}</p>
     </div>}

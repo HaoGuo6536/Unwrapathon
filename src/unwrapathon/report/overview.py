@@ -10,8 +10,10 @@ from pathlib import Path
 from unwrapathon.contracts import EvidenceRecord
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.io import read_jsonl
+from unwrapathon.paths import cache_dir
 from unwrapathon.report.review_meta import polarity
 from unwrapathon.report.run_artifact import RunArtifact
+from unwrapathon.report.source_links import load_source_links, review_source_uri
 
 SENTIMENTS = ("positive", "neutral", "negative", "unrated")
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?", re.UNICODE)
@@ -58,6 +60,7 @@ class OverviewSnapshot:
     """Read local artifacts once; requests never load files, models, or networks."""
 
     def __init__(self, run: RunArtifact, directory: Path):
+        self.source_links = load_source_links(directory, shared_directory=cache_dir("steam-review-links"))
         source_records = run.records
         coverage = "theme_members_only"
         coverage_note = "Only reviews attached to this run's themes are available; duplicate exclusion is unavailable."
@@ -116,7 +119,7 @@ class OverviewSnapshot:
                         and playtime >= 0 else None)
             self.rows.append({
                 "record_id": rid, "source_type": record.source_type.value,
-                "source_uri": record.source_uri, "content_raw": record.content_raw,
+                "source_uri": review_source_uri(rid, record, self.source_links), "content_raw": record.content_raw,
                 "timestamp_source": record.timestamp_source,
                 "sentiment": polarity(record.source_type, {"stars": stars, "recommended": recommended}),
                 "stars": stars, "recommended": recommended, "helpful_votes": helpful,

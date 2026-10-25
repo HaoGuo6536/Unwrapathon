@@ -127,7 +127,7 @@ its Responsible Builder Policy), so it cannot be relied on before the event.
 | Source | Role | Access | Unit record | Timestamp | Notes |
 |---|---|---|---|---|---|
 | Google Play reviews (one well-known app) | **primary** | `google-play-scraper` (no key); Apple's public iTunes RSS reviews feed (no key, ~500 most recent only) or a Kaggle dump as extras | one review | review `at` date | mirrors Unwrap's own homepage demo; fields include `appVersion`, so a release can be lined up against emerging themes |
-| Steam user reviews (one game) | optional | Valve's `IUserReviewsService/GetAppReviews` Web API (no key; replaces the deprecated `store.steampowered.com/appreviews`), via `scripts/pull_steam.py` | one review (BBCode stripped to the text the page shows) | `timestamp_created` | a 2026-10-21 test pull of Cyberpunk 2077 gave ~180 English reviews a day, ~120 after the 20-char floor, so pick a busy game; `total_matching` lets the adapter detect a truncated pull; `source_uri` is the game's review list unless `--profile-links`, which links the review itself but stores the author's public steamid; the keyless `ISteamNews/GetNewsForApp` feed gives patch dates to line up against emerging themes |
+| Steam user reviews (one game) | optional | Valve's `IUserReviewsService/GetAppReviews` Web API (no key; replaces the deprecated `store.steampowered.com/appreviews`), via `scripts/pull_steam.py` | one review (BBCode stripped to the text the page shows) | `timestamp_created` | a 2026-10-21 test pull of Cyberpunk 2077 gave ~180 English reviews a day, ~120 after the 20-char floor, so pick a busy game; `total_matching` lets the adapter detect a truncated pull; `source_uri` links directly to the review by default (user request, 2026-10-24), including the author's public steamid in the URL; `--no-profile-links` explicitly selects the game's review list. `repair_steam_links.py` recovers direct links for older datasets by exact review ID into `steam_review_links.json`, without changing the evidence artifacts; the keyless `ISteamNews/GetNewsForApp` feed gives patch dates to line up against emerging themes |
 | YouTube comments (one channel or a few videos) | optional | YouTube Data API v3 `commentThreads.list` | one comment | `publishedAt` | needs API key, generous quota |
 | Kaggle "Customer Support on Twitter" | optional | Kaggle CLI download | one tweet (customer side) | tweet timestamp | fits a SupportIQ-style angle; verify availability |
 | Reddit (e.g. r/UCSantaBarbara, r/UCLA, r/CalPoly) | optional, only if API access is approved | PRAW with OAuth script app | post or top-level comment | `created_utc` | relatable demo data; last year's winner used this |
@@ -138,6 +138,20 @@ hash; raw usernames are never stored. The adapter is the only place that knows t
 
 **Caching.** Raw pulls are written once to `data/raw/<source>/<date>.jsonl` and never
 re-fetched during a demo. The demo runs fully offline from cache.
+
+**Build selection (owner request, 2026-10-24).** The normal hub build uses the full
+selected day window and at most the selected number of newest raw reviews. Both accept
+positive whole numbers without product-level upper caps. Rebuilds reselect records
+from reusable raw caches and extend insufficient coverage; they must not retain records
+excluded by the new selection. If the source is exhausted within the requested window,
+use the available reviews and report that outcome. Cleaning/deduplication may reduce
+the final record count. Topic-count early stopping is opt-in, not the UI default.
+
+Steam count discrepancies of at most 0.5% may proceed only after two naturally exhausted
+traversals return identical review IDs and an unchanged reported count on every page.
+The build log warns and each raw item's `metadata.pull_quality` records the discrepancy;
+larger or unconfirmed gaps still fail. See the
+[validation record](../../docs/records/2026-10-24-steam-count-discrepancy.md).
 
 ### 2.4 Data model (D1–D6)
 

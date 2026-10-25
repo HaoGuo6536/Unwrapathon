@@ -9,7 +9,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_10' }
 const today = new Date().toISOString().slice(0, 10)
 const daysBefore = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
-const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30, end_date: today }
+const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 0, end_date: today }
 const makeJob = (patch: Partial<BuildJob> = {}): BuildJob => ({ job_id: 'job1', slug: 'steam_30', request: body, state: 'running', stage: 'embed', stages_done: ['pull', 'ingest'], started_at: 1, elapsed_s: 5, gemini_answers: 7, call_cap: 321, raw: { cached_today: false, records: 12 }, summary: { records: 12, themes: 3, topics: 2, verdicts: { VERIFIED: 1, PARTIAL: 1, REJECTED: 1 } }, error: null, hint: null, log_tail: Array.from({ length: 30 }, (_, i) => `line ${i}`), ...patch })
 const fetchMock = vi.fn<typeof fetch>()
 let postStatus: number
@@ -43,8 +43,9 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); configureDataset(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); fetchMock.mockReset() })
+// The one store field (labelled "Search by name", or "Store link or ID" on an offline hub).
 async function choose() {
-  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.change(document.getElementById('store-search')!, { target: { value: '30' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Thirty', { selector: 'strong' })
 }
@@ -59,8 +60,8 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   // The window is one date-range button under Advanced options: the last 30 days by default.
   expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('30 days')
   expect(screen.getByLabelText('Review limit').getAttribute('type')).toBe('number')
-  expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('100')
-  expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
+  expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('1')
+  expect(screen.getByLabelText('Review limit').getAttribute('max')).toBeNull()
   // Secondary text is gone: no answer estimate, no offline explainer.
   expect(screen.queryByText(/model answers/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
@@ -94,14 +95,26 @@ it('Google Play results show developer, an Open button when built, and protected
 })
 it('offline mode keeps the one search field for links and IDs, parsed through /search, and forces cached builds', async () => {
   render(<Build info={{ ...info, search_enabled: false, offline: true }} />)
-  expect(screen.getByLabelText('Search by name')).toHaveProperty('disabled', false)
-  expect(screen.getByText('Links/IDs are also accepted')).toBeTruthy()
+  // No name search offline: the field asks for a link or ID and says why.
+  expect(screen.getByLabelText('Store link or ID')).toHaveProperty('disabled', false)
+  expect(screen.queryByLabelText('Search by name')).toBeNull()
+  expect(screen.getByText('This hub is offline, so name search is off. Paste a store link or ID.')).toBeTruthy()
   await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body)).offline).toBe(true)
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/search?source=steam&q=30'))).toBe(true)
+})
+it('an offline name search shows the hub sentence without the HTTP status', async () => {
+  fetchMock.mockImplementation(async (url) => String(url).startsWith('/api/search?')
+    ? json({ detail: 'Offline hub disables name search; paste a store link or ID' }, 403) : json([]))
+  render(<Build info={{ ...info, search_enabled: false, offline: true }} />)
+  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: 'hollow knight' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Offline hub disables name search; paste a store link or ID')
+  expect(alert.textContent).not.toContain('HTTP 403')
 })
 it.each([403, 422])('HTTP %s errors are plain text and do not create progress', async (status) => {
   postStatus = status; postBody = status === 403 ? { detail: 'Protected dataset; never rebuilt by this command' } : { detail: [{ msg: 'days must be at most 365' }] }
@@ -222,11 +235,11 @@ it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as con
   // Counts belong to a running build only.
   expect(screen.queryByText(/elapsed|Classification progress|Processing/)).toBeNull()
 })
-it('a finished build is its name, date range and an open chevron, with no counts, log or bar', () => {
+it('a finished build shows its date range and an open chevron, offers 30 more days, and has no counts, log or bar', () => {
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<BuildProgress initial={done} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
-  expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open Steam: Thirty'])
+  expect(screen.getByRole('button', { name: 'Add 30 days' })).toBeTruthy()
   expect(screen.queryByText(/records|elapsed|Classification progress|Build complete|Log/)).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
   expect(document.querySelector('.build-row-dates')?.textContent).toMatch(/ – /)
@@ -381,6 +394,47 @@ it('Cancel stops the polling timer and aborts any older progress request', async
   const count = fetchMock.mock.calls.length
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
   expect(fetchMock).toHaveBeenCalledTimes(count)
+})
+
+it('submits values above the old caps without a hidden short window', async () => {
+  render(<Build info={info} />)
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'Thirty' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await screen.findByText('Thirty', { selector: 'strong' })
+  // Two years back: the calendar has no 365-day cap any more.
+  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  for (let i = 0; i < 24; i++) fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+  const start = new Date(Date.now()); start.setUTCDate(1); start.setUTCMonth(start.getUTCMonth() - 24)
+  const startDay = start.toISOString().slice(0, 10)
+  fireEvent.click(screen.getByRole('button', { name: start.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) }))
+  for (let i = 0; i < 24; i++) fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+  fireEvent.click(screen.getByRole('button', { name: new Date(`${today}T00:00:00Z`).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }) }))
+  fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '100000' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Build' }))
+  await screen.findByText('Embedding text…')
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+  const days = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / 86400000) + 1
+  expect(days).toBeGreaterThan(700)
+  expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, days, max_items: 100000, chunk_days: 0 })
+})
+it('reports source exhaustion and allows another window beyond 365 days', async () => {
+  current = makeJob({ state: 'succeeded', request: { ...body, days: 730 }, summary: {
+    records: 8, themes: 2, topics: 1, verdicts: {}, pulled_days: 730,
+    selected_reviews: 10, source_exhausted: true,
+  } })
+  const resume = vi.fn()
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={resume} busy={false} />)
+  expect(screen.getByText(/All 10 available reviews in the selected 730 days were used/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Add 30 days' }))
+  expect(resume).toHaveBeenCalledWith({ ...body, days: 760, rebuild: true, chunk_days: 0 })
+})
+
+it('shows fetching counters before the raw cache has been published', async () => {
+  current = makeJob({ stage: 'pull', raw: { cached_today: true, records: null, fetched_reviews: 12500, fetched_pages: 130 } })
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
+  expect(screen.getByText('Collected 12,500 reviews · 130 pages')).toBeTruthy()
+  expect(screen.getByText('Fetching reviews…')).toBeTruthy()
+  expect(screen.queryByText(/Processing .* records/)).toBeNull()
 })
 it('while a Google Play build runs, a second build cannot start and its row stays running', async () => {
   const original = fetchMock.getMockImplementation()!

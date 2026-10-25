@@ -125,7 +125,7 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
   })
   return <section className="unwrapped-deck" aria-label="Unwrapped story deck" tabIndex={0} onKeyDown={onKeyDown} ref={deck}>
     <div className="deck-progress">
-      <p className="deck-window">{windowText(data.window)}{data.window.days > 0 && <span className="deck-days"> · {data.window.days.toLocaleString('en-US')} {data.window.days === 1 ? 'day' : 'days'}</span>}</p>
+      <p className="deck-window">{windowText(data.window)}{data.window.days > 0 && <span className="deck-days"> {data.window.days.toLocaleString('en-US')} {data.window.days === 1 ? 'day' : 'days'}</span>}</p>
       <YarnProgress titles={titles} index={index} track={track} onJump={go} />
       <p className="sr-only" role="status">{titles[index].replace(/^Card \d+: /, `Card ${index + 1} of ${pages}: `)}</p>
     </div>

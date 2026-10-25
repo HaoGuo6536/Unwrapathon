@@ -92,7 +92,7 @@ it('pages sideways by keys, the wheel and yarn checkpoints, ending on the Ask pa
   expect(ahead()).toBe('scaleX(1.0000)')
   // Off-screen pages are inert, so Tab never lands on a card you cannot see.
   expect(document.querySelectorAll('.deck-slide[inert]')).toHaveLength(2)
-  expect(screen.getAllByText(/Every fragment is a real review/)).toHaveLength(1)
+  expect(screen.queryByText(/Every fragment is a real review/)).toBeNull()
 })
 it('keeps review scrolling and paging keys inside the review, including its bottom edge', () => {
   render(<UnwrappedDeck data={deck()} meta={null} />)
@@ -242,12 +242,13 @@ it('formats UTC dates and cross-year windows without changing unrelated ISO toke
   expect(cardTitle(card, data.window)).toBe('From Oct 1 to Oct 20 and beyond')
   expect(shortLabel('A'.repeat(70))).toBe('A'.repeat(47) + '…')
 })
-it('C8 names its question with no stamp, model source label or topic list', () => {
+it('C8 gives its space to the review notes without question or disclaimer copy', () => {
   const data = deck(), card = data.cards[2]
   const { container } = render(<UnwrappedCard card={card} window={data.window} />)
   expect(container.querySelectorAll('.verdict')).toHaveLength(card.note!.verification.verdict === 'VERIFIED' ? 0 : 1)
   expect(container.querySelector('.ransom-note .related')).toBeNull()
-  expect(screen.getByText(card.note!.question)).toBeTruthy()
+  expect(screen.queryByText(card.note!.question)).toBeNull()
+  expect(container.querySelector('.ransom-note .note-disclaimer')).toBeNull()
   expect(screen.queryByText('Rehearsed answer')).toBeNull()
   expect(container.querySelector('.verification-note')).toBeNull()
 })
@@ -295,9 +296,19 @@ it('counts the longest goodbye in leap-year calendars with 12 hours per circled 
   expect(container.querySelector('.calendar-stage .sr-only')?.textContent).toContain('8 remaining hours')
   expect(container.querySelector('svg.clock-backdrop')).toBeNull()
 })
-it('names the cards Feedback Summary, Most Loved Feature: and Most Dramatic', () => {
+it('names the cards Feedback Summary, Most Loved Feature: and Most Helpful', () => {
   const data = deck(), card = data.cards[0]
-  expect(['C1', 'C3', 'C5'].map((id) => cardTitle({ ...card, card_id: id }, data.window))).toEqual(['Feedback Summary', 'Most Loved Feature:', 'Most Dramatic'])
+  expect(['C1', 'C3', 'C5'].map((id) => cardTitle({ ...card, card_id: id }, data.window))).toEqual(['Feedback Summary', 'Most Loved Feature:', 'Most Helpful'])
+})
+it('uses exactly one car per helpful vote, including counts above the old visual cap', () => {
+  const data = deck(), card = { ...data.cards[0], card_id: 'C5', numbers: { helpful_votes: 1001 } }
+  const { container } = render(<UnwrappedCard card={card} window={data.window} />)
+  expect(screen.getByRole('heading', { name: 'Most Helpful' })).toBeTruthy()
+  expect(container.querySelector('.parking-lot')?.getAttribute('data-car-count')).toBe('1001')
+  expect(container.querySelector('.parking-stage .sr-only')?.textContent).toBe('1,001 cars, one for each helpful vote on this review.')
+  expect(container.querySelector('.parking-stage figcaption')?.textContent).toBe('people who found this helpful')
+  expect(container.querySelector('.parking-legend-car')).toBeTruthy()
+  expect(container.querySelector('.ball-stack')).toBeNull()
 })
 it('shows Most Loved Feature as the share of positive reviews that mention it, in a heart of hexagons', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C3' }
