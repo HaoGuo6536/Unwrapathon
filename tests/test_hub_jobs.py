@@ -692,3 +692,12 @@ def test_offline_warm_build_has_no_rehearsal_flags(setup):
         job = wait_job(client, start(client, offline=True, rehearse_c8=True))
         argv = json.loads((setup[1] / "worker.argv").read_text())
         assert job["state"] == "succeeded" and "--offline" in argv and "--rehearse-question" not in argv
+
+
+def test_end_date_reaches_the_build_and_is_checked():
+    request = BuildRequest(source="steam", app_id="10", days=7, end_date="2026-01-20")
+    command = request.argv(["python", "fake.py"])
+    assert command[command.index("--end-date") + 1] == "2026-01-20"
+    for bad in ("2999-01-01", "2026-02-30", "20260120"):
+        with pytest.raises(ValueError):
+            BuildRequest(source="steam", app_id="10", end_date=bad)

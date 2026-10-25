@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -19,7 +19,7 @@ import httpx
 from unwrapathon.config import require_openai_key
 from unwrapathon.devserver import check_port, start_child, wait_for_ui
 from unwrapathon.devserver import stop_children as _stop_children
-from unwrapathon.ingest.cache import read_coverage
+from unwrapathon.ingest.cache import coverage_until, read_coverage
 from unwrapathon.ingest.targets import PROTECTED, dataset_name, valid_steam_id
 from unwrapathon.paths import cache_dir, processed_dir, raw_path
 
@@ -39,6 +39,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source.add_argument("--gplay", action="append", metavar="APP_ID")
     parser.add_argument("--dataset", help="Portable lowercase name: letters, digits, underscores")
     parser.add_argument("--days", type=int)
+    parser.add_argument("--end-date", type=date.fromisoformat, help=(
+        "Last UTC day of the window (YYYY-MM-DD, inclusive; default today). --days counts back "
+        "from it, and only reviews from those days are kept. A --rebuild over a different "
+        "range starts the dataset again from its cached pulls and answers."))
     parser.add_argument("--max-items", type=int)
     parser.add_argument("--language", help="Steam only: language name, e.g. english")
     parser.add_argument("--lang", help="Google Play only: language code, e.g. en")
@@ -66,6 +70,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--days and --max-items must be non-negative")
     if args.chunk_days < 0 or args.min_topics < 0:
         parser.error("--chunk-days and --min-topics must be non-negative")
+    if args.end_date is not None and args.end_date > datetime.now(UTC).date():
+        parser.error("--end-date must not be in the future")
     if args.rehearse_question is not None and not args.in_process:
         parser.error("--rehearse-question runs inside --in-process builds only")
     if args.steam and args.country is not None:
@@ -157,6 +163,8 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
             command.extend([flag, str(value)])
     if extend:
         command.append("--extend")
+    if args.end_date is not None:
+        command.extend(["--end-date", args.end_date.isoformat()])
     if source == "steam":
         # Steam filters by date: fetch sub-windows at once, about one per 30 days (4 to 8).
         window = days if days is not None else args.days if args.days is not None else DEFAULT_DAYS
@@ -166,9 +174,28 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
 
 
 def covered_days(path: Path) -> float | None:
-    """Days back from now that a windowed pull covers; None for whole-window pulls."""
+    """Days back from its end that a windowed pull covers; None for whole-window pulls."""
     coverage = read_coverage(path)
-    return None if coverage is None else (time.time() - coverage["since"]) / 86400
+    return None if coverage is None else (coverage_until(path, coverage, time.time()) - coverage["since"]) / 86400
+
+
+def date_range(args: argparse.Namespace) -> tuple[str, str] | None:
+    """The inclusive (start, end) days an --end-date build keeps; None counts back from now."""
+    if args.end_date is None:
+        return None
+    window = args.days if args.days is not None else DEFAULT_DAYS
+    return (args.end_date - timedelta(days=max(window, 1) - 1)).isoformat(), args.end_date.isoformat()
+
+
+def clear_other_range(directory: Path, span: tuple[str, str]) -> bool:
+    """A rebuild over another date range starts again: ingest keeps records it already has."""
+    if not directory.is_dir():
+        return False
+    manifest = json.loads((directory / "dataset.json").read_text(encoding="utf-8"))
+    if (manifest.get("start_date"), manifest.get("end_date")) == span:
+        return False
+    shutil.rmtree(directory)  # Regenerable output; pulls, vectors and answers stay cached.
+    return True
 
 
 def load_script(name: str):
@@ -368,8 +395,13 @@ def main(argv: list[str] | None = None) -> int:
     step = "validation"
     serving = False
     try:
-        day = datetime.now(UTC).date()
+        # A window that ends before today is cached under its end day, apart from today's pull.
+        day = min(datetime.now(UTC).date(), args.end_date or date.max)
         dataset, directory = validate_target(args, source, apps, day)
+        span = date_range(args)
+        if span is not None and args.rebuild and clear_other_range(directory, span):
+            print(f"Rebuilding {dataset} for {span[0]} to {span[1]}: a different range, so it starts again",
+                  flush=True)
         files = [find_raw(source, app, day, args.offline) for app in apps]
         env = child_environment(args.offline)
         print(f"Source: {source}; apps: {', '.join(apps)}; dataset: {dataset}")
@@ -436,6 +468,8 @@ def main(argv: list[str] | None = None) -> int:
                 command.extend(["--until", "report"])
             if args.offline:
                 command.append("--offline")
+            if span is not None:
+                command.extend(["--start-date", span[0], "--end-date", span[1]])
             run_step(args, command, env, **({"rehearsal": rehearsal} if args.in_process else {}))
 
         rehearsal = (make_rehearsal(args, dataset) if args.rehearse_question and not args.offline

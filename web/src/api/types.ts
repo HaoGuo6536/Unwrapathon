@@ -119,6 +119,8 @@ export interface Dataset {
   topics: number; window: number | null; created_at: string | number | null
   protected: boolean; loaded: boolean; has_unwrapped: boolean
   pulled_days?: number | null
+  // The requested date range (else the reviews' first and last days), and the one app it was built from.
+  start_date?: string | null; end_date?: string | null; app_id?: string | null
 }
 export type ReviewSentiment = 'positive' | 'neutral' | 'negative' | 'unrated'
 export interface OverviewReview extends RecordDetail {
@@ -151,6 +153,8 @@ export interface BuildRequest {
   rehearse_c8: boolean; title: string | null
   // PLAN-020 D3: newest chunk first, extended while there are fewer than min_topics topics.
   chunk_days?: number; min_topics?: number
+  // Last UTC day of the window (YYYY-MM-DD); days counts back from it. Absent means today.
+  end_date?: string | null
 }
 export type BuildState = 'queued' | 'running' | 'succeeded' | 'failed' | 'quota_stopped' | 'capped' | 'cancelled' | 'interrupted'
 export interface BuildJob {

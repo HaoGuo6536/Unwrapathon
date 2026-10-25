@@ -84,7 +84,8 @@ def test_h1_default_catalog_and_lru(tmp_path):
         rows = client.get("/datasets").json()
         assert [r["slug"] for r in rows] == ["steam_20", "steam_30", "steam_10"]
         assert set(rows[0]) == {"slug", "title", "source_type", "records", "topics", "window",
-                                 "created_at", "protected", "loaded", "has_unwrapped", "pulled_days"}
+                                 "created_at", "protected", "loaded", "has_unwrapped", "pulled_days",
+                                 "start_date", "end_date", "app_id"}
         assert rows[0]["title"] == "Twenty" and rows[0]["has_unwrapped"]
         assert client.get("/themes").json()["meta"]["dataset"] == "steam_20"
         for slug in ("steam_10", "steam_20", "steam_30"):

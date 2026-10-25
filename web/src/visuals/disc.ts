@@ -38,6 +38,8 @@ export class DiscPainter {
   private ctx: CanvasRenderingContext2D | null = null
   private colors: Partial<Record<Tone, string>> = {}
   private matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
+  // The canvas's top edge in drawing units: where falling dots start.
+  private top = 0
   private state: 'idle' | 'running' | 'done'
   private clock = 0
   private previous = -1
@@ -115,19 +117,22 @@ export class DiscPainter {
   }
 
   private resize() {
+    // Dropping shapes get a canvas taller than their box (see styles.css), so they fall in
+    // from above the drawing instead of appearing cut off at its top edge.
     const box = this.canvas.parentElement
-    const width = box?.clientWidth ?? 0, height = box?.clientHeight ?? 0
+    const width = box?.clientWidth ?? 0, height = box?.clientHeight ?? 0, tall = Math.max(height, this.canvas.clientHeight)
     if (!width || !height) return
     const cap = (navigator.hardwareConcurrency ?? 8) <= 4 ? 1.5 : 2
     const ratio = Math.min(window.devicePixelRatio || 1, cap)
-    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio)
+    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(tall * ratio)
     if (this.ctx && pixelWidth === this.canvas.width && pixelHeight === this.canvas.height) return
     this.canvas.width = pixelWidth
     this.canvas.height = pixelHeight
     this.ctx ??= this.canvas.getContext('2d')
     if (!this.ctx) return
-    const scale = Math.min(pixelWidth / W, pixelHeight / H)
-    this.matrix = [scale, 0, 0, scale, (pixelWidth - W * scale) / 2, (pixelHeight - H * scale) / 2]
+    const scale = Math.min(pixelWidth / W, height * ratio / H), dy = (tall - height) * ratio + (height * ratio - H * scale) / 2
+    this.matrix = [scale, 0, 0, scale, (pixelWidth - W * scale) / 2, dy]
+    this.top = -dy / scale
     const style = getComputedStyle(this.canvas)
     for (const tone of Object.keys(TONE_VARS) as Tone[]) this.colors[tone] = style.getPropertyValue(TONE_VARS[tone]).trim() || '#000'
     this.redraw()
@@ -156,11 +161,11 @@ export class DiscPainter {
       const { mark } = ball
       let x: number, y: number
       if (time < ball.rise) {
-        // Falling from above the stage, speeding up, then a small bounce on landing.
+        // Falling from the canvas's top edge, speeding up, then a small bounce on landing.
         const fall = clamp((time - ball.drop) / FALL)
         if (fall <= 0) continue
         x = ball.px
-        y = lerp(-r - 40, ball.py, easeIn(fall))
+        y = lerp(this.top - r, ball.py, easeIn(fall))
         const bounce = clamp((time - ball.drop - FALL) / BOUNCE)
         if (bounce > 0 && bounce < 1) y -= r * 0.9 * Math.sin(Math.PI * bounce) * (1 - bounce)
       } else {

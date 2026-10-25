@@ -20,6 +20,8 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--date", type=date.fromisoformat,
                         help="Only labels the cache file; the since window is counted back from now")
+    parser.add_argument("--end-date", type=date.fromisoformat,
+                        help="Last day (UTC, inclusive) of the window; --days counts back from its end")
     parser.add_argument("--allow-partial", action="store_true",
                         help="Cache incomplete Steam pulls with a FALLBACK warning")
     parser.add_argument("--max-items", type=int)
@@ -47,7 +49,8 @@ def main(argv=None, client_factory=None) -> int:
     day = args.date or now.date()
     app = str(args.app_id) if args.per_app else None
     target = raw_path("steam", day, app=app)
-    window = pull_window.plan(target, args.days, now.timestamp(), args.extend, args.max_items)
+    window_end = pull_window.end_of(args.end_date, now.timestamp())
+    window = pull_window.plan(target, args.days, window_end, args.extend, args.max_items)
     if window is None:
         return 0
     since, until, max_items = window
@@ -68,14 +71,16 @@ def main(argv=None, client_factory=None) -> int:
                         on_total=on_total),
                     since, until, max_items / total, args.windows)
                 # The sample spans the whole window, so coverage starts at since.
-                pull_window.publish("steam", items, day, app, target, since, args.days, None)
+                pull_window.publish("steam", items, day, app, target, since, args.days, None,
+                                    until=window_end if window_end < now.timestamp() else None)
                 return 0
         items = pull_window.fetch_windows(
             lambda start, end: adapter.fetch(args.app_id, since=start, until=end,
                                              language=args.language),
             since, until, args.windows, max_items)
         # Logs count and oldest/newest timestamps.
-        pull_window.publish("steam", items, day, app, target, since, args.days, max_items)
+        pull_window.publish("steam", items, day, app, target, since, args.days, max_items,
+                        until=window_end if window_end < now.timestamp() else None)
     return 0
 
 

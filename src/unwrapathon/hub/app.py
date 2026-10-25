@@ -151,7 +151,9 @@ class Hub:
                     summary = {"source_type": run.source_type.value,
                                "records": run.meta.counts.records,
                                "topics": sum(not topic.set_aside for topic in run.topics),
-                               "window": (max(days) - min(days)).days + 1 if days else None}
+                               "window": (max(days) - min(days)).days + 1 if days else None,
+                               "first_day": min(days).isoformat() if days else None,
+                               "last_day": max(days).isoformat() if days else None}
                     with self.lock:
                         if self.generations.get(directory.name, 0) == generations.get(directory.name, 0):
                             self.catalog[directory.name] = signature, summary
@@ -160,10 +162,18 @@ class Hub:
                 manifest = _object(directory / "dataset.json")
                 title = _object(directory / "display.json").get("title")
                 window = manifest.get("window_days")
+                first_day, last_day = summary.get("first_day"), summary.get("last_day")
+                # One app's per-app raw cache folders name it; the Build page refills a rebuild from it.
+                apps = {Path(name).parent.name for name in manifest.get("raw_files") or [] if isinstance(name, str)}
                 with self.lock:
                     loaded = directory.name in self.apps
                 rows.append(dict(slug=directory.name, title=title if isinstance(title, str) else directory.name,
-                                 **{**summary, "window": window if window is not None else summary["window"]},
+                                 **{key: value for key, value in summary.items() if key not in ("first_day", "last_day", "window")},
+                                 window=window if window is not None else summary["window"],
+                                 # The requested range when the build had one, else its reviews' days.
+                                 start_date=manifest.get("start_date") or first_day,
+                                 end_date=manifest.get("end_date") or last_day,
+                                 app_id=apps.pop() if len(apps) == 1 else None,
                                  created_at=manifest.get("created_at"), protected=directory.name in PROTECTED,
                                  pulled_days=pulled_days(manifest.get("raw_files") or [], time.time()),
                                  loaded=loaded, has_unwrapped=(directory / "unwrapped.json").is_file()))

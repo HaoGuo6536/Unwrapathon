@@ -854,3 +854,30 @@ def test_rehearsal_reserves_two_answers(cli, monkeypatch):
 def test_rehearse_question_requires_in_process(cli):
     with pytest.raises(SystemExit):
         cli.parse_args(["--steam", "1", "--rehearse-question", "Q?"])
+
+
+def test_end_date_caches_under_that_day_and_trims_ingest(cli):
+    assert cli.main(["--steam", "1", "--days", "10", "--end-date", "2026-01-20", "--no-serve"]) == 0
+    pull, pipeline = [call[0] for call in cli.calls]
+    assert pull[pull.index("--date") + 1] == "2026-01-20" and pull[pull.index("--end-date") + 1] == "2026-01-20"
+    assert pipeline[-4:] == ["--start-date", "2026-01-11", "--end-date", "2026-01-20"]
+    assert pipeline[pipeline.index("--raw") + 1] == str(raw_path("steam", "2026-01-20", app="1"))
+
+
+def test_end_date_rebuild_starts_again_only_for_another_range(cli, capsys):
+    directory = processed_dir("steam_1")
+    manifest = {"source_type": "steam", "raw_files": [str(raw_path("steam", "2026-01-20", app="1"))],
+                "start_date": "2026-01-11", "end_date": "2026-01-20"}
+    write_json(directory / "dataset.json", manifest)
+    (directory / "records.jsonl").write_text("kept", encoding="utf-8")
+    args = ["--steam", "1", "--days", "10", "--end-date", "2026-01-20", "--rebuild", "--no-serve"]
+    assert cli.main(args) == 0 and (directory / "records.jsonl").read_text(encoding="utf-8") == "kept"
+    assert cli.main([*args[:3], "5", *args[4:]]) == 0
+    assert not (directory / "records.jsonl").exists()
+    assert "a different range, so it starts again" in capsys.readouterr().out
+
+
+def test_end_date_must_not_be_in_the_future(cli, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--steam", "1", "--end-date", "2999-01-01", "--no-serve"])
+    assert "--end-date must not be in the future" in capsys.readouterr().err
