@@ -37,9 +37,6 @@ function legendFor(card: UnwrappedCardData): LegendItem[] {
   if (card.card_id === 'C3' && finite(n.share_of_all_polarity)) {
     return [{ tone: 'lit', text: 'Mention this feature' }, { tone: 'base', text: 'Other positive reviews' }]
   }
-  if (card.card_id === 'C5' && finite(n.helpful_votes) && n.helpful_votes > 0) {
-    return [{ tone: 'lit', text: n.helpful_votes <= 400 ? 'One ball is one helpful vote' : `One ball is about ${Math.round(n.helpful_votes / 400)} helpful votes` }]
-  }
   return []
 }
 // C4's headline is how many times the usual negative share the bad period reached; the

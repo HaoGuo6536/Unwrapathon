@@ -99,7 +99,7 @@ fieldset { min-width: 0; }
 .app-shell { max-width: 1280px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px); }
 .app-shell-overview { max-width: none; padding-inline: clamp(16px, 2vw, 24px); }
 /* The Overview panels stay wide; its header shares the other pages' content edges. */
-.app-shell-overview > .site-header { margin-inline: calc(var(--bleed) - clamp(16px, 2vw, 24px)); }
+.app-shell-overview > .site-header { width: min(100%, calc(100vw - 2 * var(--bleed))); margin-inline: auto; }
 .skip-link { position: absolute; top: -100px; left: 16px; padding: 10px 16px; background: var(--cream); color: var(--navy); font-family: var(--font-ui); font-weight: 600; z-index: 10; }
 .skip-link:focus { top: 8px; }
 .site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-height: 72px; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
@@ -472,7 +472,7 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .unwrapped-card .quote > blockquote { flex: 0 1 auto; min-height: 0; margin: 10px 0 6px; max-height: min(6lh, 40%); overflow-y: auto; overscroll-behavior: contain; font-size: min(1.0625rem, 2.3dvh); font-weight: 600; color: var(--ink); }
 .unwrapped-card > .related { grid-area: foot; margin-top: clamp(6px, 1.4dvh, 16px); }
 .unwrapped-card .verdict { color: var(--ink); }
-/* Card visuals: drawn shapes (dots, triangles, a heart of hexagons, jars, balls, calendars).
+/* Card visuals: drawn shapes (dots, triangles, a heart of hexagons, jars, cars, calendars).
    The box keeps the drawing's 6:5 shape and is as large as the column allows with
    room left for the legend, and the pair is centred together, so the legend sits right
    under the picture instead of at the bottom of the card. */
@@ -490,8 +490,16 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .visual-legend [data-tone='base'] { --swatch: var(--tile-base); }
 .visual-legend [data-tone='none']::before { content: none; }
 .calendar-stage .visual-legend { text-align: center; text-transform: none; letter-spacing: 0; }
+.parking-stage .visual-legend { align-items: center; gap: 9px; text-align: center; text-transform: none; letter-spacing: 0; }
+.parking-legend-car { flex: none; width: 28px; height: 20px; }
+.parking-stage .visual-box { overflow: hidden; }
+@media (max-width: 760px) {
+  .visual-stage.parking-stage { height: clamp(140px, 26dvh, 220px); grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; gap: 6px; }
+  .parking-stage .visual-box { width: 100%; height: 100%; aspect-ratio: auto; }
+  .parking-stage .visual-legend { justify-content: center; font-size: .75rem; }
+}
 /* Each swatch takes the shape its card counts in */
-:is([data-card-id='C1'], [data-card-id='C5']) .visual-legend span::before { border-radius: 50%; }
+[data-card-id='C1'] .visual-legend span::before { border-radius: 50%; }
 [data-card-id='C2'] .visual-legend span::before { clip-path: polygon(50% 0, 100% 100%, 0 100%); }
 [data-card-id='C3'] .visual-legend span::before { clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
 .card-visual .tone-base { fill: var(--tile-base); }
@@ -676,13 +684,12 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 }
 .unwrapped-card[data-card-id='C8']:has(.ransom-note-box) > .deck-lede:empty { display: none; }
 .unwrapped-card > .ransom-note-box {
-  grid-area: quotes; display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-area: quotes; display: grid; grid-template-rows: minmax(0, 1fr);
   min-width: 0; min-height: 0; gap: 10px; margin: 0; overflow: hidden;
 }
 .ransom-note-box .note-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; }
-.ransom-note-box .note-question { font-family: var(--font-ui); font-size: 1rem; font-weight: 500; line-height: 1.4; }
-.ransom-note-box .note-disclaimer { margin: 0; font-size: .8125rem; font-weight: 500; line-height: 1.4; }
-.ransom-note-box.is-empty { grid-template-rows: auto minmax(0, 1fr); }
+.ransom-note-box:has(> .note-intro) { grid-template-rows: auto minmax(0, 1fr); }
+.ransom-note-box.is-empty { display: flex; flex-direction: column; justify-content: center; align-items: center; }
 .ransom-note-box.is-empty .ransom-fallback { align-self: center; justify-self: center; max-width: 32ch; font-size: 1.5rem; text-align: center; }
 .review-drop-box { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; gap: 8px; }
 .review-drop-field { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -694,12 +701,26 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   text-decoration: none; overflow-wrap: anywhere; transform-origin: center;
   transform: rotate(var(--tile-tilt));
 }
+.review-drop-field .review-drop-tile { cursor: grab; touch-action: none; user-select: none; }
+.review-drop-item[data-dragging='true'] .review-drop-tile { cursor: grabbing; }
+.review-drop-field .review-drop-tile a { color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: .15em; }
+.review-drop-field .review-drop-tile a:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .review-drop-item:not([data-dragging='true']) .review-drop-tile:hover { animation: review-paper-shake 380ms ease-in-out; }
+}
+@keyframes review-paper-shake {
+  0%, 100% { rotate: 0deg; translate: 0 0; }
+  25% { rotate: -.35deg; translate: -.5px 0; }
+  75% { rotate: .35deg; translate: .5px 0; }
+}
 .review-drop-quote { display: block; white-space: normal; }
 .review-drop-continuation:not([hidden]) { display: block; margin-bottom: 5px; font-family: var(--font-ui); font-size: .75rem; font-weight: 500; }
 .review-drop-meta { display: block; margin-top: 6px; font-family: var(--font-ui); font-size: .6875rem; font-weight: 500; line-height: 1.35; }
+.review-drop-meta[hidden] { display: none; }
 .review-drop-source { font-weight: 600; }
+.review-drop-field a.review-drop-source { position: relative; }
+.review-drop-field a.review-drop-source::after { content: ''; position: absolute; inset: -5px 0; }
 .review-drop-tile:is(:hover, :focus-visible) { outline: 2px solid var(--ink); outline-offset: 3px; }
-.review-drop-item:focus-within, .review-drop-item:hover { z-index: 2; }
 .review-drop-excluded { background: var(--ground); color: var(--ink); border: 1px dashed var(--ink); }
 .review-drop-reason { display: block; margin-top: 6px; font-family: var(--font-ui); font-size: .75rem; font-weight: 500; }
 .review-drop-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 12px; min-height: 40px; font-family: var(--font-ui); font-size: .8125rem; }
@@ -708,8 +729,7 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 @media (max-width: 760px) {
   .unwrapped-card[data-card-id='C8']:has(.ransom-note-box) { padding: 24px 26px; --review-font: 1.125rem; }
   .unwrapped-card[data-card-id='C8']:has(.ransom-note-box)::before { inset: 10px; }
-  .ransom-note-box .note-question { font-size: .875rem; }
-  .ransom-note-box .note-disclaimer { font-size: .75rem; }
+  .unwrapped-card[data-card-id='C8']:has(.ransom-note-box) > h2 { white-space: normal; text-wrap: balance; }
   .review-drop-tile { padding: 10px 12px; }
   .review-drop-pagination { justify-content: space-between; gap: 8px; }
 }
@@ -721,7 +741,4 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   .unwrapped-card[data-card-id='C8']:has(.ransom-note-box) { padding: 16px 24px; }
   .unwrapped-card[data-card-id='C8']:has(.ransom-note-box) > h2 { font-size: 1.5rem; }
   .unwrapped-card > .ransom-note-box { gap: 6px; }
-  .ransom-note-box .note-intro:has(> .note-question:only-child) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .ransom-note-box:has(> .note-intro > .note-question:only-child) { grid-template-rows: minmax(0, 1fr) auto; }
-  .review-drop-meta { display: none; }
 }

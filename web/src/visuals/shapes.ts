@@ -1,7 +1,7 @@
 import type { UnwrappedCardData } from '../api/types'
 
 // The shapes each Unwrapped card counts in, as plain data: a disc of dots, a pyramid of
-// triangles, a heart of hexagons, a stack of balls. paint.ts draws them on
+// triangles and a heart of hexagons. paint.ts draws them on
 // one canvas per card, so a card costs one bitmap instead of hundreds of animated SVG nodes.
 // Geometry is in a fixed 600 × 500 box and is computed once per card object.
 export const W = 600, H = 500
@@ -121,25 +121,7 @@ function hexHeart(card: UnwrappedCardData): Drawing | null {
   return { kind: 'hex-heart', motion: 'pop', duration: 460, tones: ['base', 'lit'], marks: sorted(marks), beat: true }
 }
 
-// C5: each helpful vote is a ball dropped onto a stack, bottom row first.
-function ballStack(card: UnwrappedCardData): Drawing | null {
-  const votes = num(card.numbers.helpful_votes)
-  if (!votes) return null
-  const [count] = scaleCounts([votes], 400)
-  let rows = 1
-  while (rows * (rows + 1) / 2 < count) rows++
-  const d = Math.min(W / rows, H / (1 + (rows - 1) * 0.866)), height = d * (1 + (rows - 1) * 0.866)
-  const marks: Mark[] = [], step = Math.min(14, 1600 / count)
-  for (let row = 0; marks.length < count; row++) {
-    // A short top row keeps to the row's pockets, so its balls sit between the ones below.
-    const slots = rows - row, take = Math.min(slots, count - marks.length), left = W / 2 - slots * d / 2 + Math.floor((slots - take) / 2) * d
-    for (let j = 0; j < take; j++) marks.push({ x: left + (j + 0.5) * d, y: (H + height) / 2 - d / 2 - row * d * 0.866,
-      size: d * 0.45, shape: 'circle', tone: 'lit', delay: marks.length * step })
-  }
-  return { kind: 'ball-stack', motion: 'drop', duration: 620, tones: ['lit'], marks }
-}
-
-const builders: Record<string, (card: UnwrappedCardData) => Drawing | null> = { C1: dotDisc, C2: pyramid, C3: hexHeart, C5: ballStack }
+const builders: Record<string, (card: UnwrappedCardData) => Drawing | null> = { C1: dotDisc, C2: pyramid, C3: hexHeart }
 const cache = new WeakMap<UnwrappedCardData, Drawing | null>()
 // Cached per card object: a re-render or remount of the same deck reuses its geometry.
 export function drawingFor(card: UnwrappedCardData): Drawing | null {
