@@ -75,7 +75,7 @@ it('keeps excluded candidates separate and names their reason', async () => {
   expect(excluded.textContent).toContain('Excluded from the note · NOT_WORD_ALIGNED')
   expect(excluded.tagName).toBe('DIV')
   expect(container.querySelectorAll('.review-drop-field a')).toHaveLength(1)
-  expect(container.querySelector('.review-drop-field a')?.textContent).toContain('Topic: easy setup')
+  expect(container.querySelector('.review-drop-field a')?.getAttribute('aria-label')).toContain('Topic: easy setup')
   expect(container.querySelector('.review-drop-measure')?.hasAttribute('inert')).toBe(true)
   expect(container.querySelectorAll('.review-drop-measure a')).toHaveLength(0)
 })
@@ -149,4 +149,38 @@ it('plays one arrival and settles it when the slide becomes inactive', async () 
   expect(finish).toHaveBeenCalledTimes(1)
   rerender(<ReviewDropBox fragments={fragments} failures={failures} play active />)
   expect(animate).toHaveBeenCalledTimes(1)
+})
+
+it('raises the most recently clicked or focused note above earlier selections', async () => {
+  const { container } = render(<ReviewDropBox fragments={[fragment('The setup is easy.'), fragment('The results are clear.', 'review/two')]} failures={[]} play={false} active />)
+  await waitFor(() => expect(container.querySelectorAll('.review-drop-field .review-drop-item')).toHaveLength(2))
+  const items = [...container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-item')]
+  const tiles = items.map(item => item.querySelector<HTMLElement>('.review-drop-tile')!)
+  fireEvent.click(tiles[0])
+  expect(Number(items[0].style.zIndex)).toBeGreaterThan(Number(items[1].style.zIndex))
+  expect(items[0].dataset.selected).toBe('true')
+  fireEvent.focus(tiles[1])
+  expect(Number(items[1].style.zIndex)).toBeGreaterThan(Number(items[0].style.zIndex))
+  expect(items[0].dataset.selected).toBe('false')
+  expect(items[1].dataset.selected).toBe('true')
+  fireEvent.click(tiles[0])
+  expect(Number(items[0].style.zIndex)).toBeGreaterThan(Number(items[1].style.zIndex))
+})
+
+it('preserves a moved note and its selected state when returning to its page', async () => {
+  fieldHeight = 230
+  const fragments = ['The setup is easy.', 'The results are clear.', 'The app works well.'].map((quote, index) => fragment(quote, `review-${index}`))
+  const { container } = render(<ReviewDropBox fragments={fragments} failures={[]} play={false} active />)
+  await screen.findByRole('button', { name: 'Next' })
+  const item = container.querySelector<HTMLElement>('.review-drop-field .review-drop-item')!
+  const tile = item.querySelector<HTMLElement>('.review-drop-tile')!
+  const initial = item.style.transform
+  fireEvent.keyDown(tile, { key: 'ArrowDown' })
+  const moved = item.style.transform
+  expect(moved).not.toBe(initial)
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Previous' }))
+  const restored = container.querySelector<HTMLElement>('.review-drop-field .review-drop-item')!
+  expect(restored.style.transform).toBe(moved)
+  expect(restored.dataset.selected).toBe('true')
 })

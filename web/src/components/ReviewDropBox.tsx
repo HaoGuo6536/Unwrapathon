@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type { RansomFragment, VerificationResult } from '../api/types'
 import { fragmentStyle, humanDate } from '../presentation'
 import { layoutReviews, rotatedReviewSize } from '../visuals/review-layout'
 import type { ReviewPage, ReviewSize } from '../visuals/review-layout'
 import { useEvidenceLabels } from './EvidenceLabels'
+import { MovableReview } from './MovableReview'
+import type { ReviewOffset } from './MovableReview'
 
 interface ReviewEntry {
   key: string
@@ -25,6 +27,8 @@ interface ReviewPiece extends ReviewSize {
 interface MeasuredReviews {
   pieces: ReviewPiece[]
   pages: ReviewPage[]
+  width: number
+  height: number
 }
 
 function sourceName(uri: string) {
@@ -36,13 +40,17 @@ function paperStyle(entry: ReviewEntry): CSSProperties {
   return entry.reason ? { ...style, backgroundColor: undefined, color: undefined } : style
 }
 
-function ReviewText({ entry, quote, part = 0, compact = false, fallback = false, labels }: { entry: ReviewEntry; quote: string; part?: number; compact?: boolean; fallback?: boolean; labels: Record<string, string> }) {
+function ReviewText({ entry, quote, part = 0, compact = false, fallback = false, labels, sourceHref }: { entry: ReviewEntry; quote: string; part?: number; compact?: boolean; fallback?: boolean; labels: Record<string, string>; sourceHref?: string }) {
+  const linkLabel = `Open review: ${entry.quote} · Topic: ${labels[entry.fragment?.theme_id ?? ''] ?? entry.fragment?.theme_id ?? ''}`
   return <>
     <span className={`review-drop-continuation${compact ? ' sr-only' : ''}`} hidden={!part}>{entry.reason ? 'Excluded fragment continued' : 'Review continued'}</span>
-    <span className="review-drop-action" hidden={!fallback}>{entry.reason ? `Excluded · ${entry.reason}` : 'Open complete review'}</span>
+    <span className="review-drop-action" hidden={!fallback}>{entry.reason ? `Excluded · ${entry.reason}` : fallback && sourceHref ? <a href={sourceHref} draggable={false} aria-label={linkLabel}>Open complete review</a> : 'Open complete review'}</span>
     <span className={`review-drop-quote${fallback ? ' sr-only' : ''}`}>{quote}</span>
     {entry.fragment && <>
-      <span className="review-drop-meta" aria-hidden="true" style={{ display: compact ? 'none' : undefined }}>{humanDate(entry.fragment.date)} · <span className="review-drop-source">{sourceName(entry.fragment.source_uri)}</span></span>
+      <span className="review-drop-meta" hidden={fallback}>
+        {!compact && <span aria-hidden="true">{humanDate(entry.fragment.date)} · </span>}
+        {sourceHref && !fallback ? <a className="review-drop-source" href={sourceHref} draggable={false} aria-label={linkLabel}>{compact ? 'Open review' : sourceName(entry.fragment.source_uri)}</a> : <span className="review-drop-source">{sourceName(entry.fragment.source_uri)}</span>}
+      </span>
       <span className="sr-only"> · {humanDate(entry.fragment.date)} · Topic: {labels[entry.fragment.theme_id] ?? entry.fragment.theme_id} · {sourceName(entry.fragment.source_uri)}</span>
     </>}
     {entry.reason && <span className={`review-drop-reason${fallback ? ' sr-only' : ''}`}>Excluded from the note · {entry.reason}</span>}
@@ -65,9 +73,21 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
   const animationsRef = useRef<Animation[]>([])
   const arrivedRef = useRef(new Set<string>())
   const measuredContentRef = useRef('')
-  const [measured, setMeasured] = useState<MeasuredReviews>({ pieces: [], pages: [] })
+  const [measured, setMeasured] = useState<MeasuredReviews>({ pieces: [], pages: [], width: 0, height: 0 })
   const [page, setPage] = useState(0)
   const contentKey = entries.map((entry) => `${entry.key}:${entry.quote}:${entry.reason ?? ''}`).join('|')
+  const instructionsId = useId()
+  const [arrangement, setArrangement] = useState<{ content: string; offsets: Record<string, ReviewOffset>; order: string[] }>({ content: '', offsets: {}, order: [] })
+  const offsets = arrangement.content === contentKey ? arrangement.offsets : {}
+  const order = arrangement.content === contentKey ? arrangement.order : []
+  const selectNote = (key: string) => setArrangement((previous) => {
+    const current = previous.content === contentKey ? previous : { content: contentKey, offsets: {}, order: [] }
+    return current.order.at(-1) === key ? current : { ...current, order: [...current.order.filter((item) => item !== key), key] }
+  })
+  const moveNote = (key: string, offset: ReviewOffset) => setArrangement((previous) => {
+    const current = previous.content === contentKey ? previous : { content: contentKey, offsets: {}, order: [] }
+    return { ...current, offsets: { ...current.offsets, [key]: offset } }
+  })
 
   useLayoutEffect(() => {
     const field = fieldRef.current
@@ -85,12 +105,13 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
       const maximumWidth = width - inset * 2
       const pager = field.parentElement?.querySelector<HTMLElement>('.review-drop-pagination')
       const pagerHeight = pager?.getBoundingClientRect().height ?? 40
-      const fullHeight = currentHeight + (pager ? pagerHeight : 0)
+      const pagerSpace = pagerHeight + (Number.parseFloat(getComputedStyle(field.parentElement!).rowGap) || 0)
+      const fullHeight = currentHeight + (pager ? pagerSpace : 0)
       let best: MeasuredReviews | undefined
       // Solve once with the pager's space restored. Only reserve it if the
       // complete set really needs pages, so a previous batch cannot lock the
       // wider/shorter layout into unnecessary pagination after a resize.
-      for (const height of [fullHeight, fullHeight - pagerHeight]) {
+      for (const height of [fullHeight, fullHeight - pagerSpace]) {
         const maximumHeight = height - inset * 2
         best = undefined
         let bestScore = Infinity
@@ -119,7 +140,7 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
               continuation.hidden = part === 0
               continuation.classList.toggle('sr-only', compact)
               action.hidden = !fallback
-              if (meta) meta.style.display = compact ? 'none' : ''
+              if (meta) meta.hidden = fallback
               reason?.classList.toggle('sr-only', fallback)
               template.style.fontSize = fallback ? '.875rem' : ''
               template.style.padding = fallback ? '6px 10px' : ''
@@ -127,8 +148,8 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
               template.style.width = `${tileWidth}px`
               return { width: tileWidth, height: template.getBoundingClientRect().height, angle: fallback ? 0 : angle }
             }
-            // Keep useful text capacity on short screens. Provenance and the
-            // continuation label remain accessible without consuming a line.
+            // Keep useful text capacity on short screens. Compact notes keep
+            // their source action while shortening the supporting labels.
             if (rotatedReviewSize(measureText(entry.quote.slice(0, 48), 1)).height > maximumHeight) compact = true
             const firstWord = entry.quote.match(/^\s*\S+\s*/)?.[0] ?? entry.quote.slice(0, 1)
             if (rotatedReviewSize(measureText(firstWord, 1)).height > maximumHeight) {
@@ -169,13 +190,13 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
               part++
             } while (remaining.length)
           })
-          const pages = layoutReviews(pieces, width, height)
+          const pages = layoutReviews(pieces, width, height, width >= 900 ? 32 : 16)
           const score = pages.length * 1_000_000 + pages.reduce((total, item) => total + item.usedHeight, 0)
-          if (pages.length && score < bestScore) { best = { pieces, pages }; bestScore = score }
+          if (pages.length && score < bestScore) { best = { pieces, pages, width, height }; bestScore = score }
         }
         if (best?.pages.length === 1) break
       }
-      const next = best ?? { pieces: [], pages: [] }
+      const next = best ?? { pieces: [], pages: [], width, height: currentHeight }
       setMeasured((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
       const changedContent = measuredContentRef.current !== contentKey
       measuredContentRef.current = contentKey
@@ -220,17 +241,21 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
   }, [active, play, currentPage, contentKey, page])
 
   return <div className="review-drop-box" data-ready={!!currentPage} data-pages={measured.pages.length} style={{ display: 'grid', gridTemplateRows: 'minmax(0, 1fr) auto', minHeight: 0, position: 'relative' }}>
+    <span className="sr-only" id={instructionsId}>Drag to move. Use arrow keys to move a focused note, or Shift and arrow keys for larger steps. Selecting a note brings it to the front. Use its review link to open the source.</span>
     <ol className="review-drop-field" ref={fieldRef} start={(currentPage?.items[0]?.index ?? 0) + 1} aria-label="Review fragments in assembled order" style={{ position: 'relative', minHeight: 0, margin: 0, padding: 0, listStyle: 'none', overflow: 'hidden' }}>
       {currentPage?.items.map((placement) => {
         const piece = measured.pieces[placement.index]
         const { entry } = piece
+        const key = `${entry.key}:${piece.part}:${piece.quote}`
+        const rank = order.indexOf(key)
         const tileStyle = { ...paperStyle(entry), ...(piece.fallback ? { '--tile-tilt': '0deg', fontSize: '.875rem', padding: '6px 10px', lineHeight: 1.2 } : {}), position: 'absolute', width: placement.width, left: (placement.boundsWidth - placement.width) / 2, top: (placement.boundsHeight - placement.height) / 2 } as CSSProperties
-        const body = <ReviewText entry={entry} quote={piece.quote} part={piece.part} compact={piece.compact} fallback={piece.fallback} labels={labels} />
-        return <li className="review-drop-item" key={`${entry.key}:${piece.part}`} data-excluded={!!entry.reason} data-compact={piece.compact} data-fallback={piece.fallback} style={{ position: 'absolute', left: 0, top: 0, width: placement.boundsWidth, height: placement.boundsHeight, transform: `translate(${placement.x}px, ${placement.y}px)` }}>
-          {entry.reason
-            ? <div className="review-drop-tile review-drop-excluded" style={tileStyle}>{body}</div>
-            : <a className="review-drop-tile" style={tileStyle} href={`#/records/${encodeURIComponent(entry.recordId)}`} title={`Topic: ${labels[entry.fragment!.theme_id] ?? entry.fragment!.theme_id}`}>{body}</a>}
-        </li>
+        return <MovableReview key={key} placement={placement} offset={offsets[key] ?? { x: 0, y: 0 }}
+          fieldWidth={measured.width} fieldHeight={measured.height}
+          zIndex={rank < 0 ? placement.index + 1 : measured.pieces.length + rank + 1} selected={order.at(-1) === key} active={active}
+          excluded={!!entry.reason} compact={piece.compact} fallback={piece.fallback} tileStyle={tileStyle} instructionsId={instructionsId}
+          onSelect={() => selectNote(key)} onMove={(offset) => moveNote(key, offset)}>
+          <ReviewText entry={entry} quote={piece.quote} part={piece.part} compact={piece.compact} fallback={piece.fallback} labels={labels} sourceHref={entry.reason ? undefined : `#/records/${encodeURIComponent(entry.recordId)}`} />
+        </MovableReview>
       })}
     </ol>
     {measured.pages.length > 1 && <nav className="review-drop-pagination" aria-label="Review pages">
