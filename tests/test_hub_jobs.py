@@ -67,8 +67,8 @@ BAD_INPUTS = [
     {"source": "gplay", "app_id": "CON.app"}, {"source": "gplay", "app_id": "com.example-app"},
     {"source": "gplay", "app_id": "com." + "x" * 148}, {"source": "gplay", "app_id": "1com.x"},
     {"source": "gplay", "app_id": "com.x.."}, {"source": "youtube"},
-    {"days": 0}, {"days": 366}, {"days": "90"}, {"days": True},
-    {"max_items": 99}, {"max_items": 50001}, {"max_items": 10.5},
+    {"days": 0}, {"days": -1}, {"days": "90"}, {"days": True},
+    {"max_items": 0}, {"max_items": -1}, {"max_items": 10.5},
     {"language": "en-US"}, {"language": "e"}, {"language": "a" * 21}, {"language": "english\n"},
     {"lang": "english"}, {"lang": "en-us"}, {"lang": "EN"}, {"country": "USA"}, {"country": "u;"},
     {"title": "x" * 121}, {"dataset": "custom"}, {"offline": "true"}, {"rebuild": 1},
@@ -113,7 +113,7 @@ def test_h3_argv_is_list_and_title_never_enters_command():
                            title='; $(whoami) " --rebuild', rebuild=True, offline=True)
     assert request.argv(["python", "fake.py"]) == ["python", "fake.py", "--gplay", "com.Example_app",
         "--no-serve", "--ui", "none", "--days", "90", "--max-items", "10000",
-        "--chunk-days", "30", "--min-topics", "5", "--lang", "en-US",
+        "--chunk-days", "0", "--min-topics", "5", "--lang", "en-US",
         "--country", "gb", "--rebuild", "--offline"]
 
 

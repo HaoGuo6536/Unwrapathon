@@ -12,6 +12,8 @@
 .ov-product { display: grid; grid-template-columns: clamp(105px, 30%, 168px) minmax(0, 1fr); gap: 22px; padding: 16px; }
 .ov-product-art { background: var(--navy-deep); align-self: start; aspect-ratio: 2 / 3; min-height: 0; }
 .ov-product-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ov-product-art.ov-product-icon { aspect-ratio: 1; }
+.ov-product-icon img { object-fit: contain; }
 .ov-art-fallback { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; height: 100%; padding: 16px; text-align: center; color: var(--fg-3); font-family: var(--font-ui); font-size: .8125rem; }
 .ov-art-fallback .icon { color: var(--signal); }
 .ov-product-copy { padding: 7px 0 4px; min-width: 0; align-self: center; }

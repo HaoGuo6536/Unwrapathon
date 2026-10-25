@@ -1,5 +1,6 @@
 """Read endpoints and verified Q&A over a validated in-memory snapshot."""
 
+from collections import Counter
 from pathlib import Path
 from typing import Literal
 
@@ -19,6 +20,7 @@ from unwrapathon.report.ask import (
     still_valid,
 )
 from unwrapathon.report.overview import OverviewSnapshot
+from unwrapathon.report.product_icon import install_product_icon
 from unwrapathon.report.run_artifact import RunArtifact
 from unwrapathon.report.source_links import review_source_uri
 from unwrapathon.report.unwrapped import load_fragment_pool, load_unwrapped
@@ -38,7 +40,7 @@ class AskRequest(BaseModel):
 
 
 def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=None,
-               settings=None, ransom_cache_path=None) -> FastAPI:
+               settings=None, ransom_cache_path=None, offline=True) -> FastAPI:
     run = RunArtifact.model_validate_json(Path(run_path).read_text(encoding="utf-8"))
     loaded = load_ask_cache(ask_cache_path if ask_cache_path is not None
                             else Path(run_path).parent / "ask_cache.json")
@@ -54,6 +56,7 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     meta = {**payload["meta"], "dataset": run.dataset}
     directory = Path(run_path).parent
     overview = OverviewSnapshot(run, directory)
+    install_product_icon(app, run, offline=offline)
     # The Overview's per-review polarity, so a single record can say whether it was a good review.
     sentiments = {row["record_id"]: row["sentiment"] for row in overview.rows}
     unwrapped, unwrapped_fallbacks = load_unwrapped(directory / "unwrapped.json", directory)
@@ -82,6 +85,15 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
     by_emergence = sorted(roots,
                           key=lambda t: (-t.state.emerging_score if t.state else 0, t.theme_id))
     topics_by_id = {topic["topic_id"]: topic for topic in payload["topics"]}
+    # Each topic's reviews by the Overview's per-review polarity (stars, or a Steam
+    # recommendation), over the union of its themes' members, as Unwrapped's C2/C3 count
+    # them. The Topics page colours a topic's charts by its majority.
+    members_by_theme = {theme.theme_id: theme.member_record_ids for theme in run.themes}
+    for topic in run.topics:
+        members = set().union(*(members_by_theme.get(tid, ()) for tid in topic.theme_ids))
+        counts = Counter(sentiments.get(rid, "unrated") for rid in members)
+        topics_by_id[topic.topic_id]["sentiment"] = {
+            key: counts.get(key, 0) for key in ("positive", "neutral", "negative", "unrated")}
     rank_by_id = {theme.theme_id: (theme.state.rank_score or 0) if theme.state else 0 for theme in roots}
     ranked_topics = sorted(run.topics, key=lambda topic: (
         -((topic.state.rank_score or 0) if topic.state is not None

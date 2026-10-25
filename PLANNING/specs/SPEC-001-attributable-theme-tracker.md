@@ -139,6 +139,20 @@ hash; raw usernames are never stored. The adapter is the only place that knows t
 **Caching.** Raw pulls are written once to `data/raw/<source>/<date>.jsonl` and never
 re-fetched during a demo. The demo runs fully offline from cache.
 
+**Build selection (owner request, 2026-10-24).** The normal hub build uses the full
+selected day window and at most the selected number of newest raw reviews. Both accept
+positive whole numbers without product-level upper caps. Rebuilds reselect records
+from reusable raw caches and extend insufficient coverage; they must not retain records
+excluded by the new selection. If the source is exhausted within the requested window,
+use the available reviews and report that outcome. Cleaning/deduplication may reduce
+the final record count. Topic-count early stopping is opt-in, not the UI default.
+
+Steam count discrepancies of at most 0.5% may proceed only after two naturally exhausted
+traversals return identical review IDs and an unchanged reported count on every page.
+The build log warns and each raw item's `metadata.pull_quality` records the discrepancy;
+larger or unconfirmed gaps still fail. See the
+[validation record](../../docs/records/2026-10-24-steam-count-discrepancy.md).
+
 ### 2.4 Data model (D1–D6)
 
 Re-implemented by hand. Field names are kept close to the EGKS `EvidenceRecord` /

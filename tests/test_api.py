@@ -195,7 +195,13 @@ def test_topics_shape_ranking_detail_and_unknown(client):
     assert topics == sorted(topics, key=lambda topic: (-topic["state"]["rank_score"], topic["topic_id"]))
     for topic in topics:
         assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust",
-                              "merged_by_cap", "set_aside"}
+                              "merged_by_cap", "set_aside", "sentiment"}
+        # Sentiment counts the union of the topic's themes' members, each review once.
+        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        members = set().union(*(theme["member_record_ids"] for theme in fixture["themes"]
+                                if theme["theme_id"] in topic["theme_ids"]))
+        assert set(topic["sentiment"]) == {"positive", "neutral", "negative", "unrated"}
+        assert sum(topic["sentiment"].values()) == len(members)
         assert topic["state"] is not None
         assert client.get(f"/topics/{topic['topic_id']}").json() == topic
     assert client.get("/topics/unknown").status_code == 404
