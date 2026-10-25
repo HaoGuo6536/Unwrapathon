@@ -141,7 +141,7 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
             const angle = Number.parseFloat(style['--tile-tilt']) || 0
             let compact = false
             let fallback = false
-            const desiredWidth = maximumWidth < 600 ? maximumWidth : Math.min(520, Math.max(240, (160 + entry.quote.length * 2.3) * scale))
+            const desiredWidth = maximumWidth < 600 ? maximumWidth : Math.min(640, Math.max(320, (200 + entry.quote.length * 2.8) * scale))
             const radians = Math.abs(angle) * Math.PI / 180
             // A temporary unsplit quote may be thousands of pixels tall. Reserve
             // corners using the final page height, never that temporary height.
