@@ -9,6 +9,7 @@ from unwrapathon.config import load_env
 from unwrapathon.ingest import pull_window
 from unwrapathon.ingest.adapters.base import load_salt
 from unwrapathon.ingest.adapters.steam import SteamAdapter
+from unwrapathon.log import get_logger
 from unwrapathon.paths import raw_path
 
 
@@ -30,6 +31,9 @@ def main(argv=None, client_factory=None) -> int:
                         help="Add the older part of --days to today's cache instead of skipping it")
     parser.add_argument("--windows", type=int, default=1,
                         help="Fetch this many date sub-windows at once (Steam filters by date)")
+    parser.add_argument("--sample", action="store_true",
+                        help="When the window holds more than --max-items reviews, keep the same "
+                             "share of every day's reviews instead of only the newest ones")
     args = parser.parse_args(argv)
 
     if args.app_id < 1:
@@ -51,6 +55,21 @@ def main(argv=None, client_factory=None) -> int:
     with (client_factory or httpx.Client)(timeout=30.0) as client:
         adapter = SteamAdapter(salt=salt, client=client, allow_partial=args.allow_partial,
                                profile_links=args.profile_links)
+        # An extension keeps newest-first, so a dataset never mixes two sampling rates.
+        if args.sample and max_items and not args.extend:
+            total = adapter.count(args.app_id, since, until, language=args.language)
+            if total > max_items:
+                get_logger(__name__).info(
+                    "sampling %d of %d matching reviews (%.1f%% of every day)",
+                    max_items, total, 100 * max_items / total)
+                items = pull_window.sample_days(
+                    lambda start, end, on_total: adapter.fetch(
+                        args.app_id, since=start, until=end, language=args.language,
+                        on_total=on_total),
+                    since, until, max_items / total, args.windows)
+                # The sample spans the whole window, so coverage starts at since.
+                pull_window.publish("steam", items, day, app, target, since, args.days, None)
+                return 0
         items = pull_window.fetch_windows(
             lambda start, end: adapter.fetch(args.app_id, since=start, until=end,
                                              language=args.language),

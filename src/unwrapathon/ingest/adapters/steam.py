@@ -17,6 +17,7 @@ _URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 _FILTER_RECENT = 1  # newest first by timestamp_created
 _PURCHASE_ALL = 1  # the default (0) keeps only reviews of Steam purchases
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
+_MATCHING_DRIFT = 0.01  # shortfall against total_matching tolerated as mid-pull deletions
 # Steam renders BBCode in reviews. Keep the text a reader sees on the page, with block tags
 # as line breaks, so quotes cited from it still match what a click-through shows.
 _INLINE_TAG = re.compile(r"\[/?(?:b|i|u|strike|spoiler|noparse|url(?:=[^\]]*)?)\]", re.IGNORECASE)
@@ -88,17 +89,31 @@ class SteamAdapter:
             return response.json().get("response") or {}, ""
         return None, failure
 
+    @staticmethod
+    def _params(app_id: int, since: float, end: int, language: str) -> dict[str, Any]:
+        return {"appid": app_id, "filter": _FILTER_RECENT, "languages[0]": language,
+                "purchase_type": _PURCHASE_ALL, "num_per_page": 100,
+                "date_range_start": int(since), "date_range_end": end}
+
+    def count(self, app_id: int, since: float, until: float, language: str = "english") -> int:
+        """Matching reviews in [since, until], from one single-review request."""
+        params = dict(self._params(app_id, since, int(until), language), num_per_page=1, cursor="*")
+        page, failure = self._page(params, app_id)
+        if page is None:
+            raise RuntimeError(f"Steam GetAppReviews {failure} for app {app_id} while counting")
+        return int(page.get("total_matching") or 0)
+
     def fetch(self, app_id: int, since: float, until: float | None = None,
-              language: str = "english", max_items: int | None = None) -> Iterator[RawItem]:
+              language: str = "english", max_items: int | None = None,
+              on_total: Callable[[int], None] | None = None) -> Iterator[RawItem]:
+        """on_total gets the window's total_matching once the first page arrives."""
         if max_items is not None and max_items < 0:
             raise ValueError("max_items must be non-negative")
         if max_items == 0:
             return
         # A fixed window end keeps total_matching stable while new reviews arrive mid-pull.
         end = int(time.time() if until is None else until)
-        params = {"appid": app_id, "filter": _FILTER_RECENT, "languages[0]": language,
-                  "purchase_type": _PURCHASE_ALL, "num_per_page": 100,
-                  "date_range_start": int(since), "date_range_end": end}
+        params = self._params(app_id, since, end, language)
         logger = get_logger(__name__)
         cursor = "*"
         seen: set[str] = set()
@@ -116,6 +131,8 @@ class SteamAdapter:
             pages += 1
             if expected is None:
                 expected = int(page.get("total_matching") or 0)
+                if on_total is not None:
+                    on_total(expected)
             reviews = page.get("reviews") or []
             for review in reviews:
                 review_id = str(review["recommendationid"])
@@ -143,7 +160,9 @@ class SteamAdapter:
         if len(seen) < expected:
             detail = (f"Steam pull for app {app_id} ended at {len(seen)} of {expected} "
                       f"matching reviews after {pages} pages")
-            if self.allow_partial:
+            # total_matching is counted once at the start, so reviews deleted or hidden during a
+            # long pull leave a small gap; only a larger one means the cursor ended early.
+            if self.allow_partial or expected - len(seen) <= expected * _MATCHING_DRIFT:
                 log_fallback(logger, "Steam partial pull", detail)
                 return
             raise RuntimeError(detail)
