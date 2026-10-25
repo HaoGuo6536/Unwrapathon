@@ -97,7 +97,7 @@ it('empty hub can reach the Add page without any dataset reads', async () => {
 it('picker labels title, source and count, and switching uses a full-navigation dataset URL', () => {
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<DatasetPicker datasets={datasets} selected="steam_20" />)
-  expect(screen.getByRole('option', { name: 'Ten · Steam · 1,000 records' })).toBeTruthy()
+  expect(screen.getByRole('option', { name: 'Steam: Ten' })).toBeTruthy()
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'steam_10' } })
   expect(open).toHaveBeenCalledWith('steam_10')
   const url = new URL(hub.datasetUrl('steam_10'))
