@@ -7,7 +7,9 @@ import { configureDataset } from '../src/api/client'
 import type { BuildJob, BuildRequest } from '../src/api/types'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_10' }
-const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30 }
+const today = new Date().toISOString().slice(0, 10)
+const daysBefore = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)
+const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30, end_date: today }
 const makeJob = (patch: Partial<BuildJob> = {}): BuildJob => ({ job_id: 'job1', slug: 'steam_30', request: body, state: 'running', stage: 'embed', stages_done: ['pull', 'ingest'], started_at: 1, elapsed_s: 5, gemini_answers: 7, call_cap: 321, raw: { cached_today: false, records: 12 }, summary: { records: 12, themes: 3, topics: 2, verdicts: { VERIFIED: 1, PARTIAL: 1, REJECTED: 1 } }, error: null, hint: null, log_tail: Array.from({ length: 30 }, (_, i) => `line ${i}`), ...patch })
 const fetchMock = vi.fn<typeof fetch>()
 let postStatus: number
@@ -54,8 +56,9 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/search'))).toBe(false)
   fireEvent.submit(screen.getByLabelText('Search by name').closest('form')!)
   await screen.findByText('Thirty', { selector: 'strong' })
-  expect(screen.getByLabelText('Days').getAttribute('min')).toBe('1')
-  expect(screen.getByLabelText('Days').getAttribute('max')).toBe('365')
+  // The window is one date-range button under Advanced options: the last 30 days by default.
+  expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('30 days')
+  expect(screen.getByLabelText('Review limit').getAttribute('type')).toBe('number')
   expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('100')
   expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
   // Secondary text is gone: no answer estimate, no offline explainer.
@@ -78,7 +81,7 @@ it('Google Play results show developer, an Open button when built, and protected
   render(<Build info={info} />)
   fireEvent.click(screen.getByRole('tab', { name: 'Google Play' }))
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
-  fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
+  fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'ca' } })
   fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Example', { selector: 'strong' })
@@ -111,7 +114,8 @@ it('rebuilding waits for confirmation and preserves the selected product and opt
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
   const nativeConfirm = vi.spyOn(window, 'confirm')
   render(<Build info={info} />); await choose()
-  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '45' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '5000' } })
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
   const dialog = screen.getByRole('dialog', { name: 'Rebuild this dataset?' })
@@ -126,7 +130,7 @@ it('rebuilding waits for confirmation and preserves the selected product and opt
   expect(document.documentElement.style.overflow).toBe('')
   const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')
   expect(posts).toHaveLength(1)
-  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ ...body, days: 45, max_items: 5000, rebuild: true })
+  expect(JSON.parse(String(posts[0][1]?.body))).toEqual({ ...body, days: 90, max_items: 5000, rebuild: true })
 })
 it.each(['Cancel', 'Escape', 'backdrop'])('%s dismisses the rebuild confirmation without starting a build', async (action) => {
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
@@ -218,15 +222,50 @@ it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as con
   // Counts belong to a running build only.
   expect(screen.queryByText(/elapsed|Classification progress|Processing/)).toBeNull()
 })
-it('a finished build is one bar that opens the dataset, with no counts, log or extra buttons', () => {
+it('a finished build is its name, date range and an open chevron, with no counts, log or bar', () => {
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<BuildProgress initial={done} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open Steam: Thirty'])
   expect(screen.queryByText(/records|elapsed|Classification progress|Build complete|Log/)).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
+  expect(document.querySelector('.build-row-dates')?.textContent).toMatch(/ – /)
   fireEvent.click(screen.getByRole('button', { name: 'Open Steam: Thirty' }))
   expect(open).toHaveBeenCalledWith('steam_30')
+})
+it('a dataset row’s Rebuild fills the form with its product and dates, then rebuilds after confirmation', async () => {
+  const datasets = [{ slug: 'steam_10', title: 'Ten', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false,
+    has_unwrapped: true, app_id: '10', start_date: daysBefore(20), end_date: daysBefore(5) },
+    { slug: 'custom', title: 'Custom', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false, has_unwrapped: true, app_id: '10' }]
+  render(<Build info={info} datasets={datasets} />)
+  // A custom-named dataset cannot be rebuilt from here: the hub would build steam_10 instead.
+  expect(screen.queryByRole('button', { name: 'Rebuild Steam: Custom' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild Steam: Ten' }))
+  expect(screen.getByLabelText('Search by name')).toHaveProperty('value', 'Ten')
+  expect(screen.getByRole('radio', { name: 'Ten' })).toHaveProperty('checked', true)
+  expect(document.querySelector('details.build-advanced')).toHaveProperty('open', true)
+  expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('16 days')
+  fireEvent.click(document.querySelector<HTMLButtonElement>('.build-actions button:not(.btn-primary)')!)
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rebuild dataset' }))
+  await screen.findByText('Embedding text…')
+  expect(JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]?.body))).toEqual(
+    { ...body, app_id: '10', title: 'Ten', days: 16, end_date: daysBefore(5), rebuild: true })
+})
+it('the date range takes a start and an end day from the calendar, in either order', async () => {
+  render(<Build info={info} />); await choose()
+  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+  const first = new Date(Date.now()); first.setUTCDate(1); first.setUTCMonth(first.getUTCMonth() - 1)
+  const label = (day: number) => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), day)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  fireEvent.click(screen.getByRole('button', { name: label(10) }))
+  expect(screen.getByText(/pick the end day/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: label(1) }))
+  expect(screen.queryByRole('button', { name: 'Previous month' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('10 days')
+  fireEvent.click(screen.getByRole('button', { name: 'Build' }))
+  await screen.findByText('Embedding text…')
+  const end = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 10)).toISOString().slice(0, 10)
+  expect(JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]?.body))).toEqual({ ...body, days: 10, end_date: end })
 })
 it('Cancel sends JSON DELETE and renders the cancelled hint', async () => {
   render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
@@ -306,10 +345,9 @@ it('Google Play build preserves chosen title, explicit window and locale, with d
   results = [{ source: 'gplay', app_id: 'com.example.app', title: 'Example', exists: false, protected: false }]
   render(<Build info={info} />)
   fireEvent.click(screen.getByRole('tab', { name: 'Google Play' }))
-  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '30' } })
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '500' } })
   fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'fr' } })
-  fireEvent.change(screen.getByLabelText('Country'), { target: { value: 'ca' } })
+  fireEvent.change(screen.getByLabelText('Region'), { target: { value: 'ca' } })
   // The cache, rehearsal and 30-day-chunk switches are gone; the request keeps their defaults.
   expect(screen.queryByRole('checkbox')).toBeNull()
   fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'com.example.app' } })

@@ -11,7 +11,7 @@ import sys
 import time
 import uuid
 from collections import Counter
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from threading import Event, RLock, Thread
 from typing import Literal
@@ -55,6 +55,12 @@ HINTS = {
 }
 
 
+def pull_day(end_date: str | None) -> date:
+    """The day a build's raw pull is cached under: today, or an earlier end date."""
+    today = datetime.now(UTC).date()
+    return min(today, date.fromisoformat(end_date)) if end_date else today
+
+
 class BuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source: Literal["steam", "gplay"]
@@ -72,16 +78,25 @@ class BuildRequest(BaseModel):
     # 0 pulls the whole window at once (the "Add 30 more days" control sends 0).
     chunk_days: int = Field(default=30, ge=0, le=365)
     min_topics: int = Field(default=5, ge=0, le=50)
+    # Last UTC day of the window (inclusive); days counts back from it. None ends now.
+    end_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
 
     @model_validator(mode="after")
     def target(self):
         valid = valid_steam_id if self.source == "steam" else valid_gplay_package
         if not valid(self.app_id):
             raise ValueError("invalid source app ID")
+        if self.end_date is not None:
+            try:
+                end = date.fromisoformat(self.end_date)
+            except ValueError:
+                raise ValueError("end_date must be a real date") from None
+            if end > datetime.now(UTC).date():
+                raise ValueError("end_date must not be in the future")
         # The derived name must also be routable. Never truncate or repair an ID.
         if SLUG.fullmatch(self.slug) is None:
             raise ValueError("derived dataset name must contain 1–64 lowercase letters, digits or underscores")
-        raw_path(self.raw_source, datetime.now(UTC).date(), app=self.app_id)
+        raw_path(self.raw_source, pull_day(self.end_date), app=self.app_id)
         return self
 
     @property
@@ -100,6 +115,8 @@ class BuildRequest(BaseModel):
             command.extend(["--language", self.language])
         else:
             command.extend(["--lang", self.lang, "--country", self.country])
+        if self.end_date is not None:
+            command.extend(["--end-date", self.end_date])
         if self.rebuild:
             command.append("--rebuild")
         if self.offline:
@@ -427,7 +444,7 @@ class JobManager:
                             raise ValueError("app mismatch")
                 except (OSError, ValueError, TypeError, KeyError):
                     raise HTTPException(422, "Incomplete or incompatible dataset.json; cannot rebuild") from None
-            cached = raw_path(request.raw_source, datetime.now(UTC).date(), app=request.app_id).is_file()
+            cached = raw_path(request.raw_source, pull_day(request.end_date), app=request.app_id).is_file()
             job = {"job_id": uuid.uuid4().hex, "slug": request.slug, "request": request.model_dump(),
                    "state": "queued", "stage": "pull", "stages_done": [], "started_at": time.time(),
                    "elapsed_s": 0, "gemini_answers": 0, "call_cap": self.call_cap,
@@ -479,7 +496,7 @@ class JobManager:
             if raw:
                 job["raw"]["records"] = int(raw[1])
                 self._done(job, "pull")
-            if ": cached (" in line and datetime.now(UTC).date().isoformat() + ".jsonl" in line:
+            if ": cached (" in line and pull_day(job["request"].get("end_date")).isoformat() + ".jsonl" in line:
                 job["raw"]["cached_today"] = True
                 job["hint"] = job["hint"] or CACHED_HINT
             if (raw and int(raw[1]) == 0) or re.match(r"^FAILED [^:]+: 0 reviews in\b", line):

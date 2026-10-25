@@ -1,40 +1,35 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { ApiError, ask, errorMessage, isAbortError, ransom } from '../api/client'
-import type { AskAnswer, RansomAnswer, RunMeta } from '../api/types'
+import { ApiError, ask, errorMessage, isAbortError } from '../api/client'
+import type { AskAnswer, RunMeta } from '../api/types'
 import { InsightCard } from './InsightCard'
-import { RansomNote } from './RansomNote'
 import { shortLabel } from '../presentation'
 import { useEvidenceLabels } from './EvidenceLabels'
+
+// Questions a click asks straight away; any dataset can answer them from its own reviews.
+const EXAMPLE_QUESTIONS = ['What changed this week?', 'What do people complain about most?',
+  'What do people love about it?', 'Are there bugs or crashes?', 'How do people feel about the price?']
 
 export function AskBox({ meta }: { meta: RunMeta | null }) {
   const [question, setQuestion] = useState('')
   const [answer, setAnswer] = useState<AskAnswer | null>(null)
-  const [note, setNote] = useState<RansomAnswer | null>(null)
-  const [mode, setMode] = useState('normal')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const labels = useEvidenceLabels()
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
-  async function submit(event: FormEvent, lucky = false) {
-    event.preventDefault()
+  async function submit(event: FormEvent | null, text = question) {
+    event?.preventDefault()
     if (busy) return
     setError('')
-    if (!question.trim() || question.length > 500) { setError('Enter a question between 1 and 500 characters.'); return }
+    if (!text.trim() || text.length > 500) { setError('Enter a question between 1 and 500 characters.'); return }
     setBusy(true)
     setAnswer(null)
-    setNote(null)
     const controller = new AbortController()
     pending.current = controller
     try {
-      if (lucky || mode === 'ransom') {
-        const result = await ransom(question.trim(), lucky ? 'lucky_dip' : 'live', controller.signal)
-        if (!controller.signal.aborted) setNote(result)
-      } else {
-        const result = await ask(question.trim(), controller.signal)
-        if (!controller.signal.aborted) setAnswer(result)
-      }
+      const result = await ask(text.trim(), controller.signal)
+      if (!controller.signal.aborted) setAnswer(result)
     }
     catch (err) {
       if (controller.signal.aborted || isAbortError(err)) return
@@ -46,19 +41,18 @@ export function AskBox({ meta }: { meta: RunMeta | null }) {
   return <section className="ask-box" aria-labelledby="ask-heading">
     <h2 id="ask-heading">Ask the reviews</h2>
     <form onSubmit={submit}>
-      <fieldset className="answer-mode" disabled={busy}><legend>Answer style</legend>
-        <label><input type="radio" name="answer-mode" checked={mode === 'normal'} onChange={() => setMode('normal')} /> Answer normally</label>
-        <label><input type="radio" name="answer-mode" checked={mode === 'ransom'} onChange={() => setMode('ransom')} /> Ransom note</label>
-      </fieldset>
+      <p className="ask-examples-label" id="ask-examples-label">Try asking</p>
+      <ul className="ask-examples" aria-labelledby="ask-examples-label">
+        {EXAMPLE_QUESTIONS.map((text) => <li key={text}><button type="button" disabled={busy} onClick={() => { setQuestion(text); void submit(null, text) }}>{text}</button></li>)}
+      </ul>
       <label htmlFor="question">Your question</label>
       <div className="ask-controls"><input id="question" value={question} maxLength={500} required disabled={busy}
         onChange={(event) => setQuestion(event.target.value)} placeholder="What changed this week?" />
         <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Checking evidence…' : 'Ask'}</button></div>
-      <button type="button" className="lucky-dip" disabled={busy} onClick={(event) => { void submit(event, true) }}>Lucky dip</button>
     </form>
     {busy && <p role="status">Waiting for the answer…</p>}
     {error && <p role="alert" className="error">{error}</p>}
-    <div className="ask-answer" aria-live="polite">{note && <RansomNote answer={note} />}{answer && <>
+    <div className="ask-answer" aria-live="polite">{answer && <>
       <p className="answer-meta">{answer.question}</p>
       {answer.window && <p className="quiet">Window: {String(answer.window.label ?? 'filtered')}</p>}
       {answer.error && answer.label && <p className="error">{answer.error}</p>}

@@ -5,6 +5,7 @@ import json
 import math
 import time
 from collections.abc import Iterable
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -36,12 +37,26 @@ def join_ratings(records, raw_items, previous=None):
                                          previous.get(record.record_id)) for record in records}
 
 
+def date_window(start_date: str | None, end_date: str | None) -> tuple[float, float]:
+    """[start 00:00 UTC, midnight after end) for inclusive ISO dates; open ends are unbounded."""
+    def midnight(value: str) -> float:
+        return datetime.combine(date.fromisoformat(value), datetime.min.time(), UTC).timestamp()
+    since = midnight(start_date) if start_date else -math.inf
+    until = midnight(end_date) + 86400 if end_date else math.inf
+    if since >= until:
+        raise ValueError("start_date must not be after end_date")
+    return since, until
+
+
 def run_stage(
     dataset: str, settings: Settings, raw_globs: Iterable[str], window_days: float | None = None,
+    start_date: str | None = None, end_date: str | None = None,
 ) -> dict[str, Any]:
+    """start_date/end_date (inclusive UTC days) keep only raw reviews written in that range."""
     directory = processed_dir(dataset)
     if window_days is not None and (not math.isfinite(window_days) or window_days < 0):
         raise ValueError("window_days must be finite and non-negative")
+    since, until = date_window(start_date, end_date)
     raw_files = sorted({str(Path(match).resolve()) for pattern in raw_globs
                         for match in glob.glob(pattern) if Path(match).is_file()})
     if not raw_files:
@@ -60,10 +75,10 @@ def run_stage(
         raise ValueError("A dataset must contain exactly one source_type")
     if not sources:
         raise ValueError("Cannot determine source_type from empty input; supply raw items")
-    selected = raw_items
-    if window_days is not None and raw_items:
-        cutoff = max(item.source_timestamp for item in raw_items) - window_days * 86400
-        selected = [item for item in raw_items if item.source_timestamp >= cutoff]
+    selected = [item for item in raw_items if since <= item.source_timestamp < until]
+    if window_days is not None and selected:
+        cutoff = max(item.source_timestamp for item in selected) - window_days * 86400
+        selected = [item for item in selected if item.source_timestamp >= cutoff]
     outside_window = len(raw_items) - len(selected)
     unique_items: dict[tuple[str, str], RawItem] = {}
     for item in sorted(selected, key=lambda item: (
@@ -109,6 +124,7 @@ def run_stage(
         "dataset": dataset, "source_type": next(iter(sources)),
         "raw_files": sorted(set(manifest.get("raw_files", [])) | set(raw_files)),
         "created_at": manifest.get("created_at", time.time()), "window_days": window_days,
+        **({"start_date": start_date} if start_date else {}), **({"end_date": end_date} if end_date else {}),
     })
     write_jsonl_atomic(records_path, result.records)
     write_jsonl_atomic(duplicates_path, [duplicates[key] for key in sorted(duplicates)])

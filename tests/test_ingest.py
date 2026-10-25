@@ -394,3 +394,18 @@ def test_missing_rating_uses_training_mean(raw_items, caplog):
     assert stats["missing"] == 1 and stats["missing_share"] == 1 / len(records)
     assert "TRAIN mean 3.250000" in caplog.text
     drain_fallbacks()
+
+
+def test_date_range_keeps_only_those_days(raw_items: list[RawItem]) -> None:
+    from datetime import UTC, datetime
+    days = sorted({datetime.fromtimestamp(item.source_timestamp, UTC).date() for item in raw_items})
+    first, last = days[1].isoformat(), days[-2].isoformat()
+    stats = run_stage("dated", Settings(), [str(FIXTURE)], start_date=first, end_date=last)
+    kept = [item for item in raw_items
+            if first <= datetime.fromtimestamp(item.source_timestamp, UTC).date().isoformat() <= last]
+    assert stats["outside_window"] == len(raw_items) - len(kept) > 0
+    assert_balanced(stats)
+    manifest = json.loads((processed_dir("dated") / "dataset.json").read_text(encoding="utf-8"))
+    assert (manifest["start_date"], manifest["end_date"]) == (first, last)
+    with pytest.raises(ValueError, match="start_date"):
+        run_stage("backwards", Settings(), [str(FIXTURE)], start_date=last, end_date=first)

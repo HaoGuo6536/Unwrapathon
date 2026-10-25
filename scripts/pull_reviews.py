@@ -19,6 +19,8 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--days", type=int, default=90)
     parser.add_argument("--date", type=date.fromisoformat,
                         help="Only labels the cache file; the since window is counted back from now")
+    parser.add_argument("--end-date", type=date.fromisoformat,
+                        help="Last day (UTC, inclusive) of the window; --days counts back from its end")
     parser.add_argument("--allow-partial", action="store_true",
                         help="Cache incomplete Google Play pulls with a FALLBACK warning")
     parser.add_argument("--max-items", type=int)
@@ -44,7 +46,8 @@ def main(argv=None, client_factory=None) -> int:
     day = args.date or now.date()
     app = args.app_id if args.per_app else None
     target = raw_path("app_store", day, app=app)
-    window = pull_window.plan(target, args.days, now.timestamp(), args.extend, args.max_items)
+    window_end = pull_window.end_of(args.end_date, now.timestamp())
+    window = pull_window.plan(target, args.days, window_end, args.extend, args.max_items)
     if window is None:
         return 0
     since, until, max_items = window
@@ -63,7 +66,8 @@ def main(argv=None, client_factory=None) -> int:
         items = list(fetch(args.app_id, since=since, lang=args.lang, country=args.country,
                            max_items=max_items, **options))
     # Logs count and oldest/newest timestamps.
-    pull_window.publish("app_store", items, day, app, target, since, args.days, max_items)
+    pull_window.publish("app_store", items, day, app, target, since, args.days, max_items,
+                        until=window_end if window_end < now.timestamp() else None)
     return 0
 
 
