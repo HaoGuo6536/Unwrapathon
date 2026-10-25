@@ -487,6 +487,7 @@ def load_script(name):
 
 def test_serve_background_load_keeps_cards_available(run_path, monkeypatch):
     serve = load_script("serve")
+    monkeypatch.setattr(serve, "require_openai_key", lambda: None)
     gate, started, finished = Event(), Event(), Event()
     events = []
 
@@ -535,9 +536,19 @@ def test_serve_background_load_keeps_cards_available(run_path, monkeypatch):
     assert os.environ["HF_HUB_OFFLINE"] == "1"
 
 
-def test_serve_missing_key_and_no_model(run_path, monkeypatch, caplog):
+def test_serve_live_stops_without_openai_key(run_path, monkeypatch):
+    serve = load_script("serve")
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    monkeypatch.setattr(serve.uvicorn, "run", lambda *a, **k: pytest.fail("served without a key"))
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+        serve.main(["--dataset", "fixture", "--run", str(run_path)])
+
+
+def test_serve_client_failure_and_no_model(run_path, monkeypatch, caplog):
     serve = load_script("serve")
     events = []
+    # Past the startup key check, a client that still fails must not stop the cards.
+    monkeypatch.setattr(serve, "require_openai_key", lambda: None)
     monkeypatch.setattr(serve, "load_env", lambda: events.append("env"))
 
     def no_key(*args):

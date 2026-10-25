@@ -7,7 +7,7 @@ from threading import Thread
 
 import uvicorn
 
-from unwrapathon.config import Settings, load_env
+from unwrapathon.config import Settings, load_env, require_openai_key
 from unwrapathon.log import get_logger
 from unwrapathon.paths import processed_dir
 from unwrapathon.report.api import create_app
@@ -43,14 +43,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be in [1, 65535]")
+    if not args.offline:
+        require_openai_key()
     target = args.run if args.run is not None else processed_dir(args.dataset) / "run.json"
     settings = Settings()
     client = None
     if not args.offline:
         try:
-            from unwrapathon.label.client import make_sync_client
+            from unwrapathon.label.client import make_sync_client, resolve_provider
 
-            client = make_sync_client(settings.label_provider, settings)
+            client = make_sync_client(resolve_provider(settings), settings)
         except Exception as exc:  # noqa: BLE001 -- missing keys must not prevent serving cards.
             logger.warning("Live questions unavailable (%s); rehearsed questions remain available",
                            type(exc).__name__)

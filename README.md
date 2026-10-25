@@ -19,12 +19,12 @@ writes its own.
 | Stage | What it does |
 |---|---|
 | ingest | Source adapters pull into a per-app, per-day raw cache, storing only salted author hashes. Text is normalised, exact duplicates (SHA-256) and records under 20 characters are dropped, and long reviews are packed into 40–300-character blocks. |
-| embed | Embeds blocks with `BAAI/bge-small-en-v1.5` (cached by exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
+| embed | Embeds blocks with OpenAI `text-embedding-3-small` at 384 dimensions (cached by model, encoding and exact text), marks near-duplicates at cosine ≥ 0.97 (kept as evidence, left out of counts) and builds an exact kNN graph (k = 15). |
 | themes | UMAP + HDBSCAN with a 10% cluster-size cap, then up to five centroid-merge rounds in mean-centred space (τ = 0.6) that refuse chained merges. Pre-merge clusters stay as child themes; theme IDs hash their founding blocks. |
 | temporal | Each theme's daily share of reviews feeds a gated, decaying memory. **Emerging** means at least 2× the decayed baseline with n ≥ 5 on two consecutive days; **Fading** and a separate **Shifting** (content drift) readout are written too. |
-| label | The LLM (Gemini by default, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
-| purity | Gemini judges each verified theme's least typical 25% of members; off-topic blocks go to noise, then temporal and label run again on what remains. |
-| group | Merges labelled themes into **topics** (τ = 0.53, plus per-dataset owner overrides) and verifies each topic's label against its members' records. |
+| label | The LLM (OpenAI `gpt-6-luna` by default, Gemini without an OpenAI key, Anthropic selectable) writes a label, a summary and 3–5 verbatim quotes per theme. A model-free verifier marks it VERIFIED, PARTIAL or REJECTED, with one retry on failure. |
+| purity | The same provider judges each verified theme's least typical 25% of members; off-topic blocks go to noise, then temporal and label run again on what remains. |
+| group | Merges labelled themes into **topics** (τ = 0.53, plus per-dataset owner overrides) and verifies each topic's label against its members' records. Above 10 topics, the most similar merge without a model call (cosine ≥ 0.40); any still beyond 10 are shown under **Other topics**. |
 | report | Adds hand-set trust scores and writes `run.json`, which FastAPI serves read-only to the React UI (Streamlit fallback). Only `POST /ask` calls a model at request time. |
 
 `scripts/run_pipeline.py --dataset <name> --no-split --from <stage> --until <stage>` re-runs
@@ -54,12 +54,27 @@ Commands below are for Git Bash on Windows, from the repository root.
        npm ci --prefix web
 
 3. **Secrets.** Copy `.env.example` to `.env` (the dot matters: only `.env` is gitignored) and
-   fill in `GEMINI_API_KEY` and `AUTHOR_HASH_SALT`. Fresh live builds need both.
-4. **Embedding model.** Download `BAAI/bge-small-en-v1.5` (about 400 MB) into the Hugging
-   Face cache once. Tests marked `slow` run offline and fail without it; after this, set
-   `HF_HUB_OFFLINE=1` in `.env` for offline demos.
+   fill in `OPENAI_API_KEY` and `AUTHOR_HASH_SALT`. New builds use the OpenAI key for
+   embeddings. `GEMINI_API_KEY` remains an optional labelling provider. The OpenAI key is
+   required: `scripts/hub.py`, `scripts/serve.py` and `scripts/build_dataset.py` exit with an
+   error at start without it (`--offline` runs, which replay cached data, are exempt), and
+   embedding never falls back to a local model.
+4. **Embedding model.** New builds use OpenAI `text-embedding-3-small`, 384 dimensions,
+   with up to sixteen requests of 256 texts in flight. Cached vectors replay locally;
+   `--offline` refuses uncached API embeddings. Model changes require rebuilding
+   derived themes; old BGE snapshots keep using their recorded model for questions.
+   To explicitly run the local encoder, pass `--embed-model BAAI/bge-small-en-v1.5`
+   to `scripts/run_pipeline.py`. Local-model tests marked `slow` need cached weights:
 
        .venv/Scripts/python -c "from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-small-en-v1.5')"
+
+   Shifting detection uses a detector trained for the run's embedding model (PLAN-022):
+   OpenAI runs need `data/cache/drift/openai_v1/vector_params.json` and BGE runs need
+   `data/cache/drift/v2/vector_params.json`. These two files are the only tracked files
+   under `data/cache/` (`.gitattributes` keeps their pinned bytes exact); the OpenAI one is
+   committed, while the BGE one still has to be added from the machine that trained it.
+   Without the file, drift is withheld with a FALLBACK. Existing
+   similarity thresholds are retained and need a quality evaluation in the new vector space.
 
 5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. A fresh clone skips
    tests that need local datasets, trained gate artifacts, Streamlit or `RUN_LIVE_TESTS=1`.
@@ -76,10 +91,13 @@ anything to show, or use the fixture run in [`web/README.md`](web/README.md).
 With the Python environment and web dependencies installed, this starts the loopback hub and
 React UI at http://127.0.0.1:5173. Pick an existing dataset in the header, or choose **Add a game
 or app**. Search Steam or Google Play by name, or paste a store link or ID; choose the review
-window, limit and language, then press Build. A build usually uses 80–350 Gemini answers;
+window, limit and language, then press Build. A build pulls the newest 30 days first and adds
+30 more while it has fewer than 5 topics (untick the option to pull the whole window); a
+finished build offers **Add 30 more days**. The hub keeps a warm build worker ready, so a
+build pays no start-up imports. A build usually uses 80–350 model answers;
 the default cap is 400 (`--call-cap` changes it). The counter measures cached answers, not
 every HTTP retry. Note-card rehearsal is optional and uses 1–2 answers. Cached-data-only
-builds make no Gemini calls; an `--offline` hub also disables name search, but still parses IDs.
+builds make no model calls; an `--offline` hub also disables name search, but still parses IDs.
 
 Progress shows stages, elapsed time, answers, logs and Cancel. Cap, quota, cancellation and
 interruption hints explain how to Resume: it resubmits the same request with rebuild enabled,
@@ -103,7 +121,7 @@ with `--no-split`, reports counts, verdicts, label calls/cache hits and every fa
 starts the API and React UI. Open http://127.0.0.1:5173 once ready; Ctrl+C stops both and exits 0.
 Interrupting a pull or build exits 130 instead.
 The first live build normally uses one label call per theme plus group labels and the purity
-judge's batched calls (at most 40 blocks each), under the configured free Gemini tier;
+judge's batched calls (at most 40 blocks each), up to 32 at a time;
 verification retries, relabelling after purity and quota retries can add calls.
 
 - Repeat `--steam` or `--gplay` to combine apps from one source; mixing sources is refused.

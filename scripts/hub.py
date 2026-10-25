@@ -9,7 +9,7 @@ from pathlib import Path
 
 import uvicorn
 
-from unwrapathon.config import Settings, load_env
+from unwrapathon.config import Settings, load_env, require_openai_key
 from unwrapathon.devserver import check_port, start_child, stop_children, wait_for_ui
 from unwrapathon.hub.app import create_hub
 from unwrapathon.hub.jobs import contain_hub_process
@@ -29,6 +29,8 @@ def parse_args(argv=None):
     parser.add_argument("--max-loaded", type=int, default=3)
     parser.add_argument("--call-cap", type=int, default=400)
     parser.add_argument("--ui", choices=("react", "streamlit", "none"), default="react")
+    parser.add_argument("--no-warm-worker", action="store_true",
+                        help="Start each build cold instead of keeping a warm worker ready")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535 or args.max_loaded < 1 or args.call_cap < 1:
         parser.error("port must be in [1, 65535]; max-loaded and call-cap must be positive")
@@ -37,6 +39,8 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    if not args.offline:
+        require_openai_key()  # Before any child starts; offline serving never reads credentials.
     if args.ui == "none":
         try:
             _custody = contain_hub_process()  # Held for the process lifetime; closing it kills builds.
@@ -51,14 +55,15 @@ def main(argv=None):
         client = None
         if not args.offline:
             try:
-                from unwrapathon.label.client import make_sync_client
+                from unwrapathon.label.client import make_sync_client, resolve_provider
 
-                client = make_sync_client(settings.label_provider, settings)
+                client = make_sync_client(resolve_provider(settings), settings)
             except Exception as exc:  # noqa: BLE001 -- cached cards remain available without keys.
                 logger.warning("Live questions unavailable (%s)", type(exc).__name__)
         app = create_hub(data_dir() / "processed", client=client, settings=settings,
                          offline=args.offline, max_loaded=args.max_loaded, call_cap=args.call_cap,
-                         default_dataset=args.default_dataset, port=args.port, no_ask_model=args.no_ask_model)
+                         default_dataset=args.default_dataset, port=args.port, no_ask_model=args.no_ask_model,
+                         warm_worker=not args.no_warm_worker)
         uvicorn.run(app, host="127.0.0.1", port=args.port)
         return 0
     children = []
@@ -74,7 +79,7 @@ def main(argv=None):
                    "--call-cap", str(args.call_cap)]
         if args.default_dataset:
             command.extend(["--default-dataset", args.default_dataset])
-        for flag in ("offline", "no_ask_model"):
+        for flag in ("offline", "no_ask_model", "no_warm_worker"):
             if getattr(args, flag):
                 command.append("--" + flag.replace("_", "-"))
         environment = os.environ.copy()

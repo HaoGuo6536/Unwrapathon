@@ -374,3 +374,73 @@ def test_per_app_rejected_with_csv(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         module.main(["--csv", "reviews.csv", "--per-app"])
     assert exc.value.code == 2
+
+
+def windowed_item(external_id, timestamp):
+    return RawItem(source_type="steam", source_uri=f"https://example.com/review/{external_id}",
+                   external_id=str(external_id), author_hash="h", text=f"review {external_id}",
+                   source_timestamp=timestamp)
+
+
+def test_window_plan_extends_only_the_older_part(tmp_path, monkeypatch):
+    from unwrapathon.ingest import pull_window
+    from unwrapathon.ingest.cache import write_coverage
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    now = 100 * 86400.0
+    target = raw_path("steam", "2026-10-24", app="1")
+    assert pull_window.plan(target, 30, now, False, None) == (70 * 86400, now, None)
+    write_raw_cache("steam", [windowed_item(1, 95 * 86400)], "2026-10-24", app="1")
+    assert pull_window.plan(target, 60, now, False, None) is None  # Cached, no --extend.
+    assert pull_window.plan(target, 60, now, True, None) is None  # No window record: whole pull.
+    write_coverage(target, 70 * 86400, 30)
+    assert pull_window.plan(target, 60, now, True, 10) == (40 * 86400, 70 * 86400, 9)
+    assert pull_window.plan(target, 30, now, True, None) is None  # Already covered.
+    assert pull_window.plan(target, 60, now, True, 1) is None  # max_items already reached.
+
+
+def test_fetch_windows_merges_newest_first_and_truncates():
+    from unwrapathon.ingest import pull_window
+    seen = []
+
+    def fetch(start, end):
+        seen.append((start, end))
+        # Inclusive edges: the boundary review appears in both neighbouring windows.
+        return [windowed_item(int(t), t) for t in (start, end)]
+
+    items = pull_window.fetch_windows(fetch, 0, 40, 4, None)
+    assert sorted(seen) == [(0, 10), (10, 20), (20, 30), (30, 40)]
+    assert [item.source_timestamp for item in items] == [40, 30, 20, 10, 0]
+    assert [item.external_id for item in pull_window.fetch_windows(fetch, 0, 40, 4, 2)] == ["40", "30"]
+    assert len(pull_window.fetch_windows(fetch, 0, 40, 1, None)) == 2
+
+
+def test_extension_merges_and_records_coverage(tmp_path, monkeypatch):
+    from unwrapathon.ingest import pull_window
+    from unwrapathon.ingest.cache import read_coverage
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    target = raw_path("steam", "2026-10-24", app="1")
+    target.parent.mkdir(parents=True)
+    pull_window.publish("steam", [windowed_item(1, 90), windowed_item(2, 80)], "2026-10-24", "1",
+                        target, 70, 30, None)
+    assert read_coverage(target) == {"since": 70, "days": 30}
+    added = pull_window.publish("steam", [windowed_item(2, 80), windowed_item(3, 60), windowed_item(4, 50)],
+                                "2026-10-24", "1", target, 40, 60, 2)
+    assert added == 2 and [item.external_id for item in read_jsonl(target, RawItem)] == ["1", "2", "3", "4"]
+    # Cut short by max_items: the file covers back to its oldest kept review only.
+    assert read_coverage(target) == {"since": 50, "days": 60}
+    assert not target.with_suffix(".jsonl.lock").exists()
+
+
+def test_pulled_days_is_the_shortest_windowed_coverage(tmp_path, monkeypatch):
+    from unwrapathon.ingest.cache import pulled_days, write_coverage
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    first, second = raw_path("steam", "2026-10-24", app="1"), raw_path("steam", "2026-10-24", app="2")
+    for path in (first, second):
+        path.parent.mkdir(parents=True)
+        path.write_text("", encoding="utf-8")
+    now = 100 * 86400.0
+    write_coverage(first, now - 30.5 * 86400, 30)
+    assert pulled_days([first], now) == 30
+    assert pulled_days([first, second], now) is None  # A whole-window pull has no record.
+    write_coverage(second, now - 60 * 86400, 60)
+    assert pulled_days([str(first), str(second)], now) == 30 and pulled_days([], now) is None

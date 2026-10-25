@@ -14,12 +14,13 @@ from unwrapathon.report.unwrapped import (
 logger = get_logger(__name__)
 
 
-def run_stage(dataset: str, settings: Settings | None = None) -> dict:
-    """Publish metadata, recap, then fragments using the existing deterministic writers.
+def run_stage(dataset: str, settings: Settings | None = None, *, on_fragments=None) -> dict:
+    """Publish metadata, fragments, then the recap using the existing deterministic writers.
 
     Metadata must succeed before either pinned artifact is built. A failed optional
     artifact does not prevent the other one or the already-published report serving.
     This stage never reads a rehearsal cache, loads a model or rewrites run.json.
+    on_fragments() runs once fragments.json is published, before the recap is built.
     """
     directory = processed_dir(dataset)
     written, fallbacks = [], []
@@ -30,10 +31,12 @@ def run_stage(dataset: str, settings: Settings | None = None) -> dict:
             what, detail = message.removeprefix("FALLBACK: ").split(": ", 1)
             log_fallback(logger, what, detail)
 
+    # fragments.json comes before unwrapped.json (they share no output), so a caller's
+    # rehearsal can start from it while the cards are built (PLAN-020 D6).
     for name, build, write in (
         ("review_meta.json", build_review_meta, write_review_meta),
-        ("unwrapped.json", build_unwrapped, write_unwrapped),
         ("fragments.json", build_fragment_pool, write_fragment_pool),
+        ("unwrapped.json", build_unwrapped, write_unwrapped),
     ):
         try:
             artifact = build(directory)
@@ -46,4 +49,6 @@ def run_stage(dataset: str, settings: Settings | None = None) -> dict:
         written.append(name)
         for message in getattr(artifact, "fallbacks", []):
             fallback(message)
+        if name == "fragments.json" and on_fragments is not None:
+            on_fragments()
     return {"written": written, "fallbacks": fallbacks}

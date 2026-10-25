@@ -4,14 +4,18 @@ import { ApiError, errorMessage } from '../api/client'
 import { isActive, listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
 import type { BuildJob, BuildRequest, HubInfo, SearchResult } from '../api/types'
 import { BuildProgress } from '../components/BuildProgress'
+import { DotWord } from '../components/DotWord'
+import { YarnHero } from '../components/YarnHero'
+
+// The title's last word cycles through what the page can research.
+const SUBJECTS = ['games', 'apps', 'players', 'feedback']
 
 export function Build({ info }: { info: HubInfo }) {
   const [source, setSource] = useState<'steam' | 'gplay'>('steam')
   const [query, setQuery] = useState('')
-  const [paste, setPaste] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
-  const [options, setOptions] = useState({ days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true })
+  const [options, setOptions] = useState({ days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -60,8 +64,7 @@ export function Build({ info }: { info: HubInfo }) {
         if (typeof err.body === 'object' && err.body && 'exists' in err.body && err.body.exists === true) {
           const complete = !!selected?.exists
           setExists({ request: body, complete })
-          setError(complete ? 'This dataset is already built. Open it or rebuild with these options.'
-            : 'An earlier build of this product did not finish. Rebuild to continue from its cached answers.')
+          setError(complete ? 'Already built.' : 'An earlier build did not finish.')
         } else {
           setError(err.error || 'Another build is running.')
           try {
@@ -76,9 +79,10 @@ export function Build({ info }: { info: HubInfo }) {
   const body = selected ? { ...options, source: selected.source, app_id: selected.app_id,
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
+  const disabled = busy || searching
   return <section className="page build-page">
-    <h1 className="page-title">Add a game or app</h1>
-    <p className="page-lede">Find a product, choose the review window, then press Build.</p>
+    <div className="build-main">
+    <h1 className="page-title build-title"><span aria-hidden="true">Research</span><DotWord words={SUBJECTS} /><span className="sr-only">Research a game or app</span></h1>
     <div className="source-tabs" role="tablist" aria-label="Source" onKeyDown={(event) => {
       if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
@@ -89,46 +93,42 @@ export function Build({ info }: { info: HubInfo }) {
       {(['steam', 'gplay'] as const).map((value) => <button key={value} type="button" role="tab" id={`source-${value}`} aria-selected={source === value} aria-controls="source-panel" tabIndex={source === value ? 0 : -1} disabled={busy} onClick={() => changeSource(value)}>{value === 'steam' ? 'Steam' : 'Google Play'}</button>)}
     </div>
     <div role="tabpanel" id="source-panel" aria-labelledby={`source-${source}`}>
-    <form onSubmit={(event) => { void search(event, query) }}>
+    {/* One field: the hub reads a store link or ID first and only falls back to a name search. */}
+    <form className="build-search" onSubmit={(event) => { void search(event, query) }}>
       <label htmlFor="store-search">Search by name</label>
-      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required disabled={!info.search_enabled || busy || searching} onChange={(event) => setQuery(event.target.value)} />
-        <button disabled={!info.search_enabled || busy || searching}>Search</button></div>
-      {!info.search_enabled && <p className="quiet">Name search is disabled. Paste a store link or ID below; it is parsed without a network call.</p>}
+      <div className="ask-controls"><input id="store-search" value={query} minLength={2} maxLength={100} required aria-describedby="store-search-hint" disabled={disabled} onChange={(event) => setQuery(event.target.value)} />
+        <button disabled={disabled} aria-busy={searching}>{searching ? 'Searching…' : 'Search'}</button></div>
+      <p className="quiet build-hint" id="store-search-hint">Links/IDs are also accepted</p>
     </form>
-    <form onSubmit={(event) => { void search(event, paste) }}>
-      <label htmlFor="store-paste">Store link or ID</label>
-      <div className="ask-controls"><input id="store-paste" value={paste} required minLength={2} maxLength={100} disabled={busy || searching} onChange={(event) => setPaste(event.target.value)} />
-        <button disabled={busy || searching}>Look up ID</button></div>
-    </form>
-    {searching && <p role="status">Searching…</p>}
-    {rows && (rows.length ? <fieldset className="search-results"><legend>Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
+    {rows && (rows.length ? <fieldset className="search-results"><legend className="sr-only">Choose a product</legend>{rows.map((row) => <div className="search-result" key={row.app_id}>
       <label><input type="radio" name="product" checked={selected?.app_id === row.app_id} onChange={() => { setSelected(row); setExists(null) }} />
-        <span><strong>{row.title}</strong>{row.developer && <span className="quiet"> · {row.developer}</span>}<span className="result-id">ID: {row.app_id}</span></span></label>
-      {row.exists && <><span className="tag">already built</span><button onClick={() => openDataset(resultSlug(row))}>Open {row.title}</button></>}
-      {row.protected && <span className="tag">protected</span>}
-    </div>)}</fieldset> : <p>No products found. Try a store link or ID.</p>)}
+        <span><strong>{row.title}</strong>{row.developer && <span className="result-meta">{row.developer}</span>}</span></label>
+      {row.protected && <span className="tag">Protected</span>}
+      {row.exists && <button type="button" aria-label={`Open ${row.title}`} onClick={() => openDataset(resultSlug(row))}>Open</button>}
+    </div>)}</fieldset> : <p className="build-empty">No matches. Try a store link or ID.</p>)}
     <form onSubmit={(event) => { event.preventDefault(); if (body) void start(body) }}>
-      <fieldset className="build-options" disabled={busy}><legend>Build options</legend>
-        <label>Days<input type="number" min={1} max={365} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
-        <label>Review limit<input type="number" min={100} max={50000} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
-        {source === 'steam' ? <label>Steam language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
-          <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
-          <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
-        </>}
-        <label className="check-option"><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Use cached data only (no Gemini calls)</label>
-        <label className="check-option"><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse the note card (1–2 Gemini calls)</label>
+      <fieldset className="build-options" disabled={busy}><legend className="sr-only">Build options</legend>
+        <div className="build-fields">
+          <label>Days<input type="number" min={1} max={365} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
+          <label>Review limit<input type="number" min={100} max={50000} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
+          {source === 'steam' ? <label>Language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
+            <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
+            <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
+          </>}
+        </div>
       </fieldset>
-      {info.offline && <p className="quiet">Offline hub: builds use cached data only; note-card rehearsal is skipped.</p>}
-      <p className="quiet">Usually 80–350 Gemini answers; stops at {info.call_cap}</p>
-      {!info.builds_enabled && <p>Builds are disabled on this hub.</p>}
-      {selected?.protected && <p>Protected dataset: it cannot be rebuilt.</p>}
-      <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
-      {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more Gemini calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+      {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
+      <div className="build-actions">
+        <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
+        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+      </div>
     </form>
     {error && <p role="alert" className="error">{error}</p>}
-    {exists && <div className="build-actions">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
+    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
     {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />}
+    </div>
+    <YarnHero />
   </section>
 }

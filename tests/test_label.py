@@ -502,9 +502,11 @@ def test_concurrency_and_parent_child_dependency(dataset, concurrency):
 
     attempts = asyncio.run(label_themes("labels", Settings(min_records=3, label_concurrency=concurrency),
                                        client=Concurrent(), no_label_cache=True))
-    assert len(attempts) == 16 and peak == (concurrency or 8)
-    child_start = events.index(("start", "c0"))
-    assert all(("end", f"p{i}") in events[:child_start] for i in range(8))
+    assert len(attempts) == 16
+    assert peak == concurrency if concurrency else 8 <= peak <= 16
+    # Each child waits for its own parent only, never for every parent (PLAN-020 A).
+    assert all(events.index(("end", f"p{i}")) < events.index(("start", f"c{i}")) for i in range(8))
+    assert [a.theme_id for a in attempts] == [f"p{i}" for i in range(8)] + [f"c{i}" for i in range(8)]
 
 
 def test_cli_offline_persists_rejections_and_overrides(dataset, monkeypatch):
@@ -778,3 +780,89 @@ def test_theme_label_retries_outside_member_span(dataset):
     assert attempts[-1].verification.verdict is Verdict.VERIFIED
     assert outside not in fake.calls[0][1]["contents"]
     assert "OUTSIDE_MEMBER_SPAN" in fake.calls[1][1]["contents"]
+
+
+class FakeOpenAI:
+    """OpenAI's Responses API surface, async and sync (PLAN-020 B)."""
+
+    def __init__(self, *responses):
+        self.queue, self.calls = list(responses), []
+        self.responses = NS(create=self.create)
+        self.sync = NS(responses=NS(create=self.take))
+
+    async def create(self, **kwargs):
+        return self.take(**kwargs)
+
+    def take(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.queue.pop(0)
+
+
+def openai_response(data=None, *, status="completed", reason=None, refusal=None):
+    content = [NS(type="refusal", refusal=refusal)] if refusal else [NS(type="output_text", text="")]
+    return NS(output_text=json.dumps(data) if data is not None else "", model="gpt-6-luna-served",
+              status=status, incomplete_details=NS(reason=reason) if reason else None,
+              output=[NS(type="message", content=content)],
+              usage=NS(input_tokens=100, output_tokens=20, input_tokens_details=NS(cached_tokens=30),
+                       output_tokens_details=NS(reasoning_tokens=5)))
+
+
+def test_openai_request_shape_and_mapping(dataset):
+    fake = FakeOpenAI(openai_response(payload(dataset[0])))
+    result = call_structured(fake.sync, provider="openai", model="gpt-6-luna", system=SYSTEM_PROMPT,
+                             user="evidence", schema=THEME_LABEL_SCHEMA, effort="low")
+    request = fake.calls[0]
+    assert request["model"] == "gpt-6-luna" and request["instructions"] == SYSTEM_PROMPT
+    assert request["input"] == "evidence" and request["reasoning"] == {"effort": "low"}
+    assert request["text"]["format"]["type"] == "json_schema" and request["text"]["format"]["strict"] is True
+    assert request["text"]["format"]["schema"] == THEME_LABEL_SCHEMA
+    assert result.parsed is not None and result.model_served == "gpt-6-luna-served"
+    assert result.usage == {"input_tokens": 100, "output_tokens": 20, "thoughts_tokens": 5,
+                            "cache_read_input_tokens": 30}
+
+
+def test_openai_refusal_and_truncation(dataset):
+    refused = call_structured(FakeOpenAI(openai_response(refusal="no")).sync, provider="openai",
+                              model="gpt-6-luna", system="s", user="u", schema=THEME_LABEL_SCHEMA)
+    assert refused.parsed is None and refused.refusal_category == "refusal"
+    cut = call_structured(FakeOpenAI(openai_response(payload(dataset[0]), status="incomplete",
+                                                     reason="max_output_tokens")).sync,
+                          provider="openai", model="gpt-6-luna", system="s", user="u",
+                          schema=THEME_LABEL_SCHEMA)
+    assert cut.parsed is None and cut.error == "unparseable output" and cut.stop_reason == "max_output_tokens"
+
+
+def test_openai_strict_schema_drops_unsupported_keywords():
+    from unwrapathon.label.client import openai_schema
+    from unwrapathon.report.ransom import RANSOM_SCHEMA
+    stripped = openai_schema(RANSOM_SCHEMA)
+    text = json.dumps(stripped)
+    assert "maxItems" not in text and "maxLength" not in text and "minItems" not in text
+    assert stripped["properties"]["fragments"]["items"]["additionalProperties"] is False
+
+
+def test_openai_labels_verify_and_default_when_key_set(dataset, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key-not-real")
+    fake = FakeOpenAI(openai_response(payload(dataset[0])))
+    attempt = run(fake)[0]
+    assert attempt.model_requested == "gpt-6-luna" and attempt.verification.verdict is Verdict.VERIFIED
+    assert fake.calls[0]["reasoning"] == {"effort": "low"}
+
+
+def test_without_openai_key_the_gemini_path_is_used(dataset):
+    from unwrapathon.label.client import resolve_provider
+    assert resolve_provider(Settings()) == "gemini"  # conftest sets OPENAI_API_KEY to ""
+    assert run(Fake(gemini(payload(dataset[0]))))[0].model_requested == "gemini-3.8-flash"
+
+
+def test_on_final_sees_each_final_label_and_cannot_break_labelling(dataset, caplog):
+    seen = []
+    attempts = run(Fake(gemini(payload(dataset[0]))), on_final=lambda theme, final: seen.append((theme, final)))
+    assert [(theme.theme_id, final) for theme, final in seen] == [("parent", attempts[-1])]
+
+    def broken(theme, final):
+        raise RuntimeError("prefetch failed")
+
+    again = run(Fake(gemini(payload(dataset[0]))), on_final=broken)
+    assert [a.label for a in again] == [a.label for a in attempts]
+    assert "purity sends it later" in caplog.text

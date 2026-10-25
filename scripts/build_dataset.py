@@ -1,6 +1,7 @@
 """Pull, build, report and serve a new Steam or Google Play dataset."""
 
 import argparse
+import importlib.util
 import json
 import os
 import shutil
@@ -15,15 +16,20 @@ from pathlib import Path
 
 import httpx
 
+from unwrapathon.config import require_openai_key
 from unwrapathon.devserver import check_port, start_child, wait_for_ui
 from unwrapathon.devserver import stop_children as _stop_children
+from unwrapathon.ingest.cache import read_coverage
 from unwrapathon.ingest.targets import PROTECTED, dataset_name, valid_steam_id
-from unwrapathon.paths import processed_dir, raw_path
+from unwrapathon.paths import cache_dir, processed_dir, raw_path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 # Mirrors run_pipeline.py's SINGLE_STAGES; tests/test_build_dataset.py keeps the two in step.
 STAGES = "ingest -> embed -> themes -> temporal -> label -> purity -> group -> report -> unwrapped"
+REHEARSAL_HINT = "HINT: the note card was not rehearsed; it stays withheld"
+DEFAULT_DAYS = 90  # The pull scripts' own default window.
+_SCRIPTS = {}
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -45,11 +51,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--no-unwrapped", action="store_true", help="Stop the pipeline at report; skip recap sidecars")
     parser.add_argument("--ui", choices=("react", "streamlit", "none"), default="react")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--chunk-days", type=int, default=0, help=(
+        "Pull only the newest N days first and add N more while the build has fewer than "
+        "--min-topics topics, up to --days (default 90). 0 pulls the whole window at once."))
+    parser.add_argument("--min-topics", type=int, default=5)
+    parser.add_argument("--in-process", action="store_true",
+                        help="Run pulls and the pipeline in this process (the hub's warm worker)")
+    parser.add_argument("--rehearse-question", help="In-process only: rehearse the note card beside Unwrapped")
+    parser.add_argument("--call-cap", type=int, help="Answers this build may use; the rehearsal reserves 2")
     args = parser.parse_args(argv)
     if not 1 <= args.port <= 65535:
         parser.error("--port must be in [1, 65535]")
     if any(value is not None and value < 0 for value in (args.days, args.max_items)):
         parser.error("--days and --max-items must be non-negative")
+    if args.chunk_days < 0 or args.min_topics < 0:
+        parser.error("--chunk-days and --min-topics must be non-negative")
+    if args.rehearse_question is not None and not args.in_process:
+        parser.error("--rehearse-question runs inside --in-process builds only")
     if args.steam and args.country is not None:
         parser.error("--country is only supported for Google Play")
     if args.steam and args.lang is not None:
@@ -125,17 +143,92 @@ def find_raw(source: str, app: str, day: date, offline: bool) -> Path:
     raise FileNotFoundError(f"Offline raw cache missing for {source} app {app}: {target.parent}")
 
 
-def pull_command(args: argparse.Namespace, source: str, app: str, day: date) -> list[str]:
+def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
+                 days: int | None = None, extend: bool = False) -> list[str]:
+    """days overrides --days for one chunk; extend adds the older part to today's cache."""
     script = "pull_steam.py" if source == "steam" else "pull_reviews.py"
     command = [sys.executable, str(ROOT / "scripts" / script), "--app-id", app,
                "--per-app", "--date", day.isoformat()]
-    for flag, value in (("--days", args.days), ("--max-items", args.max_items),
+    for flag, value in (("--days", args.days if days is None else days), ("--max-items", args.max_items),
                         ("--language" if source == "steam" else "--lang",
                          args.language if source == "steam" else args.lang),
                         ("--country", args.country)):
         if value is not None:
             command.extend([flag, str(value)])
+    if extend:
+        command.append("--extend")
+    if args.chunk_days and source == "steam":
+        command.extend(["--windows", "4"])  # Steam filters by date: fetch four sub-windows at once.
     return command
+
+
+def covered_days(path: Path) -> float | None:
+    """Days back from now that a windowed pull covers; None for whole-window pulls."""
+    coverage = read_coverage(path)
+    return None if coverage is None else (time.time() - coverage["since"]) / 86400
+
+
+def load_script(name: str):
+    """In-process steps import the sibling scripts once (never via sys.path)."""
+    if name not in _SCRIPTS:
+        spec = importlib.util.spec_from_file_location(f"_build_{name}", ROOT / "scripts" / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SCRIPTS[name] = module
+    return _SCRIPTS[name]
+
+
+def run_step(args: argparse.Namespace, command: list[str], env: dict[str, str], **kwargs) -> None:
+    """A child process, or an in-process call with the same exit-code contract."""
+    if not args.in_process:
+        subprocess.run(command, check=True, cwd=ROOT, env=env)
+        return
+    try:
+        code = load_script(Path(command[1]).stem).main(command[2:], **kwargs)
+    except SystemExit as exc:  # argparse errors and explicit exits keep their codes.
+        code = exc.code if isinstance(exc.code, int) else 1
+    if code:
+        raise subprocess.CalledProcessError(code, command)
+
+
+def make_rehearsal(args: argparse.Namespace, dataset: str):
+    """The note-card rehearsal, run beside Unwrapped with the hub's 2-answer reservation."""
+    labels = cache_dir("labels")
+    baseline = {path.name for path in labels.glob("*.json")}
+    audit = processed_dir(dataset) / "ransom_rehearsals.jsonl"
+    offset = audit.stat().st_size if audit.exists() else 0
+
+    def answers():
+        count = len({path.name for path in labels.glob("*.json")} - baseline)
+        if audit.exists():
+            with audit.open("rb") as stream:
+                stream.seek(offset)
+                count += sum(1 for line in stream if line.strip())
+        return count
+
+    def rehearse(name: str) -> list[str]:
+        if args.call_cap is not None and args.call_cap - answers() < 2:
+            return [REHEARSAL_HINT + " (needs room for up to 2 answers)"]
+        started = time.perf_counter()
+        try:
+            code = load_script("prerun_ransom").main(["--dataset", name, "--question", args.rehearse_question])
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+        if code:
+            return [REHEARSAL_HINT]
+        return [f"rehearse: {time.perf_counter() - started:.3f}s"]
+
+    return rehearse
+
+
+def count_topics(directory: Path) -> int:
+    run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
+    return sum(not topic.get("set_aside") for topic in run.get("topics", []))
+
+
+def count_themes(directory: Path) -> int:
+    meta = json.loads((directory / "themes_meta.json").read_text(encoding="utf-8"))
+    return int(meta.get("n_themes", 0))
 
 
 def child_environment(offline: bool) -> dict[str, str]:
@@ -156,7 +249,11 @@ def print_report(directory: Path) -> None:
     run = json.loads((directory / "run.json").read_text(encoding="utf-8"))
     stats = json.loads((directory / "label_stats.json").read_text(encoding="utf-8"))
     counts = run["meta"]["counts"]
-    print(f"Records: {counts['records']}; themes: {counts['themes']}; topics: {len(run.get('topics', []))}")
+    topics = run.get("topics", [])
+    shown = [topic for topic in topics if not topic.get("set_aside")]
+    print(f"Records: {counts['records']}; themes: {counts['themes']}; topics: {len(shown)}")
+    if len(shown) < len(topics):
+        print(f"Topics set aside beyond the cap (shown under Other topics): {len(topics) - len(shown)}")
     verdicts = Counter((theme.get("verification") or {}).get("verdict", "UNLABELLED")
                        for theme in run["themes"])
     print("Theme verdicts (including children): " + ", ".join(
@@ -261,6 +358,8 @@ def serve(args: argparse.Namespace, dataset: str, env: dict[str, str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if not args.offline:
+        require_openai_key()  # Before any pull: embedding would fail after it.
     source = "steam" if args.steam else "app_store"
     apps = args.steam or args.gplay
     step = "validation"
@@ -275,38 +374,92 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Raw {app}: {path} ({'cached' if path.is_file() else 'pull planned'})")
         stages = STAGES.removesuffix(" -> unwrapped") if args.no_unwrapped else STAGES
         print(f"Stages: {'cached raw' if args.offline else 'pull/cache'} -> {stages} (--no-split)")
+        print("Embeddings: OpenAI text-embedding-3-small" + (" (cached vectors only)" if args.offline else ""))
         print("Labelling and purity checks: " + ("offline; no live calls" if args.offline
-                                                 else "LIVE (cache misses); Gemini default"))
+                                                 else "LIVE (cache misses); OpenAI"))
         print("Serve: " + ("disabled" if args.no_serve else f"API port {args.port}; UI {args.ui}"), flush=True)
         step = "port precheck"
         check_ports(args)
-        for app, path in zip(apps, files, strict=True):
-            step = f"pull {source} app {app}"
-            if path.is_file():
-                print(f"{app}: cached ({path}); existing pull settings are unchanged", flush=True)
-            else:
-                if args.offline:
-                    raise FileNotFoundError(f"Offline raw cache disappeared before build: {path}")
-                subprocess.run(pull_command(args, source, app, day), check=True, cwd=ROOT, env=env)
-                if not path.is_file():
-                    raise FileNotFoundError(f"Pull succeeded but expected raw file is missing: {path}")
-                print(f"{app}: pulled ({path})", flush=True)
-            with path.open(encoding="utf-8") as raw:
-                count = sum(1 for line in raw if line.strip())
-            print(f"{app}: {count} non-empty raw records", flush=True)
-            if count == 0:
-                raise ValueError(f"0 reviews in {path}; delete that file to re-pull with different "
+        window = args.days if args.days is not None else DEFAULT_DAYS
+        chunk = args.chunk_days if 0 < args.chunk_days < window and not args.offline else 0
+        target = chunk or args.days
+
+        def pull_all(days):
+            """Pull or extend each app to `days`; returns the per-app review counts."""
+            nonlocal step
+            counts = []
+            for app, path in zip(apps, files, strict=True):
+                step = f"pull {source} app {app}"
+                covered = covered_days(path) if path.is_file() else None
+                extend = (path.is_file() and not args.offline and days is not None
+                          and covered is not None and covered < days - 0.01)
+                if path.is_file() and not extend:
+                    print(f"{app}: cached ({path}); existing pull settings are unchanged", flush=True)
+                else:
+                    if args.offline:
+                        raise FileNotFoundError(f"Offline raw cache disappeared before build: {path}")
+                    run_step(args, pull_command(args, source, app, day, days, extend), env)
+                    if not path.is_file():
+                        raise FileNotFoundError(f"Pull succeeded but expected raw file is missing: {path}")
+                    print(f"{app}: {'extended to ' + str(days) + ' days' if extend else 'pulled'} ({path})",
+                          flush=True)
+                with path.open(encoding="utf-8") as raw:
+                    count = sum(1 for line in raw if line.strip())
+                print(f"{app}: {count} non-empty raw records", flush=True)
+                counts.append((path, count))
+            return counts
+
+        def more_days(reason):
+            """Add one chunk while the window allows it (PLAN-020 D3)."""
+            nonlocal target
+            if not chunk or target >= window:
+                return False
+            target = min(target + chunk, window)
+            print(f"HINT: {reason}; adding the next {chunk} days (now {target} of {window})", flush=True)
+            return True
+
+        def pipeline(first=None, last=None, rehearsal=None):
+            nonlocal step
+            step = "pipeline"
+            command = [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset]
+            for path in files:
+                command.extend(["--raw", str(path)])
+            command.append("--no-split")
+            if first is not None:
+                command.extend(["--from", first])
+            if last is not None:
+                command.extend(["--until", last])
+            elif args.no_unwrapped:
+                command.extend(["--until", "report"])
+            if args.offline:
+                command.append("--offline")
+            run_step(args, command, env, **({"rehearsal": rehearsal} if args.in_process else {}))
+
+        rehearsal = (make_rehearsal(args, dataset) if args.rehearse_question and not args.offline
+                     and not args.no_unwrapped else None)
+        while True:
+            counts = pull_all(target)
+            empty = [path for path, count in counts if count == 0]
+            if empty:
+                if more_days("no reviews yet in the newest window"):
+                    continue
+                raise ValueError(f"0 reviews in {empty[0]}; delete that file to re-pull with different "
                                  "--days/--max-items or source-specific language settings")
-        step = "pipeline"
-        command = [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset]
-        for path in files:
-            command.extend(["--raw", str(path)])
-        command.append("--no-split")
-        if args.no_unwrapped:
-            command.extend(["--until", "report"])
-        if args.offline:
-            command.append("--offline")
-        subprocess.run(command, check=True, cwd=ROOT, env=env)
+            if chunk and target < window:
+                # Count themes before spending any model calls on a chunk that is too small.
+                pipeline(last="themes")
+                themes = count_themes(directory)
+                if themes < args.min_topics and more_days(f"{themes} themes from the newest {target} days"):
+                    continue
+                pipeline(first="temporal", rehearsal=rehearsal)
+            else:
+                pipeline(rehearsal=rehearsal)
+            if chunk and target < window:
+                step = "report"
+                topics = count_topics(directory)
+                if topics < args.min_topics and more_days(f"{topics} topics from the newest {target} days"):
+                    continue
+            break
         step = "report"
         print_report(directory)
         if args.no_serve:

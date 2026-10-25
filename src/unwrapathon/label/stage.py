@@ -8,19 +8,29 @@ from time import perf_counter
 from unwrapathon.config import Settings
 from unwrapathon.contracts import Theme, Verdict
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+from unwrapathon.label.client import resolve_provider
 from unwrapathon.label.run import label_themes, resolve_model
-from unwrapathon.log import drain_fallbacks
+from unwrapathon.log import drain_fallbacks, get_logger
 from unwrapathon.paths import processed_dir
 
 
 def run_stage(dataset: str, settings: Settings | None = None, model: str | None = None, **kwargs) -> dict:
     settings = settings or Settings()
-    provider = kwargs.get("provider") or settings.label_provider
+    provider = kwargs["provider"] = resolve_provider(settings, kwargs.get("provider"))
     model = resolve_model(settings, provider, model)
     started = perf_counter()
     # Ties labels to the membership they describe; the purity pass refuses stale labels.
     themes_sha256 = hashlib.sha256((processed_dir(dataset) / "themes.jsonl").read_bytes()).hexdigest()
-    attempts = asyncio.run(label_themes(dataset, settings, model, **kwargs))
+    prefetch = kwargs.pop("prefetch", None)
+    attempts = None
+    if prefetch is not None:
+        try:
+            attempts = prefetch.take()
+        except Exception as exc:  # noqa: BLE001 -- early work is optional; never publish stale attempts.
+            get_logger(__name__).warning("Relabel overlap unavailable (%s); using ordinary labels", type(exc).__name__)
+            prefetch.abort()
+    if attempts is None:
+        attempts = asyncio.run(label_themes(dataset, settings, model, **kwargs))
     first = {attempt.theme_id: attempt for attempt in attempts if attempt.attempt == 1}
     final = {attempt.theme_id: attempt for attempt in attempts}
     roots = {theme.theme_id for theme in read_jsonl(processed_dir(dataset) / "themes.jsonl", Theme)

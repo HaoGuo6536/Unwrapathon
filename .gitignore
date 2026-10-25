@@ -21,7 +21,18 @@ node_modules/
 
 # Data and model caches
 data/raw/
-data/cache/
+data/cache/*
+# Except the frozen E10 drift detectors: every machine that builds needs them, and
+# temporal/drift_readout.py pins their exact bytes by SHA-256 (PLAN-022). Git cannot
+# re-include a file under an ignored folder, so each level is opened explicitly.
+!data/cache/drift/
+data/cache/drift/*
+!data/cache/drift/v2/
+!data/cache/drift/openai_v1/
+data/cache/drift/v2/*
+data/cache/drift/openai_v1/*
+!data/cache/drift/v2/vector_params.json
+!data/cache/drift/openai_v1/vector_params.json
 data/processed/
 models/
 *.parquet
@@ -46,3 +57,6 @@ Thumbs.db
 
 # Impeccable review captures (regenerable)
 web/.impeccable/review/
+
+# Local presentation sources, render scripts and exported figures
+/docs/pitch/

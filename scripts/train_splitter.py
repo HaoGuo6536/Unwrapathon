@@ -1094,7 +1094,7 @@ def multisource_main(args):
         sources = source_specs(args.source)
         identity = source_fingerprints(sources)
         loaded = load_sources(sources)
-        memo = SplitCache(Embedder(model_name=identity["model_name"], fallback=None), args.output_dir / "v2_cache")
+        memo = SplitCache(Embedder(model_name=identity["model_name"], fallback=None, batch_size=1), args.output_dir / "v2_cache")
         if args.train:
             train_sources(args, sources, identity, loaded, memo)
         else:
@@ -1149,7 +1149,7 @@ def main(argv=None):
     identity = fingerprints(args)
     records = {r.record_id: r for r in read_jsonl(args.input_dir / "records.jsonl", EvidenceRecord)}
     rows = load_teacher(args, records)
-    memo = VectorMemo(Embedder(model_name=identity["model_name"], fallback=None),
+    memo = VectorMemo(Embedder(model_name=identity["model_name"], fallback=None, batch_size=1),
                       args.aspects_dir / "detector.sqlite", args.output_dir)
     try:
         space, _ = load_space(args, records, memo)
