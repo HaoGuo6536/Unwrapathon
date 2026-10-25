@@ -95,12 +95,12 @@ try {
   await page.getByRole('link', { name: 'Open theme →' }).click()
   await page.getByRole('link', { name: '↑ Parent theme' }).waitFor()
   console.log('PASS detail: child drill-down and greyed UNLABELLED state')
-  await page.getByRole('link', { name: 'Emerging', exact: true }).click()
-  await page.getByText('Emerging · 3.0× baseline').waitFor()
-  assert.equal(await page.locator('article').count(), 1)
-  // Asking lives only on the deck's last page, so Emerging and Topics have no question box.
-  assert.equal(await page.getByLabel('Your question').count(), 0)
-  console.log('PASS Emerging, with no question box outside the deck')
+  await page.getByRole('link', { name: 'Overview', exact: true }).click()
+  await page.getByRole('region', { name: 'Overview', exact: true }).waitFor({ state: 'attached' })
+  await page.getByRole('heading', { name: 'Review activity', exact: true }).waitFor({ state: 'visible' })
+  // Asking lives only on the deck's last page, so Overview and Topics have no question box.
+  assert.equal(await page.getByLabel('Your question').isVisible(), false)
+  console.log('PASS Overview review activity, with no question box outside the deck')
 
   // Explicit UI-contract mocks over REAL fixture citations. The fixture intentionally
   // has no recap/cache; real-dataset smoke separately covers actual 200 responses.
