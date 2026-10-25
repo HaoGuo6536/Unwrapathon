@@ -4,14 +4,18 @@ import asyncio
 import json
 from collections import Counter
 from time import perf_counter
+from types import SimpleNamespace
 
 import numpy as np
 
 from unwrapathon.config import Settings
 from unwrapathon.contracts import EvidenceRecord, Theme
 from unwrapathon.embed.model import ENCODING_SCHEME, Embedder
+from unwrapathon.embed.cache import EmbeddingCache
+from unwrapathon.embed.openai_model import MODEL as OPENAI_MODEL
 from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl, write_json_atomic, write_jsonl_atomic
+from unwrapathon.label.client import resolve_provider
 from unwrapathon.label.models import LabelAttempt
 from unwrapathon.label.run import label_groups, resolve_model
 from unwrapathon.log import drain_fallbacks, get_logger, log_fallback
@@ -21,6 +25,7 @@ from unwrapathon.temporal.stage import _load_params, group_states
 from unwrapathon.themes.groups import (
     TAU_GROUP,
     apply_group_overrides,
+    cap_topics,
     group_bucket_counts,
     group_inputs,
     group_themes,
@@ -36,6 +41,7 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
               client=None, embedder=None, owner_overrides: bool = True) -> dict:
     settings = settings or Settings()
     started = perf_counter()
+    provider = resolve_provider(settings, provider)
     directory = processed_dir(dataset)
     inputs = group_inputs(directory)  # The report drops topics when these files change later.
     themes = read_jsonl(directory / "themes.jsonl", Theme)
@@ -52,8 +58,14 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     embed_stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
     model_name = embed_stats["model_used"]
     embedder = embedder if embedder is not None else Embedder(model_name=model_name, fallback=None)
-    if embedder.model_name != model_name or embedder.encoding_scheme != ENCODING_SCHEME:
-        raise ValueError("Grouping requires the run's embedding model and single_text_v1 encoding")
+    scheme = embed_stats.get("encoding_scheme", ENCODING_SCHEME)
+    if embedder.model_name != model_name or embedder.encoding_scheme != scheme:
+        raise ValueError("Grouping requires the run's embedding model and encoding scheme")
+    if model_name == OPENAI_MODEL:
+        embedder.offline = offline
+        cache = EmbeddingCache(model_name, encoding_scheme=scheme)
+        encoder = embedder
+        embedder = SimpleNamespace(encode=lambda texts: cache.get_or_encode(texts, encoder))
     corpus_path = directory / "block_embeddings.npy"
     if not corpus_path.exists():
         raise FileNotFoundError(f"Grouping needs {corpus_path.name} as its corpus reference; rerun embed")
@@ -62,6 +74,13 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     groups, owner_override = apply_group_overrides(groups, themes, dataset, enabled=owner_overrides)
     if groups and all(len(group.theme_ids) == 1 for group in groups):
         log_fallback(get_logger(__name__), "topic grouping", "singleton-only grouping")
+    # Labels first: the topic cap merges on them, then counts and states use the final topics.
+    groups = asyncio.run(label_groups(groups, themes, records, settings, model, provider=provider,
+                                     offline=offline, no_label_cache=no_label_cache, client=client))
+    cap_started = perf_counter()
+    groups, topic_cap = cap_topics(groups, themes, records, embedder, corpus_embeddings=corpus,
+                                   cap=settings.topic_cap, floor=settings.topic_merge_floor)
+    topic_cap["seconds"] = perf_counter() - cap_started
     temporal_path = directory / "temporal.json"
     temporal = json.loads(temporal_path.read_text(encoding="utf-8")) if temporal_path.exists() else {}
     grid = temporal.get("meta", {})
@@ -99,8 +118,6 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
     else:
         log_fallback(get_logger(__name__), "topic state",
                      "temporal.json missing or without N; states unavailable")
-    groups = asyncio.run(label_groups(groups, themes, records, settings, model, provider=provider,
-                                     offline=offline, no_label_cache=no_label_cache, client=client))
     attempts = [attempt for group in groups for attempt in group.label_attempts]
     offline_missing = [group.group_id for group in groups
                        if any(attempt.error == "offline" for attempt in group.label_attempts)]
@@ -109,11 +126,11 @@ def run_stage(dataset: str, settings: Settings | None = None, model: str | None 
                      f"offline cache misses; live relabel required for {', '.join(offline_missing)}")
     stats = {
         "inputs": inputs, "algorithm": grouping_algorithm(), "tau_group": TAU_GROUP,
-        "owner_override": owner_override,
+        "owner_override": owner_override, "topic_cap": topic_cap,
         "cut_metric": "cosine_similarity", "linkage": "centroid",
-        "embedding_model": model_name, "encoding_scheme": ENCODING_SCHEME,
-        "provider": provider or settings.label_provider,
-        "model_requested": resolve_model(settings, provider or settings.label_provider, model),
+        "embedding_model": model_name, "encoding_scheme": scheme,
+        "provider": provider,
+        "model_requested": resolve_model(settings, provider, model),
         "groups": len(groups), "multi_member_groups": sum(len(group.theme_ids) > 1 for group in groups),
         "api_calls": sum(attempt.api_calls for attempt in attempts),
         "cache_hits": sum(attempt.cache_hit for attempt in attempts),

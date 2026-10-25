@@ -130,6 +130,8 @@ class RunTopic(BaseModel):
     bucket_counts: dict[int, int] = Field(default_factory=dict)
     state: TemporalState | None = None
     trust: TrustBreakdown
+    merged_by_cap: bool = False
+    set_aside: bool = False  # Beyond the topic cap: shown under "Other topics" (PLAN-020 D2).
 
 
 class RunArtifact(BaseModel):
@@ -395,7 +397,8 @@ def _build_topics(directory, themes, records, embeddings, source, latest, grid, 
             topic_id=group.group_id, label=label, verification=verification,
             theme_ids=group.theme_ids, bucket_counts=counts,
             state=state, trust=trust_breakdown(union, records, verification, source, latest,
-                                                    block_embeddings=embeddings)))
+                                                    block_embeddings=embeddings),
+            merged_by_cap=group.merged_by_cap, set_aside=group.set_aside))
     return topics
 
 

@@ -13,6 +13,7 @@ import importlib
 import json
 import os
 from dataclasses import replace
+from threading import Thread
 from time import perf_counter
 
 from unwrapathon import config
@@ -38,16 +39,62 @@ def setup_environment(offline: bool) -> None:
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 
-def run_one(stage: str, args, settings, *, timings=None):
-    # No embed/themes import may precede setup_environment().
-    if stage == "unwrapped":
-        module = importlib.import_module("unwrapathon.report.unwrapped_stage")
-        return module.run_stage(args.dataset, settings)
-    if stage == "purity":
-        if settings.theme_purity_rule == "off":
-            return {"status": "off"}
-        module = importlib.import_module("unwrapathon.themes.purity")
-        result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline)
+def start_rehearsal(args) -> None:
+    """Run the caller's in-process rehearsal beside the recap build (PLAN-020 D6)."""
+    rehearsal = getattr(args, "rehearsal", None)
+    if rehearsal is None or getattr(args, "rehearsal_thread", None) is not None:
+        return
+    box = {}
+
+    def run():
+        started = perf_counter()
+        try:
+            box["lines"] = rehearsal(args.dataset)
+        except Exception as exc:  # noqa: BLE001 -- the dataset is complete; the note card is optional.
+            box["lines"] = [f"HINT: the note card was not rehearsed; it stays withheld ({type(exc).__name__})"]
+        box["seconds"] = perf_counter() - started
+
+    args.rehearsal_thread = Thread(target=run, name="rehearsal", daemon=True), box
+    args.rehearsal_thread[0].start()
+
+
+def finish_rehearsal(args) -> None:
+    """Report after the unwrapped line, so the hub's stage order stays unwrapped -> rehearse."""
+    if getattr(args, "rehearsal", None) is None:
+        return
+    if getattr(args, "rehearsal_thread", None) is None:
+        print("HINT: the note card was not rehearsed; it stays withheld (no fragment pool)", flush=True)
+        return
+    thread, box = args.rehearsal_thread
+    thread.join()
+    for line in box.get("lines") or []:
+        print(line, flush=True)
+
+
+def run_purity(args, settings):
+    """Overlap per-theme relabelling with judging; publish after the normal purity barrier."""
+    if settings.theme_purity_rule == "off":
+        return {"status": "off"}
+    module = importlib.import_module("unwrapathon.themes.purity")
+    prefetch = getattr(args, "purity_prefetch", None)
+    relabel = None
+    if not args.offline:
+        from unwrapathon.label.relabel import RelabelPrefetch
+
+        try:
+            relabel = RelabelPrefetch(args.dataset, settings, args.label_model,
+                                     provider=args.provider, bucket=args.bucket)
+        except Exception as exc:  # noqa: BLE001 -- early work is optional; ordinary stages remain available.
+            print(f"HINT: relabelling starts after purity ({type(exc).__name__})", flush=True)
+    try:
+        try:
+            kwargs = {"relabel": relabel} if relabel is not None and relabel.enabled else {}
+            result = module.run_stage(args.dataset, settings, model=args.purity_model, offline=args.offline,
+                                      provider=args.provider, prefetch=prefetch, **kwargs)
+        finally:
+            if prefetch is not None:
+                prefetch.close()
+                args.purity_prefetch = None
         if result["status"] == "quota_stop":
             return result
         # The ordinary stages own their contracts: recompute drift and counts, then
@@ -60,9 +107,23 @@ def run_one(stage: str, args, settings, *, timings=None):
                     row.get("after") == 0 for row in result["themes"].values()):
                 module.empty_temporal(args.dataset, settings, args.bucket)
             else:
+                if name == "label" and relabel is not None and relabel.enabled:
+                    kwargs["prefetch"] = relabel
                 importlib.import_module(f"unwrapathon.{name}.stage").run_stage(args.dataset, settings, **kwargs)
             result.setdefault("downstream_seconds", {})[name] = perf_counter() - started
         return result
+    finally:
+        if relabel is not None:
+            relabel.close()
+
+
+def run_one(stage: str, args, settings, *, timings=None):
+    # No embed/themes import may precede setup_environment().
+    if stage == "unwrapped":
+        module = importlib.import_module("unwrapathon.report.unwrapped_stage")
+        return module.run_stage(args.dataset, settings, on_fragments=lambda: start_rehearsal(args))
+    if stage == "purity":
+        return run_purity(args, settings)
     if stage == "split":
         from unwrapathon.ingest.split_stage import run_stage
         return run_stage(args.dataset, settings, params_path=args.split_params,
@@ -80,6 +141,8 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"raw_globs": raw, "window_days": window}
     elif stage == "embed":
         kwargs = {"embed_model": args.embed_model}
+        if args.offline:
+            kwargs["offline"] = True
     elif stage == "themes":
         kwargs = {"round0": args.round0}
         if second:
@@ -88,12 +151,15 @@ def run_one(stage: str, args, settings, *, timings=None):
         kwargs = {"bucket": args.bucket}
     elif stage in {"label", "group"}:
         kwargs = {"model": args.label_model, "provider": args.provider, "offline": args.offline}
+        if stage == "label" and getattr(args, "purity_prefetch", None) is not None:
+            kwargs["on_final"] = args.purity_prefetch.on_final
     elif stage == "report":
         kwargs = {"timings": timings}
     return module.run_stage(args.dataset, settings, **kwargs)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
+    """rehearsal(dataset) -> lines, for in-process callers only (the warm build worker)."""
     config.load_env()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset", required=True)
@@ -106,13 +172,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--split-params-sha256")
     parser.add_argument("--window-days", type=float)
     parser.add_argument("--label-model")
-    parser.add_argument("--purity-model", help="Gemini judge model (independent of --provider)")
+    parser.add_argument("--purity-model", help="judge model for the label provider (Gemini or OpenAI)")
+    parser.add_argument("--purity-reask-percent", type=float, default=None,
+                        help="seeded agreement re-ask share (default 0; evaluation runs use 10)")
     parser.add_argument("--theme-purity-rule", choices=("off", "llm_judge"), default="llm_judge")
     parser.add_argument("--embed-model")
     parser.add_argument("--round0", choices=("umap_hdbscan", "labelprop"), default="umap_hdbscan")
     parser.add_argument("--bucket", choices=("day", "week"))
-    parser.add_argument("--provider", choices=("gemini", "anthropic"))
+    parser.add_argument("--provider", choices=("openai", "gemini", "anthropic"))
     args = parser.parse_args(argv)
+    args.rehearsal, args.rehearsal_thread = rehearsal, None
     try:
         selected = stage_range(args.first, args.until, no_split=args.no_split)
     except ValueError as exc:
@@ -123,6 +192,15 @@ def main(argv: list[str] | None = None) -> int:
     from unwrapathon.report.run_artifact import Timings
     directory = processed_dir(args.dataset)
     settings = replace(config.Settings(), theme_purity_rule=args.theme_purity_rule)
+    if args.purity_reask_percent is not None:
+        settings = replace(settings, theme_purity_reask_percent=args.purity_reask_percent)
+    if args.offline and args.provider is None:
+        # Offline replays reuse the provider this dataset was labelled with, so its cached
+        # answers still hit after the default provider changed (PLAN-020 D1).
+        try:
+            args.provider = json.loads((directory / "label_stats.json").read_text(encoding="utf-8"))["provider"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
     two_pass = not args.no_split
     restart = selected[0] in {"ingest", "embed"}
     # A pending manifest also means records.jsonl may already hold split rows.
@@ -175,7 +253,18 @@ def main(argv: list[str] | None = None) -> int:
         timings = dict.fromkeys(Timings.model_fields)
     pass_timings = {}
     split_enabled = True
+    # The label stage right before purity starts each theme's judge calls as its label lands.
+    position = selected.index("purity") if "purity" in selected else 0
+    prefetch_stage = (selected[position - 1] if position and selected[position - 1].removesuffix("2") == "label"
+                      and not args.offline and settings.theme_purity_rule != "off" else None)
     for stage in selected:
+        if stage == prefetch_stage:
+            from unwrapathon.themes.purity import JudgePrefetch
+            try:
+                args.purity_prefetch = JudgePrefetch(args.dataset, settings, args.purity_model,
+                                                     provider=args.provider)
+            except Exception as exc:  # noqa: BLE001 -- the early start is optional; purity sends later.
+                print(f"HINT: purity calls start after labelling ({type(exc).__name__})", flush=True)
         if stage in {"embed2", "themes2"}:
             if "split" not in selected:
                 # Checked before the loop: this slice starts at embed2 or themes2.
@@ -204,6 +293,8 @@ def main(argv: list[str] | None = None) -> int:
         # Report's single build/write cannot include its own completed duration.
         # Save it here only; the next report includes it (or null on the first run).
         print(f"{stage}: {duration:.3f}s", flush=True)
+        if stage == "unwrapped":
+            finish_rehearsal(args)
     return 0
 
 

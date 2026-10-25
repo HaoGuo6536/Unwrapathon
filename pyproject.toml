@@ -20,6 +20,8 @@ dependencies = [
     "pandas",
     "anthropic",
     "google-genai",
+    "openai",
+    "tiktoken",
     "google-play-scraper",
     "kaggle",
     "fastapi",

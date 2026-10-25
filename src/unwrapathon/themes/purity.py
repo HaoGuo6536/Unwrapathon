@@ -5,8 +5,9 @@ import json
 import math
 import random
 from collections import defaultdict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
+from threading import Lock
 
 import numpy as np
 
@@ -37,6 +38,8 @@ logger = get_logger(__name__)
 def parameters(settings):
     if settings.label_concurrency is not None and settings.label_concurrency < 1:
         raise ValueError("label_concurrency must be positive")
+    if settings.theme_purity_concurrency is not None and settings.theme_purity_concurrency < 1:
+        raise ValueError("theme_purity_concurrency must be positive")
     if settings.theme_purity_rule not in {"off", "llm_judge"}:
         raise ValueError("theme_purity_rule must be off or llm_judge")
     for name in ("theme_purity_percent", "theme_purity_reask_percent"):
@@ -52,7 +55,8 @@ def parameters(settings):
             "space": settings.consolidation_space, "min_records": settings.min_records}
 
 
-def select_candidates(themes, emb, block_ids, records, settings):
+def candidate_context(emb, block_ids, records, settings):
+    """The judge-candidate inputs shared by every theme: row index, scoring space and texts."""
     parameters(settings)
     mapping = block_records(records)
     if len(block_ids) != len(emb) or len(set(block_ids)) != len(block_ids) or set(block_ids) != set(mapping):
@@ -61,27 +65,34 @@ def select_candidates(themes, emb, block_ids, records, settings):
     index = {block_ids[i]: n for n, i in enumerate(order)}
     space = consolidation_embeddings(np.asarray(emb)[order], settings.consolidation_space)
     texts = {b.block_id: b.text for r in records for b in r.blocks}
-    output = {}
-    for theme in sorted(themes, key=lambda t: t.theme_id):
-        if (settings.theme_purity_rule == "off" or theme.label is None or theme.verification is None
-                or theme.verification.verdict not in {Verdict.VERIFIED, Verdict.PARTIAL}):
-            output[theme.theme_id] = []
-            continue
-        members = sorted(theme.member_block_ids)
-        rows = space[[index[b] for b in members]]
-        scores = rows @ centroid(rows) if members else []
-        ranked = sorted(zip(scores, members, strict=True))
-        count = math.ceil(len(members) * settings.theme_purity_percent / 100)
-        output[theme.theme_id] = [
-            {"theme_id": theme.theme_id, "block_id": bid, "cosine": float(score),
-             "id": hashlib.sha256(f"{theme.theme_id}\0{bid}".encode()).hexdigest()[:24],
-             "text": texts[bid]}
-            for score, bid in ranked[:count]
-        ]
-    return output
+    return index, space, texts
 
 
-def purify_themes(themes, emb, block_ids, records, settings, judgements=None):
+def theme_candidates(theme, context, settings):
+    index, space, texts = context
+    if (settings.theme_purity_rule == "off" or theme.label is None or theme.verification is None
+            or theme.verification.verdict not in {Verdict.VERIFIED, Verdict.PARTIAL}):
+        return []
+    members = sorted(theme.member_block_ids)
+    rows = space[[index[b] for b in members]]
+    scores = rows @ centroid(rows) if members else []
+    ranked = sorted(zip(scores, members, strict=True))
+    count = math.ceil(len(members) * settings.theme_purity_percent / 100)
+    return [
+        {"theme_id": theme.theme_id, "block_id": bid, "cosine": float(score),
+         "id": hashlib.sha256(f"{theme.theme_id}\0{bid}".encode()).hexdigest()[:24],
+         "text": texts[bid]}
+        for score, bid in ranked[:count]
+    ]
+
+
+def select_candidates(themes, emb, block_ids, records, settings):
+    context = candidate_context(emb, block_ids, records, settings)
+    return {theme.theme_id: theme_candidates(theme, context, settings)
+            for theme in sorted(themes, key=lambda t: t.theme_id)}
+
+
+def purify_themes(themes, emb, block_ids, records, settings, judgements=None, *, context=None):
     """A false removes a block from the theme whose label judged it, and its children.
 
     Each theme is judged against its own frozen label. A parent's false sends the
@@ -93,9 +104,9 @@ def purify_themes(themes, emb, block_ids, records, settings, judgements=None):
     meta = {"removed_blocks": 0, "themes": {}}
     if settings.theme_purity_rule == "off":
         return themes, meta
-    mapping = block_records(records)
-    index = {bid: i for i, bid in enumerate(block_ids)}
-    unit = unit_embeddings(emb)
+    mapping, index, unit = (context if context is not None else
+                            (block_records(records), {bid: i for i, bid in enumerate(block_ids)},
+                             unit_embeddings(emb)))
     rejected = {tid: {bid for bid, belongs in decisions.items() if belongs is False}
                 for tid, decisions in (judgements or {}).items()}
     retained, output = {}, []
@@ -163,17 +174,80 @@ def load_inputs(dataset, settings):
               if labels_path.exists() else {})
     by_record = {r.record_id: r for r in records}
     raw = {r.record_id: r.content_raw for r in records}
-    labelled = []
-    for theme in themes:
-        final = finals.get(theme.theme_id)
-        current = theme.model_copy(deep=True)
-        current.label = final.label if final else None
-        current.verification = (verify(final.label, theme.member_record_ids, raw,
-                                       member_spans=build_member_spans(theme, by_record))
-                                if final and final.label and not final.skipped_small_child
-                                and final.verification.verdict in {Verdict.VERIFIED, Verdict.PARTIAL} else None)
-        labelled.append(current)
+    labelled = [labelled_theme(theme, finals.get(theme.theme_id), by_record, raw) for theme in themes]
     return directory, themes, labelled, emb, ids, records, settings, meta
+
+
+def labelled_theme(theme, final, by_record, raw):
+    """The theme as the judge sees it: its final label, re-verified, or none."""
+    current = theme.model_copy(deep=True)
+    current.label = final.label if final else None
+    current.verification = (verify(final.label, theme.member_record_ids, raw,
+                                   member_spans=build_member_spans(theme, by_record))
+                            if final and final.label and not final.skipped_small_child
+                            and final.verification.verdict in {Verdict.VERIFIED, Verdict.PARTIAL} else None)
+    return current
+
+
+class JudgePrefetch:
+    """Sends a theme's first-pass judge batches as soon as its final label lands.
+
+    The label stage calls on_final per theme; run_stage then consumes these answers
+    by cache key instead of sending again. The requests are built by the same code,
+    and the answers go through the same Judge and content-addressed cache, so
+    purity.json, the themes and the hub's answer count are unchanged; only the start
+    time moves earlier. A key that does not match is simply sent again by the stage.
+    """
+
+    def __init__(self, dataset, settings, model=None, *, provider=None, client=None):
+        from unwrapathon.label.client import resolve_provider
+        from unwrapathon.label.purity_judge import Judge, judge_provider
+        from unwrapathon.label.run import resolve_model
+
+        directory = processed_dir(dataset)
+        self.futures, self.lock, self.executor = {}, Lock(), None
+        # A snapshot means a resumed or stale generation: its requests are not these.
+        self.enabled = settings.theme_purity_rule != "off" and not (directory / "purity_input.json").exists()
+        if not self.enabled:
+            return
+        records = read_jsonl(directory / "records.jsonl", EvidenceRecord)
+        emb = np.load(directory / "block_embeddings.npy", allow_pickle=False)
+        ids = (directory / "block_ids.txt").read_text(encoding="utf-8").splitlines()
+        meta_path = directory / "themes_meta.json"
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+        self.settings = replace(settings, consolidation_space=meta.get("consolidation_space",
+                                                                         settings.consolidation_space))
+        self.provider = judge_provider(resolve_provider(self.settings, provider))
+        self.model = resolve_model(self.settings, self.provider, model)
+        self.context = candidate_context(emb, ids, records, self.settings)
+        self.by_record = {r.record_id: r for r in records}
+        self.raw = {r.record_id: r.content_raw for r in records}
+        self.judge = Judge(self.settings, client=client, provider=self.provider)
+        self.executor = ThreadPoolExecutor(max_workers=self.settings.theme_purity_concurrency or 256)
+
+    def on_final(self, theme, final):
+        if not self.enabled:
+            return
+        from unwrapathon.label.cache import cache_key
+        from unwrapathon.label.purity_judge import batches, request_kwargs
+
+        current = labelled_theme(theme, final, self.by_record, self.raw)
+        rows = theme_candidates(current, self.context, self.settings)
+        for batch in batches(rows, self.settings.theme_purity_batch_size):
+            kwargs = request_kwargs(current, batch, self.settings, self.model, provider=self.provider)
+            with self.lock:
+                key = cache_key(**kwargs)
+                if key not in self.futures:
+                    self.futures[key] = self.executor.submit(self.judge.request, kwargs)
+
+    def take(self, key):
+        with self.lock:
+            return self.futures.pop(key, None)
+
+    def close(self):
+        if self.executor is not None:
+            self.executor.shutdown(wait=True, cancel_futures=True)
+            self.executor = None
 
 
 def spotcheck(rows, themes, path, seed):
@@ -222,11 +296,15 @@ def empty_temporal(dataset, settings, bucket=None):
     })
 
 
-def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, client=None):
+def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, client=None, provider=None,
+              prefetch: JudgePrefetch | None = None, relabel=None):
+    from unwrapathon.label.cache import cache_key
+    from unwrapathon.label.client import resolve_provider
     from unwrapathon.label.purity_judge import (
         Judge,
         agreement,
         batches,
+        judge_provider,
         parse_answer,
         reask_sample,
         request_kwargs,
@@ -239,7 +317,8 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         return {"rule": "off", "status": "off", "removed_blocks": 0}
     directory, original, labelled, emb, ids, records, settings, theme_meta = load_inputs(dataset, settings)
     params = parameters(settings)
-    model = resolve_model(settings, "gemini", model)
+    provider = judge_provider(resolve_provider(settings, provider))
+    model = resolve_model(settings, provider, model)
     pins = {name: file_hash(directory / name) for name in
             ("records.jsonl", "block_embeddings.npy", "block_ids.txt")}
     current_hash = file_hash(directory / "themes.jsonl")
@@ -265,7 +344,7 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
     candidates = select_candidates(labelled, emb, ids, records, settings)
     by_id = {t.theme_id: t for t in labelled}
     meta = {"rule": "llm_judge", "version": 2, "parameters": params, "model": model,
-            "provider": "gemini", "id_policy": "stable_founding_ids", "status": "judging",
+            "provider": provider, "id_policy": "stable_founding_ids", "status": "judging",
             "input_sha256": snapshot["themes_sha256"], "themes": {}, "batches": [], "fallbacks": []}
     for theme_id, rows in candidates.items():
         meta["themes"][theme_id] = {
@@ -273,11 +352,13 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
             "unknown_id_count": 0, "duplicate_id_count": 0, "unparseable_count": 0,
             "judgements": [],
         }
-    # Each worker owns its transport facade, pacing and response/counter state.
+    # One judge shares its SDK client, pacer and counters across a bounded pool (PLAN-020 A).
     batch_count = sum(len(batches(rows, settings.theme_purity_batch_size)) for rows in candidates.values())
-    concurrency = min(settings.label_concurrency or max(1, batch_count), max(1, batch_count))
-    judges = [Judge(settings, offline=offline, client=client) for _ in range(concurrency)]
-    executor = ThreadPoolExecutor(max_workers=len(judges))
+    concurrency = min(settings.theme_purity_concurrency or max(1, batch_count), max(1, batch_count))
+    prefetched = prefetch is not None and prefetch.enabled and not offline
+    # The prefetch's Judge made the early calls, so its counters stay the stage's counters.
+    judge = prefetch.judge if prefetched else Judge(settings, offline=offline, client=client, provider=provider)
+    executor = ThreadPoolExecutor(max_workers=concurrency)
     first, comparisons, rechecks = [], [], []
     quota = False
 
@@ -285,6 +366,8 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         nonlocal quota
         result, key, batch_quota = response
         quota |= batch_quota
+        if batch_quota and relabel is not None:
+            relabel.abort()
         decisions, diagnostic = parse_answer(result, {r["id"] for r in batch})
         meta["batches"].append({"theme_id": theme_id, "reask": reask, "cache_key": key,
                                  "model_served": result.model_served if result else None,
@@ -294,18 +377,40 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
         return decisions, diagnostic
 
     def ask_batches(grouped, reask=False):
+        # The pool keeps `concurrency` requests in flight; results are consumed in
+        # submission order, so purity.json is deterministic. After a quota answer the
+        # judge sends nothing more, and later batches come back unresolved.
         work = [(tid, batch) for tid, rows in grouped.items()
                 for batch in batches(rows, settings.theme_purity_batch_size)]
-        for start in range(0, len(work), len(judges)):
-            chunk = work[start:start + len(judges)]
-            pending = [executor.submit(judge.request, request_kwargs(by_id[tid], batch, settings, model,
-                                                                    reask=reask))
-                       for judge, (tid, batch) in zip(judges, chunk)]
-            for (tid, batch), future in zip(chunk, pending):
-                decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
-                yield tid, batch, decisions, diagnostic
-            if quota:
-                break
+        pending = []
+        for tid, batch in work:
+            kwargs = request_kwargs(by_id[tid], batch, settings, model, reask=reask, provider=provider)
+            early = prefetch.take(cache_key(**kwargs)) if prefetched and not reask else None
+            pending.append(early or executor.submit(judge.request, kwargs))
+        if relabel is not None and not reask:
+            # Release fast themes immediately, even when an earlier-submitted batch is
+            # slow. Keep the canonical processing below for diagnostics and re-asks.
+            remaining = {tid: len(batches(rows, settings.theme_purity_batch_size))
+                         for tid, rows in grouped.items()}
+            decisions_by_theme = defaultdict(dict)
+            for tid, count in remaining.items():
+                if not count:
+                    relabel.complete(tid, {})
+            positions = {future: i for i, future in enumerate(pending)}
+            for future in as_completed(pending):
+                tid, batch = work[positions[future]]
+                result, _, batch_quota = future.result()
+                if batch_quota:
+                    relabel.abort()
+                decisions, _ = parse_answer(result, {row["id"] for row in batch})
+                decisions_by_theme[tid].update({row["block_id"]: decisions[row["id"]]
+                                                for row in batch if row["id"] in decisions})
+                remaining[tid] -= 1
+                if not remaining[tid]:
+                    relabel.complete(tid, decisions_by_theme[tid])
+        for (tid, batch), future in zip(work, pending):
+            decisions, diagnostic = ask(tid, batch, future.result(), reask=reask)
+            yield tid, batch, decisions, diagnostic
 
     try:
         for theme_id, batch, decisions, diagnostic in ask_batches(candidates):
@@ -331,12 +436,12 @@ def run_stage(dataset: str, settings: Settings, model=None, *, offline=False, cl
                                  "first_belongs": r["belongs"], "reask_belongs": decisions.get(r["id"])}
                                 for r in batch)
     finally:
-        executor.shutdown(wait=True)
-        for judge in judges:
-            judge.close()
-    offline_misses = sum(judge.offline_misses for judge in judges)
-    meta.update(api_calls=sum(judge.api_calls for judge in judges), cache_hits=sum(judge.cache_hits for judge in judges),
-                offline_misses=offline_misses,
+        executor.shutdown(wait=True, cancel_futures=True)
+        if prefetch is not None:
+            prefetch.close()  # Before judge.close(): unconsumed early calls still use its client.
+        judge.close()
+    offline_misses = judge.offline_misses
+    meta.update(api_calls=judge.api_calls, cache_hits=judge.cache_hits, offline_misses=offline_misses,
                 agreement=agreement(comparisons), rechecks=rechecks)
     if offline_misses:
         message = f"offline judge cache misses: {offline_misses}; unresolved blocks kept"

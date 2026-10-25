@@ -6,7 +6,7 @@ from pathlib import Path
 
 from unwrapathon.config import Settings, load_env
 from unwrapathon.embed.model import Embedder
-from unwrapathon.label.client import make_sync_client
+from unwrapathon.label.client import make_sync_client, resolve_provider
 from unwrapathon.paths import processed_dir
 from unwrapathon.report.ask import normalise_question
 from unwrapathon.report.ransom import (
@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     settings = Settings()
     embedder = Embedder(run.meta.embedding_model, fallback=None)
     embedder.load()
-    client = make_sync_client(settings.label_provider, settings)
+    client = make_sync_client(resolve_provider(settings), settings)
     failed = 0
     for question in questions:
         entry = rehearse_question(question, run, pool, matrix, embedder, client, settings)

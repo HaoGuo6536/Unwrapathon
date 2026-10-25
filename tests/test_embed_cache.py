@@ -11,7 +11,7 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
-from unwrapathon.config import Settings
+from unwrapathon.config import Settings as PipelineSettings
 from unwrapathon.contracts import EvidenceRecord
 from unwrapathon.embed import stage
 from unwrapathon.embed.cache import EmbeddingCache
@@ -23,6 +23,11 @@ from unwrapathon.log import drain_fallbacks
 from unwrapathon.paths import cache_dir, processed_dir
 
 FIXTURE = Path(__file__).parent / "fixtures" / "raw_sample.jsonl"
+
+
+def Settings(**kwargs):
+    """Historical local encoder/cache contracts; OpenAI defaults have separate tests."""
+    return PipelineSettings(**{"embed_model": "BAAI/bge-small-en-v1.5", **kwargs})
 
 
 class FakeEmbedder:
@@ -47,6 +52,7 @@ class FakeEmbedder:
 
 @pytest.fixture(autouse=True)
 def isolated_data(monkeypatch, tmp_path):
+    monkeypatch.setattr("unwrapathon.embed.model.Settings", Settings)
     monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
     FakeEmbedder.encoded = []
     drain_fallbacks()
@@ -74,7 +80,7 @@ def test_second_run_zero_encodes(fake_stage):
     assert set(second) == {"model_used", "dim", "n_blocks", "n_records", "new_vectors", "cache_hits",
                            "blocks_per_s", "near_duplicates", "knn_edges", "mean_degree",
                            "isolated_blocks", "fallbacks", "encoding_scheme", "embedding_grid",
-                           "embedding_sha256"}
+                           "embedding_sha256", "batch_size"}
 
 
 def test_single_block_record_shares_vector(fake_stage):
@@ -401,7 +407,7 @@ def test_lazy_model_load_and_encode_options(monkeypatch):
     assert embedder.encode(["text"]).dtype == np.float32
     assert loaded == [(Settings().embed_model, "cpu")]
     assert embedder.encode([]).shape == (0, 384) and len(loaded) == 1
-    assert options == [{"batch_size": 1, "normalize_embeddings": True,
+    assert options == [{"batch_size": 12, "normalize_embeddings": True,
                         "convert_to_numpy": True, "show_progress_bar": False}]
     import os
     assert "HF_HUB_OFFLINE" not in os.environ

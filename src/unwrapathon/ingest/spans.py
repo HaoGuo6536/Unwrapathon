@@ -1,31 +1,54 @@
 """Pure, fail-closed mapping from normalised block offsets to original evidence."""
 
 import unicodedata
+from array import array
 from collections.abc import Mapping
+from functools import lru_cache
 
 from unwrapathon.contracts import Block, EvidenceRecord, Theme
 from unwrapathon.ingest.normalise import normalise
 
+_IGNORED = "\u200b\u200c\u200d\u2060\ufeff"
 
-def _positions(text: str) -> list[int]:
+
+def _countable(char: str) -> int:
     # Like temporal/drift_readout.py's block_quote, count decomposed non-space
     # code points so NFC composition (including Hangul) does not shift offsets.
-    return [index for index, char in enumerate(text)
-            for part in unicodedata.normalize("NFD", char)
-            if not part.isspace() and part not in "\u200b\u200c\u200d\u2060\ufeff"]
+    return sum(1 for part in unicodedata.normalize("NFD", char)
+               if not part.isspace() and part not in _IGNORED)
+
+
+def _positions(text: str) -> list[int]:
+    return [index for index, char in enumerate(text) for _ in range(_countable(char))]
+
+
+# Label, purity, group, report and Unwrapped map the same records' blocks tens of
+# thousands of times per build, so the per-record work is computed once (pure on its
+# string arguments, so caching cannot change a result).
+@lru_cache(maxsize=16384)
+def _round_trips(raw: str, content: str) -> bool:
+    return normalise(raw) == content
+
+
+@lru_cache(maxsize=8192)
+def _offset_maps(raw: str, content: str) -> tuple[array, array]:
+    """Raw indices of countable code points, and countable code points before each content offset."""
+    prefix = array("i", [0])
+    for char in content:
+        prefix.append(prefix[-1] + _countable(char))
+    return array("i", _positions(raw)), prefix
 
 
 def _raw_bounds(record: EvidenceRecord, block: Block) -> tuple[int, int] | None:
     start, end = block.char_start, block.char_end
     if (block.record_id != record.record_id or not 0 <= start < end <= len(record.content)
             or record.content[start:end] != block.text
-            or normalise(record.content_raw) != record.content):
+            or not _round_trips(record.content_raw, record.content)):
         return None
     if record.content_raw == record.content:
         return start, end
-    positions = _positions(record.content_raw)
-    left = len(_positions(record.content[:start]))
-    right = len(_positions(record.content[:end]))
+    positions, prefix = _offset_maps(record.content_raw, record.content)
+    left, right = prefix[start], prefix[end]
     if not 0 <= left < right <= len(positions):
         return None
     bounds = positions[left], positions[right - 1] + 1

@@ -225,7 +225,7 @@ def measure_real(directory: Path, output: Path, *, embedder=None,
                                      member_spans=build_member_spans(theme, records))
                               if final and final.label is not None else final.verification if final else None)
     stats = json.loads((directory / "embed_stats.json").read_text(encoding="utf-8"))
-    embedder = embedder if embedder is not None else Embedder(model_name=stats["model_used"], fallback=None)
+    embedder = embedder if embedder is not None else Embedder(model_name=stats["model_used"], fallback=None, batch_size=1)
     if embedder.model_name != stats["model_used"] or embedder.encoding_scheme != ENCODING_SCHEME:
         raise ValueError("Grouping requires the run's embedding model and single_text_v1 encoding")
     before = read_jsonl(directory / "groups.jsonl", ThemeGroup)

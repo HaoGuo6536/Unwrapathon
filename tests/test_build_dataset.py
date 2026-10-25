@@ -47,6 +47,8 @@ def cli(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("build_dataset", ROOT / "scripts/build_dataset.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    # conftest blanks the key; test_live_build_stops_without_openai_key restores the real check.
+    monkeypatch.setattr(module, "require_openai_key", lambda: None)
     monkeypatch.setattr(module.socket.socket, "connect",
                         lambda *a, **kw: pytest.fail("Network is forbidden in build tests"))
     calls = []
@@ -225,6 +227,18 @@ def test_multi_app_cached_and_pulled(cli, capsys):
                         "--raw", str(raw_path("steam", datetime.now(UTC).date(), app="2")), "--no-split"]
     output = capsys.readouterr().out
     assert "1: cached" in output and "2: pulled" in output
+
+
+def test_live_build_stops_without_openai_key(cli, monkeypatch):
+    from unwrapathon.config import require_openai_key
+
+    monkeypatch.setattr(cli, "require_openai_key", require_openai_key)
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    with pytest.raises(SystemExit, match="OPENAI_API_KEY is not set"):
+        cli.main(["--steam", "1", "--no-serve"])
+    assert cli.calls == []  # Stopped before any pull.
+    cache(app="1")
+    assert cli.main(["--steam", "1", "--offline", "--no-serve"]) == 0  # Offline replays need no key.
 
 
 def test_offline_uses_latest_per_app_cache_and_never_pulls(cli, capsys):
@@ -723,3 +737,108 @@ def test_generated_command_with_real_pull_cli(cli, monkeypatch, source, option, 
     item, = read_jsonl(actual, RawItem)
     assert item.external_id == "r1" and item.source_type.value == source
     assert len(calls) == 1
+
+
+def chunked(cli, monkeypatch, themes, topics):
+    """Wrap the fake runner: pulls record their window; the runner reports counts."""
+    from unwrapathon.ingest.cache import write_coverage
+    themes, topics, real = iter(themes), iter(topics), cli.subprocess.run
+
+    def run(command, **kwargs):
+        result = real(command, **kwargs)
+        script = Path(command[1]).name
+        if script == "pull_steam.py":
+            app, days = command[command.index("--app-id") + 1], int(command[command.index("--days") + 1])
+            write_coverage(raw_path("steam", datetime.now(UTC).date(), app=app),
+                           datetime.now(UTC).timestamp() - days * 86400, days)
+        elif "--until" in command and command[command.index("--until") + 1] == "themes":
+            write_json(processed_dir("steam_1") / "themes_meta.json", {"n_themes": next(themes)})
+        else:
+            run_json = json.loads((processed_dir("steam_1") / "run.json").read_text(encoding="utf-8"))
+            run_json["topics"] = [{"topic_id": f"t{i}"} for i in range(next(topics))]
+            write_json(processed_dir("steam_1") / "run.json", run_json)
+        return result
+
+    monkeypatch.setattr(cli.subprocess, "run", run)
+
+
+def stage_of(command):
+    return command[command.index("--until") + 1] if "--until" in command else (
+        command[command.index("--from") + 1] if "--from" in command else "all")
+
+
+def test_chunked_build_extends_before_spending_model_calls(cli, monkeypatch, capsys):
+    chunked(cli, monkeypatch, themes=[2, 7], topics=[6])
+    assert cli.main(["--steam", "1", "--chunk-days", "30", "--no-serve"]) == 0
+    commands = [call[0] for call in cli.calls]
+    pulls = [c for c in commands if Path(c[1]).name == "pull_steam.py"]
+    assert [p[p.index("--days") + 1] for p in pulls] == ["30", "60"]
+    assert "--extend" not in pulls[0] and "--extend" in pulls[1] and pulls[0][-2:] == ["--windows", "4"]
+    # Only the themes check runs on the 30-day chunk; labels start once 60 days give 7 themes.
+    assert [stage_of(c) for c in commands if Path(c[1]).name == "run_pipeline.py"] == [
+        "themes", "themes", "temporal"]
+    output = capsys.readouterr().out
+    assert "HINT: 2 themes from the newest 30 days; adding the next 30 days (now 60 of 90)" in output
+    assert "1: extended to 60 days" in output
+
+
+def test_chunked_build_extends_when_topics_fall_short(cli, monkeypatch, capsys):
+    chunked(cli, monkeypatch, themes=[9], topics=[3, 8])
+    assert cli.main(["--steam", "1", "--chunk-days", "30", "--days", "60", "--no-serve"]) == 0
+    stages = [stage_of(c[0]) for c in cli.calls if Path(c[0][1]).name == "run_pipeline.py"]
+    # The window is then complete, so the last run is a single full pass.
+    assert stages == ["themes", "temporal", "all"]
+    assert "HINT: 3 topics from the newest 30 days" in capsys.readouterr().out
+
+
+def test_chunk_at_least_the_window_is_one_whole_pull(cli):
+    assert cli.main(["--steam", "1", "--days", "14", "--chunk-days", "30", "--no-serve"]) == 0
+    pull, pipeline = [call[0] for call in cli.calls]
+    assert pull[pull.index("--days") + 1] == "14" and "--extend" not in pull and stage_of(pipeline) == "all"
+    assert pull[-2:] == ["--windows", "4"]  # Parallel Steam sub-windows help a whole pull too.
+
+
+def test_in_process_steps_call_script_mains(cli, monkeypatch, capsys):
+    calls = []
+
+    def fake(name):
+        def main(argv, **kwargs):
+            calls.append((name, argv, sorted(kwargs)))
+            if name in {"pull_steam", "pull_reviews"}:
+                path = raw_path("steam", argv[argv.index("--date") + 1], app=argv[argv.index("--app-id") + 1])
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"text": "Stub raw review"}\n', encoding="utf-8")
+            else:
+                fake_report(argv[argv.index("--dataset") + 1])
+            return 0
+        return SimpleNamespace(main=main)
+
+    monkeypatch.setattr(cli, "load_script", fake)
+    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: pytest.fail("in-process builds spawn nothing"))
+    assert cli.main(["--steam", "1", "--in-process", "--rehearse-question", "Q?", "--call-cap", "9",
+                     "--no-serve"]) == 0
+    assert [(name, kwargs) for name, _, kwargs in calls] == [("pull_steam", []), ("run_pipeline", ["rehearsal"])]
+    assert "Records: 12" in capsys.readouterr().out
+
+
+def test_in_process_failure_keeps_exit_code(cli, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "load_script", lambda name: SimpleNamespace(main=lambda argv, **kw: 3))
+    assert cli.main(["--steam", "1", "--in-process", "--no-serve"]) == 3
+    assert "FAILED pull steam app 1: exit 3" in capsys.readouterr().err
+
+
+def test_rehearsal_reserves_two_answers(cli, monkeypatch):
+    args = cli.parse_args(["--steam", "1", "--in-process", "--rehearse-question", "Q?", "--call-cap", "1"])
+    rehearse = cli.make_rehearsal(args, "steam_1")
+    monkeypatch.setattr(cli, "load_script", lambda name: pytest.fail("no room: must not rehearse"))
+    assert rehearse("steam_1") == [cli.REHEARSAL_HINT + " (needs room for up to 2 answers)"]
+    args.call_cap = 5
+    monkeypatch.setattr(cli, "load_script", lambda name: SimpleNamespace(main=lambda argv: 0))
+    assert rehearse("steam_1")[0].startswith("rehearse: ")
+    monkeypatch.setattr(cli, "load_script", lambda name: SimpleNamespace(main=lambda argv: 1))
+    assert rehearse("steam_1") == [cli.REHEARSAL_HINT]
+
+
+def test_rehearse_question_requires_in_process(cli):
+    with pytest.raises(SystemExit):
+        cli.parse_args(["--steam", "1", "--rehearse-question", "Q?"])

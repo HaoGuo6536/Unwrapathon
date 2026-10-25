@@ -1,13 +1,12 @@
 """Pull once from Google Play, or use --csv for an offline reviews export."""
 
 import argparse
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 
 from unwrapathon.config import load_env
+from unwrapathon.ingest import pull_window
 from unwrapathon.ingest.adapters.app_store import GooglePlayAdapter
 from unwrapathon.ingest.adapters.base import load_salt
-from unwrapathon.ingest.cache import write_raw_cache
-from unwrapathon.log import get_logger
 from unwrapathon.paths import raw_path
 
 
@@ -26,6 +25,8 @@ def main(argv=None, client_factory=None) -> int:
     parser.add_argument("--per-app", action="store_true", help="Cache separately by app id")
     parser.add_argument("--lang", default="en")
     parser.add_argument("--country", default="us")
+    parser.add_argument("--extend", action="store_true",
+                        help="Add the older part of --days to today's cache instead of skipping it")
     args = parser.parse_args(argv)
 
     if args.days < 0 or (args.max_items is not None and args.max_items < 0):
@@ -34,23 +35,30 @@ def main(argv=None, client_factory=None) -> int:
         parser.error("--allow-partial only applies to live --app-id pulls")
     if args.csv and args.per_app:
         parser.error("--per-app requires --app-id, not --csv")
+    if args.csv and args.extend:
+        parser.error("--extend only applies to live --app-id pulls")
     load_env()
     now = datetime.now(UTC)
     day = args.date or now.date()
     app = args.app_id if args.per_app else None
     target = raw_path("app_store", day, app=app)
-    if target.exists():
-        get_logger(__name__).info("cache exists, not fetching: %s", target)
+    window = pull_window.plan(target, args.days, now.timestamp(), args.extend, args.max_items)
+    if window is None:
         return 0
+    since, until, max_items = window
     adapter = (client_factory or GooglePlayAdapter)(salt=load_salt(), allow_partial=args.allow_partial)
-    since = (now - timedelta(days=args.days)).timestamp()
     if args.csv:
-        items = adapter.fetch_csv(args.csv, app_id=args.app_id or "", since=since,
-                                  max_items=args.max_items)
+        items = list(adapter.fetch_csv(args.csv, app_id=args.app_id or "", since=since,
+                                       max_items=max_items))
+    elif until < now.timestamp():
+        # Google Play has no date filter: one stream pages newest first past the newer window.
+        items = list(adapter.fetch(args.app_id, since=since, lang=args.lang, country=args.country,
+                                   max_items=max_items, until=until))
     else:
-        items = adapter.fetch(args.app_id, since=since, lang=args.lang,
-                              country=args.country, max_items=args.max_items)
-    write_raw_cache("app_store", items, day, app=app)  # Logs count and oldest/newest timestamps.
+        items = list(adapter.fetch(args.app_id, since=since, lang=args.lang, country=args.country,
+                                   max_items=max_items))
+    # Logs count and oldest/newest timestamps.
+    pull_window.publish("app_store", items, day, app, target, since, args.days, max_items)
     return 0
 
 

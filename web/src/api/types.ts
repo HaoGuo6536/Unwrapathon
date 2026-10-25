@@ -50,6 +50,8 @@ export interface Topic {
   topic_id: string; label: ThemeLabel | null; verification: VerificationResult | null
   theme_ids: string[]; bucket_counts: Record<string, number>; state: TemporalState | null
   trust: TrustBreakdown
+  // PLAN-020 D2: merged by the 10-topic cap, or set aside beyond it ("Other topics").
+  merged_by_cap?: boolean; set_aside?: boolean
   // Future: PLAN-013 change 9; absent on current runs.
   drift?: { delta: number; p: number; shifting: boolean }
 }
@@ -115,6 +117,7 @@ export interface Dataset {
   slug: string; title: string; source_type: SourceType; records: number | null
   topics: number; window: number | null; created_at: string | number | null
   protected: boolean; loaded: boolean; has_unwrapped: boolean
+  pulled_days?: number | null
 }
 export type ReviewSentiment = 'positive' | 'neutral' | 'negative' | 'unrated'
 export interface OverviewReview extends RecordDetail {
@@ -145,12 +148,14 @@ export interface BuildRequest {
   source: 'steam' | 'gplay'; app_id: string; days: number; max_items: number
   language: string; lang: string; country: string; rebuild: boolean; offline: boolean
   rehearse_c8: boolean; title: string | null
+  // PLAN-020 D3: newest chunk first, extended while there are fewer than min_topics topics.
+  chunk_days?: number; min_topics?: number
 }
 export type BuildState = 'queued' | 'running' | 'succeeded' | 'failed' | 'quota_stopped' | 'capped' | 'cancelled' | 'interrupted'
 export interface BuildJob {
   job_id: string; slug: string; request: BuildRequest; state: BuildState; stage: string
   stages_done: string[]; started_at: number; elapsed_s: number; gemini_answers: number; call_cap: number
   raw: { cached_today: boolean; records: number | null }
-  summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number> }
+  summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number>; pulled_days?: number | null }
   error: string | null; hint: string | null; log_tail?: string[]
 }

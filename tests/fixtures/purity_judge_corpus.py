@@ -93,3 +93,26 @@ class FakeJudge:
         text = "bad JSON" if self.mode == "malformed" else json.dumps({"judgements": rows})
         return SimpleNamespace(text=text, model_version="fake-gemini", usage_metadata=None,
                                candidates=[SimpleNamespace(finish_reason="STOP")], prompt_feedback=None)
+
+
+class FakeOpenAIJudge:
+    """The same oracle behind OpenAI's Responses API shape."""
+    def __init__(self):
+        self.responses = self
+        self.calls = []
+
+    def create(self, **kwargs):
+        from unwrapathon.label.client import openai_schema
+        from unwrapathon.label.purity_judge import SCHEMA
+        assert kwargs["text"]["format"]["schema"] == openai_schema(SCHEMA)
+        assert kwargs["text"]["format"]["strict"] is True
+        self.calls.append(kwargs)
+        prompt = json.loads(kwargs["input"])
+        rows = [{"id": r["id"], "belongs": "lyrics" not in r["text"]} for r in prompt["blocks"]]
+        return SimpleNamespace(output_text=json.dumps({"judgements": rows}), model="fake-luna",
+                               status="completed", incomplete_details=None, output=[],
+                               usage=SimpleNamespace(input_tokens=10, output_tokens=5,
+                                                     input_tokens_details=None, output_tokens_details=None))
+
+    def close(self):
+        pass
