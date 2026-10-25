@@ -34,7 +34,7 @@ export function cardTitle(card: UnwrappedCardData, window: UnwrappedData['window
   if (card.card_id === 'C1') return 'Feedback Summary'
   if (card.card_id === 'C2') return 'Top Complaints:'
   if (card.card_id === 'C3') return 'Most Loved Feature:'
-  if (card.card_id === 'C5') return 'Most Dramatic'
+  if (card.card_id === 'C5') return 'Most Helpful'
   if (card.withheld && card.card_id === 'C4') return 'Nothing broke this window'
   if (!card.withheld && card.card_id === 'C4') {
     const start = String(card.numbers.period_start ?? card.parameters.period_start ?? '')

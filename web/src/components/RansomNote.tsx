@@ -17,17 +17,15 @@ export function RansomNote({ answer, showBadge = true, showTopics = true, presen
     (failure) => failure.record_id === item.record_id && failure.quote === item.quote)), [answer.fragments, answer.error, rejected, verification.failures])
   // Each tile already links to its own review, so the deck's C8 card leaves the topic list out.
   const topics = showTopics && !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={evidenceHref(id, answer.theme_ids)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
-  if (empty) return <section className={`ransom-note${presentation === 'box' ? ' ransom-note-box is-empty' : ''}`} aria-label="Ransom answer"><p className="note-question">{answer.question}</p><p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
+  if (empty) return <section className={`ransom-note${presentation === 'box' ? ' ransom-note-box is-empty' : ''}`} aria-label="Ransom answer">{presentation !== 'box' && <p className="note-question">{answer.question}</p>}<p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
   if (presentation === 'box') return <section className={`ransom-note ransom-note-box${rejected ? ' is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
-    <div className="note-intro">
-      <p className="note-question">{answer.question}</p>
+    {(showBadge || answer.window || answer.error || topics) && <div className="note-intro">
       {showBadge && <p className="answer-meta"><VerdictBadge verdict={verification.verdict} /></p>}
       {answer.window && <p className="quiet">Window: {String(answer.window.label ?? 'filtered')}</p>}
       {answer.error && <p className="ransom-fallback">{answer.error}</p>}
       {topics}
-    </div>
+    </div>}
     <ReviewDropBox fragments={fragments} failures={verification.failures} play={play} active={active} />
-    <p className="note-disclaimer">{NOTE_DISCLAIMER}</p>
   </section>
   return <section className={`ransom-note ${rejected ? 'is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
     <p className="note-question">{answer.question}</p>

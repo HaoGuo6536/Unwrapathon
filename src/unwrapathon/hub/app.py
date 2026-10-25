@@ -231,7 +231,8 @@ class Hub:
                 generation = self.generations.get(slug, 0)
             directory = self._directory(slug)
             try:
-                app = create_app(directory / "run.json", client=self.client, settings=self.settings)
+                app = create_app(directory / "run.json", client=self.client, settings=self.settings,
+                                 offline=self.offline)
             except (OSError, ValueError):
                 raise HTTPException(404, "Invalid dataset snapshot") from None
             if app.state.run.dataset != slug:

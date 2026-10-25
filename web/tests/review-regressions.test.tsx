@@ -118,7 +118,8 @@ describe('review regressions: server order and lazy topics', () => {
     const values = [topic(theme('verified')), topic(theme('partial'))]
     fetchMock.mockResolvedValue(json({ meta: run.meta, topics: values }))
     render(<Themes themes={run.themes} meta={run.meta} />)
-    await screen.findByText('Verified downloads')
+    // The name shows twice: the card's heading and the size chart beside it.
+    await screen.findByRole('heading', { name: 'Verified downloads' })
     expect(headings()).toEqual(values.map((value) => value.label!.label))
   })
   it('retains child order from theme detail', async () => {
@@ -130,11 +131,14 @@ describe('review regressions: server order and lazy topics', () => {
     expect(headings()).toEqual(['Rejected downloads', 'Verified downloads', 'Partial downloads'])
   })
   it('does not fetch missing topic members until opened, and keeps them after closing', async () => {
-    const value = { ...topic(theme('verified')), theme_ids: ['partial'] }
+    // Two members, since a one-theme topic has no member disclosure.
+    const value = { ...topic(theme('verified')), theme_ids: ['partial', 'verified'] }
     // Remove topic quotes to isolate member-related I/O.
     value.label!.citations = []
-    fetchMock.mockImplementation(async (url) => String(url) === '/api/themes/partial'
-      ? json({ ...theme('partial'), children: [] }) : json({}, 404))
+    fetchMock.mockImplementation(async (url) => {
+      const id = /^\/api\/themes\/(partial|verified)$/.exec(String(url))?.[1]
+      return id ? json({ ...theme(id), children: [] }) : json({}, 404)
+    })
     const { container } = render(<TopicCard topic={value} themes={[]} meta={run.meta} />)
     expect(container.querySelector('.topic-members')).toBeNull()
     expect(fetchMock).not.toHaveBeenCalled()

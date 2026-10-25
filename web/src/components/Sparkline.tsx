@@ -7,8 +7,11 @@ import { canAnimate, useInView } from '../motion'
 // the smoothed share (EMA), on the same y axis; the last `recent` bars are the ones the card's
 // headline averages. The accessible title carries the scale; the date labels are HTML so they
 // stay legible when the SVG stretches. On first view the bars grow and the line draws in.
-export function Sparkline({ values, bars, label, format = String, dates, recent = 0 }: {
+// `series` names the bars and line in the accessible title; it defaults to the share wording.
+const SHARE_SERIES = { bars: 'the daily share', line: 'the smoothed share (EMA)', latestBar: 'latest share', latestLine: 'latest smoothed share' }
+export function Sparkline({ values, bars, label, format = String, dates, recent = 0, series = SHARE_SERIES }: {
   values: number[]; bars?: number[]; label?: string; format?: (value: number) => string; dates?: [string, string]; recent?: number
+  series?: typeof SHARE_SERIES
 }) {
   const title = useId()
   const plot = useRef<SVGSVGElement>(null)
@@ -27,7 +30,7 @@ export function Sparkline({ values, bars, label, format = String, dates, recent 
   const width = bars ? Math.max(1, Math.min(8, 232 / Math.max(1, bars.length - 1) * 0.6)) : 0
   const scale = `zero-based y axis from 0 to ${format(max)}`
   const text = bars
-    ? `${label ?? 'Daily share'} over ${bars.length} buckets: bars are the daily share, the line is the smoothed share (EMA); latest share = ${format(finiteBars.at(-1) ?? NaN)}; latest smoothed share = ${format(finite.at(-1) ?? NaN)}; ${scale}`
+    ? `${label ?? 'Daily share'} over ${bars.length} buckets: bars are ${series.bars}, the line is ${series.line}; ${series.latestBar} = ${format(finiteBars.at(-1) ?? NaN)}; ${series.latestLine} = ${format(finite.at(-1) ?? NaN)}; ${scale}`
     : label ? `${label} over ${values.length} buckets; latest count = ${finite.at(-1)}; ${scale}, scaled to this topic's maximum`
       : `Smoothed share over ${values.length} buckets; the line is the smoothed share (EMA); latest s = ${finite.at(-1)?.toFixed(4)}; zero-based y axis, scaled to this theme's maximum`
   const motion = animate ? drawn ? ' is-drawn' : ' will-draw' : ''

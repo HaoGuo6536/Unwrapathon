@@ -2,14 +2,14 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { dayMs, formatDay as format, rangeText, shiftDay, spanDays, toDay } from '../dates'
 
 // One button that opens a month calendar: the first click picks the start day, the second the
-// end day. Days are UTC calendar days (see dates.ts). Days after `max` and ranges longer than
-// `maxDays` are off.
+// end day. Days are UTC calendar days (see dates.ts). Days after `max`, and ranges longer than
+// `maxDays` when one is given, are off.
 const DAY = 86400000
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']
 const PRESETS = [7, 30, 90, 365]
 
-export function DateRangePicker({ id, start, end, max, maxDays, disabled, onChange }: {
-  id?: string; start: string; end: string; max: string; maxDays: number; disabled?: boolean; onChange: (start: string, end: string) => void
+export function DateRangePicker({ id, start, end, max, maxDays = Infinity, disabled, onChange }: {
+  id?: string; start: string; end: string; max: string; maxDays?: number; disabled?: boolean; onChange: (start: string, end: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(end.slice(0, 7))

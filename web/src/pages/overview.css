@@ -12,6 +12,8 @@
 .ov-product { display: grid; grid-template-columns: clamp(105px, 30%, 168px) minmax(0, 1fr); gap: 22px; padding: 16px; }
 .ov-product-art { background: var(--navy-deep); align-self: start; aspect-ratio: 2 / 3; min-height: 0; }
 .ov-product-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ov-product-art.ov-product-icon { aspect-ratio: 1; }
+.ov-product-icon img { object-fit: contain; }
 .ov-art-fallback { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 16px; height: 100%; padding: 16px; text-align: center; color: var(--fg-3); font-family: var(--font-ui); font-size: .8125rem; }
 .ov-art-fallback .icon { color: var(--signal); }
 .ov-product-copy { padding: 7px 0 4px; min-width: 0; align-self: center; }
@@ -24,7 +26,7 @@
 .ov-product-links a { display: inline-flex; gap: 2px; align-items: center; min-height: 36px; color: var(--signal); font-family: var(--font-ui); font-size: .8125rem; text-decoration: none; }
 .ov-product-links a:hover { text-decoration: underline; }
 .ov-keyword-list { margin: 0; padding: 0; list-style: none; }
-.ov-keyword { display: grid; grid-template-columns: minmax(76px, 1fr) minmax(0, 2.2fr) 40px; gap: 12px; width: 100%; min-height: 28px; padding: 3px 0; border: 0; background: transparent; font-size: .875rem; font-weight: 450; text-align: left; letter-spacing: 0; }
+.ov-keyword { display: grid; grid-template-columns: minmax(76px, 1fr) minmax(0, 2.2fr) 48px; gap: 12px; width: 100%; min-height: 28px; padding: 3px 0; border: 0; background: transparent; font-size: .875rem; font-weight: 450; text-align: left; letter-spacing: 0; }
 .ov-keyword-name { overflow: hidden; text-overflow: ellipsis; }
 .ov-keyword-percent { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .ov-keywords .ov-chart-footnote { margin-top: 8px; }
@@ -119,7 +121,7 @@
   .ov-product-links { margin-top: 0; }
   .ov-keywords, .ov-activity, .ov-sentiment, .ov-filters { display: flex; flex-direction: column; }
   .ov-keyword-list { display: grid; flex: 1; align-content: space-evenly; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
-  .ov-keyword { grid-template-columns: minmax(68px, 1fr) minmax(0, 1.5fr) 32px; gap: 8px; min-height: clamp(24px, calc(6dvh - 24px), 40px); padding-block: 2px; font-size: clamp(.875rem, 1.6dvh, 1rem); }
+  .ov-keyword { grid-template-columns: minmax(68px, 1fr) minmax(0, 1.5fr) 44px; gap: 8px; min-height: clamp(24px, calc(6dvh - 24px), 40px); padding-block: 2px; font-size: clamp(.875rem, 1.6dvh, 1rem); }
   .ov-keywords .ov-chart-footnote { margin-top: 6px; }
   .ov-sentiment-bar { flex: none; height: clamp(14px, 1.7dvh, 20px); margin-top: var(--ov-gap); }
   .ov-sentiment-metrics { flex: 1; align-items: center; margin-top: var(--ov-gap); }
@@ -164,7 +166,7 @@
   .ov-product-meta span + span { border: 0; padding: 0; }
   .ov-product-window { margin-top: 10px; }
   .ov-product-links { gap: 0 12px; }
-  .ov-keyword { grid-template-columns: 80px minmax(0, 1fr) 36px; gap: 8px; }
+  .ov-keyword { grid-template-columns: 80px minmax(0, 1fr) 44px; gap: 8px; }
   .ov-filter-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .ov-review { grid-template-columns: minmax(0, 1fr); }
   .ov-review-mark { display: none; }

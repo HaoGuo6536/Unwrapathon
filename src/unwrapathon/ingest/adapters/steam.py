@@ -17,7 +17,6 @@ _URL = "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/"
 _FILTER_RECENT = 1  # newest first by timestamp_created
 _PURCHASE_ALL = 1  # the default (0) keeps only reviews of Steam purchases
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
-_MATCHING_DRIFT = 0.01  # shortfall against total_matching tolerated as mid-pull deletions
 # Steam renders BBCode in reviews. Keep the text a reader sees on the page, with block tags
 # as line breaks, so quotes cited from it still match what a click-through shows.
 _INLINE_TAG = re.compile(r"\[/?(?:b|i|u|strike|spoiler|noparse|url(?:=[^\]]*)?)\]", re.IGNORECASE)
@@ -37,7 +36,7 @@ class SteamAdapter:
 
     def __init__(self, salt: bytes, client: httpx.Client, sleep_s: float = 1.0,
                  sleep_fn: Callable[[float], None] = time.sleep, allow_partial: bool = False,
-                 profile_links: bool = False):
+                 profile_links: bool = True):
         if sleep_s < 0:
             raise ValueError("sleep_s must be non-negative")
         self.salt = salt
@@ -105,20 +104,25 @@ class SteamAdapter:
 
     def fetch(self, app_id: int, since: float, until: float | None = None,
               language: str = "english", max_items: int | None = None,
-              on_total: Callable[[int], None] | None = None) -> Iterator[RawItem]:
+              on_total: Callable[[int], int | None] | None = None) -> Iterator[RawItem]:
         """on_total gets the window's total_matching once the first page arrives."""
         if max_items is not None and max_items < 0:
             raise ValueError("max_items must be non-negative")
         if max_items == 0:
             return
-        # A fixed window end keeps total_matching stable while new reviews arrive mid-pull.
+        # Freeze the window; Steam's count can still include reviews it does not return.
         end = int(time.time() if until is None else until)
         params = self._params(app_id, since, end, language)
         logger = get_logger(__name__)
         cursor = "*"
         seen: set[str] = set()
+        visited: set[str] = set()
+        items: list[RawItem] = []
+        first_seen: set[str] | None = None
+        first_expected: int | None = None
         emitted = pages = 0
         expected = None
+        totals: set[int] = set()
         while True:
             page, failure = self._page(dict(params, cursor=cursor), app_id)
             if page is None:
@@ -126,13 +130,19 @@ class SteamAdapter:
                           f"({len(seen)} reviews)")
                 if self.allow_partial:
                     log_fallback(logger, "Steam partial pull", detail)
+                    yield from items
                     return
                 raise RuntimeError(detail)
             pages += 1
             if expected is None:
                 expected = int(page.get("total_matching") or 0)
                 if on_total is not None:
-                    on_total(expected)
+                    quota = on_total(expected)
+                    if quota is not None:
+                        max_items = quota if max_items is None else min(max_items, quota)
+                        if max_items <= 0:
+                            return
+            totals.add(int(page.get("total_matching") or 0))
             reviews = page.get("reviews") or []
             for review in reviews:
                 review_id = str(review["recommendationid"])
@@ -141,28 +151,62 @@ class SteamAdapter:
                 seen.add(review_id)
                 timestamp = float(review["timestamp_created"])
                 if timestamp < since:
+                    yield from items
                     return  # newest first: everything after this is older too
                 if timestamp > end:
                     continue
                 text = strip_markup(review.get("review") or "")
                 if not text.strip():
                     continue
-                yield self._item(review, app_id, timestamp, text)
+                items.append(self._item(review, app_id, timestamp, text))
                 emitted += 1
                 if max_items is not None and emitted >= max_items:
+                    logger.info("Steam fetch window %d:%d: %d reviews; %d pages",
+                                int(since), end, emitted, pages)
+                    yield from items
                     return
+            if pages == 1 or pages % 10 == 0 or not reviews:
+                logger.info("Steam fetch window %d:%d: %d reviews; %d pages",
+                            int(since), end, emitted, pages)
             next_cursor = page.get("cursor")
+            visited.add(cursor)
             # The Recent filter ends with an empty page that echoes the cursor back.
-            if not reviews or not next_cursor or next_cursor == cursor:
+            ended = not reviews or not next_cursor or next_cursor in visited
+            if not ended:
+                cursor = next_cursor
+                self.sleep_fn(self.sleep_s)
+                continue
+            if len(seen) >= expected:
                 break
-            cursor = next_cursor
-            self.sleep_fn(self.sleep_s)
-        if len(seen) < expected:
             detail = (f"Steam pull for app {app_id} ended at {len(seen)} of {expected} "
                       f"matching reviews after {pages} pages")
-            # total_matching is counted once at the start, so reviews deleted or hidden during a
-            # long pull leave a small gap; only a larger one means the cursor ended early.
-            if self.allow_partial or expected - len(seen) <= expected * _MATCHING_DRIFT:
+            # Do not equate the advertised count with deliverable reviews. Only tolerate
+            # <=0.5% missing after two identical, naturally exhausted enumerations with
+            # a stable total on every page. A stalled cursor is never a natural end.
+            small_gap = expected > 0 and 0 < expected - len(seen) <= expected // 200
+            natural_end = not reviews and next_cursor == cursor
+            if small_gap and natural_end and totals == {expected}:
+                if first_seen is None:
+                    logger.warning("%s; checking the same window again", detail)
+                    first_seen, first_expected = seen, expected
+                    cursor, seen, visited, items = "*", set(), set(), []
+                    emitted = 0
+                    expected = None
+                    totals = set()
+                    self.sleep_fn(self.sleep_s)
+                    continue
+                if seen == first_seen and expected == first_expected:
+                    log_fallback(logger, "Steam count discrepancy", detail +
+                                 "; same IDs and total on two complete traversals")
+                    quality = {"status": "count_discrepancy", "reported": expected,
+                               "retrieved": len(seen), "missing": expected - len(seen),
+                               "since": int(since), "until": end, "verified_passes": 2}
+                    for item in items:
+                        item.metadata["pull_quality"] = quality.copy()
+                    break
+            if self.allow_partial:
                 log_fallback(logger, "Steam partial pull", detail)
+                yield from items
                 return
             raise RuntimeError(detail)
+        yield from items

@@ -54,6 +54,8 @@ export interface Topic {
   merged_by_cap?: boolean; set_aside?: boolean
   // Future: PLAN-013 change 9; absent on current runs.
   drift?: { delta: number; p: number; shifting: boolean }
+  // The topic's reviews by per-review polarity (stars or a Steam recommendation); absent on older servers.
+  sentiment?: Record<ReviewSentiment, number>
 }
 export interface RunRecord { source_type: SourceType; source_uri: string; content_raw: string; timestamp_source: number }
 // sentiment: the Overview's per-review polarity (stars or a Steam recommendation).
@@ -160,7 +162,7 @@ export type BuildState = 'queued' | 'running' | 'succeeded' | 'failed' | 'quota_
 export interface BuildJob {
   job_id: string; slug: string; request: BuildRequest; state: BuildState; stage: string
   stages_done: string[]; started_at: number; elapsed_s: number; gemini_answers: number; call_cap: number
-  raw: { cached_today: boolean; records: number | null }
-  summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number>; pulled_days?: number | null }
+  raw: { cached_today: boolean; records: number | null; fetched_reviews?: number; fetched_pages?: number }
+  summary: { records: number | null; themes: number | null; topics: number | null; verdicts: Record<string, number>; pulled_days?: number | null; selected_reviews?: number | null; source_exhausted?: boolean }
   error: string | null; hint: string | null; log_tail?: string[]
 }

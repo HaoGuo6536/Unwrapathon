@@ -28,13 +28,15 @@ function ProductSummary({ data, dataset }: { data: OverviewData; dataset?: Datas
   const [artUnavailable, setArtUnavailable] = useState(false)
   const title = dataset?.title || data.product.title || data.dataset
   const steamId = /^steam_(\d+)$/.exec(data.dataset)?.[1]
+  const appIcon = data.product.source_type === 'app_store'
+  const artwork = steamId ? `https://cdn.akamai.steamstatic.com/steam/apps/${steamId}/library_600x900.jpg`
+    : appIcon ? `/api${dataset ? `/d/${encodeURIComponent(dataset.slug)}` : ''}/product-icon` : null
   const source = steamId ? `https://store.steampowered.com/app/${steamId}/` : safeSource(data.product.source_uri)
   return <section className="ov-panel ov-product" aria-labelledby="ov-product-title">
-    <div className="ov-product-art">
-      {steamId && !artUnavailable ? <img
-        // Steam's public library artwork; unavailable/offline covers use the local fallback.
-        src={`https://cdn.akamai.steamstatic.com/steam/apps/${steamId}/library_600x900.jpg`}
-        alt={`${title} cover artwork`} width="600" height="900" onError={() => setArtUnavailable(true)} />
+    <div className={`ov-product-art${appIcon ? ' ov-product-icon' : ''}`}>
+      {artwork && !artUnavailable ? <img
+        src={artwork}
+        alt={`${title} ${appIcon ? 'app icon' : 'cover artwork'}`} width="600" height={appIcon ? 600 : 900} onError={() => setArtUnavailable(true)} />
         : <div className="ov-art-fallback"><Icon name="quote" size={48} /><span>Artwork unavailable</span></div>}
     </div>
     <div className="ov-product-copy">
@@ -49,14 +51,16 @@ function ProductSummary({ data, dataset }: { data: OverviewData; dataset?: Datas
 }
 
 function Keywords({ data, active, onSelect }: { data: OverviewData; active: string; onSelect: (word: string) => void }) {
+  const most = Math.max(0, ...data.keywords.map(({ count }) => count))
   return <section className="ov-panel ov-keywords" aria-labelledby="ov-keywords-title">
     <div className="ov-panel-heading"><h2 id="ov-keywords-title">Top keywords</h2><span className="ov-muted">{number(data.total_reviews)} reviews</span></div>
+    {/* Bars show each word's review count, scaled to the most-mentioned word. */}
     {data.keywords.length ? <ul className="ov-keyword-list">{data.keywords.map(({ keyword, count }) => {
-      const percent = data.total_reviews ? count / data.total_reviews * 100 : 0
+      const width = most ? count / most * 100 : 0
       return <li key={keyword}><button type="button" className="ov-keyword" aria-pressed={active === keyword} onClick={() => onSelect(active === keyword ? '' : keyword)}
-        aria-label={`${keyword}: ${number(count)} reviews, ${percent.toFixed(1)} percent`}>
-        <span className="ov-keyword-name">{keyword}</span><span className="ov-keyword-track" aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
-        <span className="ov-keyword-percent" aria-hidden="true">{percent.toFixed(0)}%</span>
+        aria-label={`${keyword}: ${number(count)} reviews`}>
+        <span className="ov-keyword-name">{keyword}</span><span className="ov-keyword-track" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>
+        <span className="ov-keyword-percent" aria-hidden="true">{number(count)}</span>
       </button></li>
     })}</ul> : <p className="ov-empty">No recurring keywords in this dataset yet.</p>}
     <p className="ov-chart-footnote">Select a word to filter reviews. Words can overlap.</p>
@@ -78,7 +82,7 @@ function ReviewEntry({ review }: { review: OverviewReview }) {
       <p className={`ov-review-text${long && !expanded ? ' is-truncated' : ''}`}>{review.content_raw}</p>
       <div className="ov-review-actions">
         {long && <button className="btn-link" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show less' : 'Read full review'}</button>}
-        {source && <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a>}
+        {source ? <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a> : <span>Source link unavailable</span>}
         {review.helpful_votes != null && <span>{number(review.helpful_votes)} found helpful</span>}
       </div>
     </div>

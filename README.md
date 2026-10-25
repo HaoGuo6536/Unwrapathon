@@ -105,6 +105,14 @@ Progress shows stages, elapsed time, answers, logs and Cancel. Cap, quota, cance
 interruption hints explain how to Resume: it resubmits the same request with rebuild enabled,
 reusing answers already cached. Same-day rebuilds reuse the first pull's window and limit.
 Open the result when it finishes; switching datasets reloads the page to discard old answers.
+Steam pulls save a direct link to each review by default, including the author's public
+Steam ID in the URL. Pass `--no-profile-links` to `scripts/pull_steam.py` to opt out.
+For older datasets whose Source links open the game's general review list, run
+`.venv/Scripts/python scripts/repair_steam_links.py --all` (or `--dataset <name>`).
+This retrieves links by exact review ID into local `steam_review_links.json` sidecars
+and a shared link cache for datasets built from older raw caches;
+review text, evidence files and analysis stay unchanged. Restart the hub to load them.
+Reviews no longer available on Steam show "Source link unavailable".
 Protected datasets cannot be rebuilt: the Spotify datasets (`spotify_90d`, `spotify_6w`), the
 shared `gplay_apps` and `steam_games` datasets, and the Hades, Monster Hunter Wilds and
 YouTube evaluation datasets. Streamlit (`--ui streamlit`) has a picker and

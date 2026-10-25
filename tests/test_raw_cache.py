@@ -455,7 +455,8 @@ def test_window_plan_extends_only_the_older_part(tmp_path, monkeypatch):
     assert pull_window.plan(target, 30, now, False, None) == (70 * 86400, now, None)
     write_raw_cache("steam", [windowed_item(1, 95 * 86400)], "2026-10-24", app="1")
     assert pull_window.plan(target, 60, now, False, None) is None  # Cached, no --extend.
-    assert pull_window.plan(target, 60, now, True, None) is None  # No window record: whole pull.
+    # Unknown coverage cannot establish that the requested window is already cached.
+    assert pull_window.plan(target, 60, now, True, None) == (40 * 86400, now, None)
     write_coverage(target, 70 * 86400, 30)
     assert pull_window.plan(target, 60, now, True, 10) == (40 * 86400, 70 * 86400, 9)
     assert pull_window.plan(target, 30, now, True, None) is None  # Already covered.
