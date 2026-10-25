@@ -5,13 +5,13 @@ primary_target: "web/src"
 related_targets: []
 ---
 
-# Surface brief: Unwrapathon web UI
+# Surface brief: Unspooled web UI
 
 Scope: the whole React UI in web/src (Unwrapped deck, Topics, Emerging, detail views, Ask box, Build).
 Mode: Experience for the Unwrapped deck; Operate for Topics, Emerging, detail and Build, in the same world.
 Audience and job: hackathon judges watching an owner-driven 3-minute demo on a laptop or projector; they read a claim and click a quote through to its source review.
 Constraints: S8 badge rules and the ransom disclaimer stay; no autoplay; reduced motion honoured; no blur anywhere; secondary detail is removed, not hidden.
-Memorable moment: each Unwrapped card performs its own number before the quotes land, and the 3D Unwrapathon mark flies along the scroll dividers.
+Memorable moment: each Unwrapped card performs its own number before the quotes land, and the ball of yarn unspools along the progress line as the deck turns.
 
 ## Direction contract
 

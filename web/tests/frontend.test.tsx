@@ -55,9 +55,16 @@ describe('S8 fixture states', () => {
     expect(sources[0].getAttribute('href')).toBe(run.records[theme('verified').label!.citations[0].record_id].source_uri)
     expect(sources[0].getAttribute('target')).toBe('_blank')
     expect(sources[0].getAttribute('rel')).toBe('noopener noreferrer')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Show record' })[0])
+    // The full review starts collapsed under each quote and opens on request.
+    expect(screen.getAllByRole('button', { name: 'Show record' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: 'Show record' })[0].getAttribute('aria-expanded')).toBe('false')
+    expect(container.querySelectorAll('.record-panel')).toHaveLength(0)
     expect(screen.queryByText(/^Record:/)).toBeNull()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Show record' })[0])
+    expect(container.querySelectorAll('.record-panel')).toHaveLength(1)
     expect(document.querySelector('.raw-text')?.textContent).toBe(theme('verified').label!.citations[0].quote)
+    fireEvent.click(screen.getByRole('button', { name: 'Hide record' }))
+    expect(container.querySelectorAll('.record-panel')).toHaveLength(0)
   })
   it('PARTIAL is stamped Partial, lists the passed quote unmarked, then every failure', () => {
     const { container } = render(<InsightCard insight={theme('partial')} meta={run.meta} />)
