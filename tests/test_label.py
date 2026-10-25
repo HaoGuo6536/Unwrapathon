@@ -853,3 +853,16 @@ def test_without_openai_key_the_gemini_path_is_used(dataset):
     from unwrapathon.label.client import resolve_provider
     assert resolve_provider(Settings()) == "gemini"  # conftest sets OPENAI_API_KEY to ""
     assert run(Fake(gemini(payload(dataset[0]))))[0].model_requested == "gemini-3.8-flash"
+
+
+def test_on_final_sees_each_final_label_and_cannot_break_labelling(dataset, caplog):
+    seen = []
+    attempts = run(Fake(gemini(payload(dataset[0]))), on_final=lambda theme, final: seen.append((theme, final)))
+    assert [(theme.theme_id, final) for theme, final in seen] == [("parent", attempts[-1])]
+
+    def broken(theme, final):
+        raise RuntimeError("prefetch failed")
+
+    again = run(Fake(gemini(payload(dataset[0]))), on_final=broken)
+    assert [a.label for a in again] == [a.label for a in attempts]
+    assert "purity sends it later" in caplog.text

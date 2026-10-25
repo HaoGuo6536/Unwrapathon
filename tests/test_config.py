@@ -32,7 +32,7 @@ def test_settings_match_spec() -> None:
         "max_rounds": 5, "churn_stop": 0.01, "min_records": 10,
         "theme_purity_rule": "llm_judge", "theme_purity_percent": 25.0,
         "theme_purity_batch_size": 40, "theme_purity_reask_percent": 0.0,
-        "theme_purity_seed": 42, "theme_purity_min_interval": 0.0,
+        "theme_purity_seed": 42, "theme_purity_min_interval": 0.0, "theme_purity_concurrency": 64,
         "bucket_days": {"reddit": 1, "youtube": 1, "app_store": 1, "twitter_support": 1,
                         "steam": 1},
         "gate_bias_init": 2.0, "ema_alpha": 0.12, "emerging_threshold": 1.0,

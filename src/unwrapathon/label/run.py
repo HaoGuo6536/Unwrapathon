@@ -49,8 +49,9 @@ def resolve_model(settings: Settings, provider: str, model: str | None) -> str:
 async def label_themes(
     dataset: str, settings: Settings, model: str | None = None, *,
     provider: str | None = None, limit: int | None = None, offline: bool = False,
-    no_label_cache: bool = False, client=None,
+    no_label_cache: bool = False, client=None, on_final=None, inputs=None,
 ) -> list[LabelAttempt]:
+    """Label a snapshot; optional inputs release purified themes individually, without file writes."""
     provider = resolve_provider(settings, provider)
     model = resolve_model(settings, provider, model)
     if limit is not None and limit < 0:
@@ -58,11 +59,13 @@ async def label_themes(
     if settings.label_concurrency is not None and settings.label_concurrency < 1:
         raise ValueError("label_concurrency must be positive")
     root = processed_dir(dataset)
-    themes = read_jsonl(root / "themes.jsonl", Theme)
-    records = {record.record_id: record for record in read_jsonl(root / "records.jsonl", EvidenceRecord)}
+    themes = inputs.themes if inputs is not None else read_jsonl(root / "themes.jsonl", Theme)
+    records = (inputs.records if inputs is not None else
+               {record.record_id: record for record in read_jsonl(root / "records.jsonl", EvidenceRecord)})
     raw_texts = {record_id: record.content_raw for record_id, record in records.items()}
-    block_emb = np.load(root / "block_embeddings.npy", allow_pickle=False)
-    block_ids = (root / "block_ids.txt").read_text(encoding="utf-8").splitlines()
+    block_emb = inputs.embeddings if inputs is not None else np.load(root / "block_embeddings.npy", allow_pickle=False)
+    block_ids = (inputs.block_ids if inputs is not None else
+                 (root / "block_ids.txt").read_text(encoding="utf-8").splitlines())
     if (block_emb.ndim != 2 or len(block_ids) != len(block_emb)
             or len(set(block_ids)) != len(block_ids) or not np.isfinite(block_emb).all()):
         raise ValueError("block embeddings and IDs must be finite, unique and row-aligned")
@@ -70,7 +73,8 @@ async def label_themes(
     if len({theme.theme_id for theme in themes}) != len(themes):
         raise ValueError("theme IDs must be unique")
     temporal_path = root / "temporal.json"
-    temporal = json.loads(temporal_path.read_text(encoding="utf-8")) if temporal_path.exists() else {}
+    temporal = (json.loads(temporal_path.read_text(encoding="utf-8"))
+                if inputs is None and temporal_path.exists() else {})
 
     def size(theme):
         return sum(is_countable(records[rid]) for rid in set(theme.member_record_ids) if rid in records)
@@ -86,6 +90,7 @@ async def label_themes(
                       key=lambda theme: theme.theme_id)
     semaphore = asyncio.Semaphore(settings.label_concurrency or max(1, len(parents) + len(children)))
     finals: dict[str, ThemeLabel | None] = {}
+    resolved = {}
     owned_client = False
 
     async def request(prompt):
@@ -112,6 +117,13 @@ async def label_themes(
         return result, False
 
     async def one_theme(theme):
+        if inputs is not None:
+            theme, counts = await asyncio.wrap_future(inputs.ready[theme.theme_id])
+            if theme is None:
+                return []
+            resolved[theme.theme_id] = theme
+        else:
+            counts = temporal.get("themes", {}).get(theme.theme_id, {}).get("bucket_counts")
         async with semaphore:
             parent_label = finals.get(theme.parent_theme_id)
             if theme.parent_theme_id is not None and size(theme) < 3:
@@ -125,7 +137,6 @@ async def label_themes(
                                     "inherited parent label is not verified for this child.",
                     ),
                 )]
-            counts = temporal.get("themes", {}).get(theme.theme_id, {}).get("bucket_counts")
             original = build_theme_prompt(theme, records, block_emb, block_index, parent_label, counts)
             prompt = original
             attempts = []
@@ -165,6 +176,12 @@ async def label_themes(
                           + "\n" + verification.explanation
                           + "\n" + correction)
             finals[theme.theme_id] = attempts[-1].label
+            if on_final is not None:
+                try:
+                    on_final(theme, attempts[-1])
+                except Exception as exc:  # noqa: BLE001 -- an early start is optional; labels are not.
+                    logger.warning("on_final for theme %s failed (%s); purity sends it later",
+                                   theme.theme_id, type(exc).__name__)
             return attempts
 
     by_parent = {}
@@ -174,6 +191,8 @@ async def label_themes(
     async def family(parent):
         # A child waits for its own parent's label only, not for every parent (PLAN-020 A).
         first = await one_theme(parent)
+        if not first:
+            return first, [[] for _ in by_parent.get(parent.theme_id, [])]
         return first, await asyncio.gather(*(one_theme(child) for child in by_parent.get(parent.theme_id, [])))
 
     output = []
@@ -181,7 +200,11 @@ async def label_themes(
         families = await asyncio.gather(*(family(parent) for parent in parents))
         done = {child.theme_id: attempts for parent, (_, kids) in zip(parents, families, strict=True)
                 for child, attempts in zip(by_parent.get(parent.theme_id, []), kids, strict=True)}
-        for attempts, _ in families:
+        # Purity can change relative sizes. Persist the ordinary final-membership order,
+        # independently of readiness, completion order and the original root sizes.
+        ordered = sorted(zip(parents, families, strict=True),
+                         key=lambda item: (-size(resolved.get(item[0].theme_id, item[0])), item[0].theme_id))
+        for _, (attempts, _) in ordered:
             output.extend(attempts)
         for child in children:  # Same output order as before: parents, then children.
             output.extend(done[child.theme_id])

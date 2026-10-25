@@ -424,7 +424,7 @@ def test_runner_passes_options_and_reuses_window(dataset, monkeypatch):
                         "--label-model", "label-x", "--round0", "labelprop", "--bucket", "week",
                         "--provider", "anthropic"]) == 0
     assert calls[0][2] == {"raw_globs": ["fixture_raw.jsonl"], "window_days": 90}
-    assert calls[1][2] == {"embed_model": "embed-x"}
+    assert calls[1][2] == {"embed_model": "embed-x", "offline": True}
     assert calls[2][2] == {"round0": "labelprop"}
     assert calls[3][2] == {"bucket": "week"}
     assert calls[4][2] == {"model": "label-x", "provider": "anthropic", "offline": True}
@@ -482,6 +482,7 @@ def test_runner_ignores_invalid_prior_timings(dataset, monkeypatch, contents):
 def test_serve_uses_loopback_and_explicit_run(monkeypatch):
     server = load_script("serve")
     monkeypatch.setattr(server, "load_env", lambda: None)
+    monkeypatch.setattr(server, "require_openai_key", lambda: None)
     mocked = Mock()
     monkeypatch.setattr(server.uvicorn, "run", mocked)
     assert server.main(["--dataset", "fixture", "--run", str(FIXTURE), "--port", "8765"]) == 0

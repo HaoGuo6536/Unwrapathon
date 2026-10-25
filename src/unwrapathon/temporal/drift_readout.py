@@ -11,6 +11,8 @@ import numpy as np
 
 from unwrapathon import paths
 from unwrapathon.contracts import Block, EvidenceRecord, ThemeLabel
+from unwrapathon.embed.openai_model import ENCODING_SCHEME as OPENAI_SCHEME
+from unwrapathon.embed.openai_model import MODEL as OPENAI_MODEL
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.normalise import normalise
 from unwrapathon.log import get_logger, log_fallback
@@ -22,6 +24,9 @@ from unwrapathon.verify.verifier import verify
 
 # E10 attempt 2 freeze: docs/records/2026-10-21-eval-e10-drift.md.
 MODEL_SHA256 = "3359e2e42724101914c386610445f1a3bc3a17c6911462858fb88d4fab2aaeaf"
+# PLAN-022: the same procedure on OpenAI encodings, E10 PASS on seeds 9000-9063
+# (docs/records/2026-10-24-eval-e10-openai.md); None would mean not deployed.
+OPENAI_MODEL_SHA256 = "6a317c160fd68691878f1188bc2b0603bb957e0b2125c2353af54ff4ece89800"
 THRESHOLD_SOURCE = "synthetic_e10"
 DAILY_SECONDS = 86400  # The frozen model was trained on daily buckets (burn-in 14).
 # [assumed] Quotes come only from a theme's tighter three quarters: members whose
@@ -199,20 +204,31 @@ def build_readout(themes, records, embeddings, block_ids, buckets, params, model
     return drifts, meta
 
 
+def detector_for(stats: dict) -> tuple[str, str | None]:
+    """The frozen detector trained on the run's embedding space (PLAN-022); others fail closed."""
+    model = stats.get("model_used")
+    if model in (None, "BAAI/bge-small-en-v1.5"):  # Snapshots without a model predate PLAN-021.
+        return "v2", MODEL_SHA256
+    if model == OPENAI_MODEL and stats.get("encoding_scheme") == OPENAI_SCHEME:
+        return "openai_v1", OPENAI_MODEL_SHA256
+    raise ValueError(f"no E10 drift model trained for embedding model {model} "
+                     f"({stats.get('encoding_scheme')})")
+
+
 def load_readout(directory: Path, themes, records, buckets, space="centered", rule: DriftRule | None = None):
     """Fail closed for optional drift inputs; scalar temporal processing is independent."""
     digest = None
     try:
         stats_path = directory / "embed_stats.json"
-        if stats_path.exists():
-            model = json.loads(stats_path.read_text(encoding="utf-8")).get("model_used")
-            if model and model != "BAAI/bge-small-en-v1.5":
-                raise ValueError("E10 drift model was trained on BGE; incompatible embedding model: " + model)
-        target = paths.cache_dir("drift") / "v2" / "vector_params.json"
+        stats = json.loads(stats_path.read_text(encoding="utf-8")) if stats_path.exists() else {}
+        version, expected = detector_for(stats)
+        if expected is None:
+            raise ValueError(f"E10 drift model for {stats.get('model_used')} is not deployed")
+        target = paths.cache_dir("drift") / version / "vector_params.json"
         blob = target.read_bytes()
         actual = hashlib.sha256(blob).hexdigest()
-        if actual != MODEL_SHA256:
-            raise ValueError(f"vector_params.json SHA-256 mismatch: expected {MODEL_SHA256}, got {actual}")
+        if actual != expected:
+            raise ValueError(f"vector_params.json SHA-256 mismatch: expected {expected}, got {actual}")
         digest = actual
         if buckets.bucket_seconds != DAILY_SECONDS:
             raise ValueError(f"E10 model is daily-trained; grid bucket_seconds={buckets.bucket_seconds}")
