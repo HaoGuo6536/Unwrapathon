@@ -37,10 +37,9 @@
 
 /* Base */
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; scrollbar-color: var(--navy-3) var(--navy); background: var(--navy); overflow-x: clip; }
-/* Research and Overview keep page scrolling without a visible scrollbar. */
-html:has(.build-page, .overview-page) { scrollbar-width: none; }
-html:has(.build-page, .overview-page)::-webkit-scrollbar { display: none; width: 0; height: 0; }
+/* Keep the viewport width consistent across routes while retaining page scrolling. */
+html { -webkit-text-size-adjust: 100%; scrollbar-width: none; scrollbar-color: var(--navy-3) var(--navy); background: var(--navy); overflow-x: clip; }
+html::-webkit-scrollbar { display: none; width: 0; height: 0; }
 body {
   margin: 0; font-family: var(--font-body); font-size: 1rem; line-height: 1.6; font-weight: 450;
   color: var(--fg); background: var(--ground); font-synthesis: none; text-rendering: optimizeLegibility;
@@ -99,9 +98,11 @@ fieldset { min-width: 0; }
 /* Shell */
 .app-shell { max-width: 1280px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px); }
 .app-shell-overview { max-width: none; padding-inline: clamp(16px, 2vw, 24px); }
+/* The Overview panels stay wide; its header shares the other pages' content edges. */
+.app-shell-overview > .site-header { margin-inline: calc(var(--bleed) - clamp(16px, 2vw, 24px)); }
 .skip-link { position: absolute; top: -100px; left: 16px; padding: 10px 16px; background: var(--cream); color: var(--navy); font-family: var(--font-ui); font-weight: 600; z-index: 10; }
 .skip-link:focus { top: 8px; }
-.site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
+.site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; min-height: 72px; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
 .site-header::before, .site-header::after { content: ''; position: absolute; bottom: -2px; width: max(0px, (100vw - 100%) / 2); height: 2px; background: var(--rule); pointer-events: none; }
 .site-header::before { right: 100%; }
 .site-header::after { left: 100%; }
