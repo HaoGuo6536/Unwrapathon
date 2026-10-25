@@ -38,6 +38,9 @@ theme. A model labels; a model-free verifier decides the badge. Failures stay vi
   REJECTED and unlabelled stay greyed. Nothing is silently dropped.
 - Every ransom note says "Every fragment is a real review. The order is the bot's."
 - No autoplay in the story deck; reduced motion is honoured.
+- Posted notes use their quoted text for paper colors: blue for praise, red for
+  complaints, grey for neutral text. This is a local English heuristic, separate
+  from the review's overall rating and the citation verifier.
 - Hackathon rule: code written before Oct 23 may not be reusable at the event (AGENTS.md).
 
 ## Brand Commitments

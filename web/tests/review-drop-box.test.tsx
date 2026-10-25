@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getRecord } from '../src/api/client'
-import type { RansomFragment, RecordDetail } from '../src/api/types'
+import type { RansomFragment } from '../src/api/types'
 import { ReviewDropBox } from '../src/components/ReviewDropBox'
 
 vi.mock('../src/api/client', async (importOriginal) => ({
@@ -17,7 +17,7 @@ let fieldHeight = 280
 beforeEach(() => {
   fieldHeight = 280
   vi.mocked(getRecord).mockReset().mockImplementation(async (record_id) => ({
-    record_id, source_type: 'steam', source_uri: 'https://example.com/reviews/one', content_raw: 'A review.', timestamp_source: 0, sentiment: 'unrated',
+    record_id, source_type: 'steam', source_uri: 'https://example.com/reviews/one', content_raw: 'A review.', timestamp_source: 0, sentiment: 'positive',
   }))
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => window.setTimeout(() => callback(0), 0))
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
@@ -50,7 +50,7 @@ afterEach(() => {
 })
 
 it('makes a 500-word review completely available through ordered continuation pages', async () => {
-  const quote = Array.from({ length: 500 }, (_, index) => `word${index}`).join('  ')
+  const quote = 'The controls are clunky. ' + Array.from({ length: 500 }, (_, index) => `word${index}`).join('  ')
   const { container } = render(<ReviewDropBox fragments={[fragment(quote)]} failures={[]} play={false} active />)
   await screen.findByRole('button', { name: 'Next' })
   let reconstructed = ''
@@ -62,6 +62,7 @@ it('makes a 500-word review completely available through ordered continuation pa
     reconstructed += [...tiles].map((tile) => tile.textContent).join('')
     for (const tile of container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-tile')) {
       expect(Number.parseFloat(tile.style.width)).toBeGreaterThan(240)
+      expect(tile.style.backgroundColor).toBe('rgb(247, 210, 205)')
     }
     pageCount++
     const next = screen.getByRole<HTMLButtonElement>('button', { name: 'Next' })
@@ -194,21 +195,18 @@ it('preserves a moved note and its selected state when returning to its page', a
 })
 
 it.each([
-  ['positive', 'rgb(214, 226, 255)'],
-  ['negative', 'rgb(247, 210, 205)'],
-] as const)('updates %s paper after a lookup without resetting an arranged note', async (sentiment, color) => {
-  let resolveRecord!: (record: RecordDetail) => void
-  const pending = new Promise<RecordDetail>((resolve) => { resolveRecord = resolve })
-  vi.mocked(getRecord).mockImplementation(() => pending)
-  const fragments = [fragment('The setup is easy.'), fragment('The results are clear.', 'review/two')]
-  const { container } = render(<ReviewDropBox fragments={fragments} failures={[]} play={false} active />)
+  ['The setup is fantastic.', 'rgb(214, 226, 255)'],
+  ['The controls are clunky.', 'rgb(247, 210, 205)'],
+] as const)('colors %s by its text and preserves its arrangement through rerenders', async (quote, color) => {
+  const fragments = [fragment(quote), fragment('The results are clear.', 'review/two')]
+  const { container, rerender } = render(<ReviewDropBox fragments={fragments} failures={[]} play={false} active />)
   await waitFor(() => expect(container.querySelectorAll('.review-drop-field .review-drop-item')).toHaveLength(2))
   const items = [...container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-item')]
   const tile = items[0].querySelector<HTMLElement>('.review-drop-tile')!
   const other = items[1].querySelector<HTMLElement>('.review-drop-tile')!
   const source = tile.querySelector('a')!
   const initial = items[0].style.transform
-  expect(tile.style.backgroundColor).toBe('rgb(225, 223, 219)')
+  expect(tile.style.backgroundColor).toBe(color)
   fireEvent.click(other)
   fireEvent.keyDown(tile, { key: 'ArrowDown' })
   const moved = items[0].style.transform
@@ -216,9 +214,7 @@ it.each([
   expect(moved).not.toBe(initial)
   expect(Number(front)).toBeGreaterThan(Number(items[1].style.zIndex))
   expect(items[0].dataset.selected).toBe('true')
-  await act(async () => resolveRecord({
-    record_id: 'review/one', source_type: 'steam', source_uri: 'https://example.com/reviews/one', content_raw: fragments[0].quote, timestamp_source: 0, sentiment,
-  }))
+  rerender(<ReviewDropBox fragments={[...fragments]} failures={[]} play active />)
   expect(tile.style.backgroundColor).toBe(color)
   expect(container.querySelector('.review-drop-field .review-drop-item')).toBe(items[0])
   expect(items[0].style.transform).toBe(moved)
@@ -228,14 +224,24 @@ it.each([
   expect(source.getAttribute('href')).toBe('#/records/review%2Fone')
   expect(source.getAttribute('aria-label')).toContain('Topic: easy setup')
   expect(fireEvent.click(source)).toBe(true)
+  expect(getRecord).not.toHaveBeenCalled()
 })
 
-it('keeps grey paper and its source action when the sentiment lookup fails', async () => {
-  vi.mocked(getRecord).mockRejectedValue(new Error('Record lookup unavailable'))
-  const { container } = render(<ReviewDropBox fragments={[fragment('The setup is easy.')]} failures={[]} play={false} active />)
+it('gives praise and a complaint from the same positively rated review different colors', async () => {
+  const fragments = [fragment('The world is beautiful.'), fragment('I wish the controls were better.')]
+  const { container } = render(<ReviewDropBox fragments={fragments} failures={[]} play={false} active />)
+  await waitFor(() => expect(container.querySelectorAll('.review-drop-field .review-drop-tile')).toHaveLength(2))
+  const tiles = [...container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-tile')]
+  expect(tiles.map((tile) => tile.style.backgroundColor)).toEqual(['rgb(214, 226, 255)', 'rgb(247, 210, 205)'])
+  expect(tiles.map((tile) => tile.querySelector('a')?.getAttribute('href'))).toEqual(['#/records/review%2Fone', '#/records/review%2Fone'])
+  expect(getRecord).not.toHaveBeenCalled()
+})
+
+it('keeps neutral text grey with a source action without fetching the review rating', async () => {
+  const { container } = render(<ReviewDropBox fragments={[fragment('There are three save slots.')]} failures={[]} play={false} active />)
   await waitFor(() => expect(container.querySelector('.review-drop-field .review-drop-tile')).toBeTruthy())
   const tile = container.querySelector<HTMLElement>('.review-drop-field .review-drop-tile')!
-  expect(getRecord).toHaveBeenCalledTimes(1)
+  expect(getRecord).not.toHaveBeenCalled()
   expect(tile.style.backgroundColor).toBe('rgb(225, 223, 219)')
   expect(tile.querySelector('a')?.getAttribute('href')).toBe('#/records/review%2Fone')
   expect(fireEvent.click(tile.querySelector('a')!)).toBe(true)
