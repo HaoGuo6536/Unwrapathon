@@ -1,7 +1,8 @@
 /* Overview inherits the Unspooled shell: navy surfaces, paper type, copper actions. */
 .overview-page { padding-bottom: 40px; }
-.overview-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
 .ov-column { display: grid; gap: 20px; min-width: 0; }
+.ov-insights { display: grid; gap: 20px; min-width: 0; }
 .ov-panel { min-width: 0; padding: 18px; border: 2px solid var(--rule); background: var(--panel); }
 .ov-panel-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 14px; }
 .ov-panel h2 { font-family: var(--font-display); font-size: 1.625rem; font-weight: 700; line-height: 1; letter-spacing: .015em; }
@@ -67,8 +68,8 @@
 .ov-reviews { padding-bottom: 0; }
 .ov-reviews > .ov-panel-heading { margin-bottom: 8px; }
 .ov-review-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; }
-.ov-review-toggle { min-height: 36px; padding: 6px 10px; font-size: .8125rem; border-color: var(--signal); background: var(--signal); color: var(--on-signal); }
-.ov-review-toggle:hover:not(:disabled) { background: var(--fg); border-color: var(--fg); color: var(--ground); }
+.ov-review-viewport { position: relative; min-height: 0; max-height: min(60dvh, 36rem); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--fg-3) var(--panel); padding-right: 8px; }
+.ov-review-viewport:focus-visible { outline-offset: -3px; }
 .ov-review { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 18px 0; border-top: 1px solid var(--rule); }
 .ov-review-mark { padding-top: 2px; }
 .ov-review-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-family: var(--font-ui); font-size: .8125rem; }
@@ -98,50 +99,83 @@
 .ov-page-jump button { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
 .ov-page-jump button:hover { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .ov-page-error { flex-basis: 100%; color: var(--danger); text-align: right; }
-@media (min-width: 1100px) {
+.ov-review-dialog { width: min(720px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); margin: auto; padding: 0; border: 2px solid var(--rule); border-radius: var(--radius); background: var(--panel); color: var(--fg); overflow: hidden; }
+.ov-review-dialog[open] { display: flex; flex-direction: column; }
+.ov-review-dialog::backdrop { background: rgb(15 16 30 / .78); }
+.ov-review-dialog-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 24px; border-bottom: 2px solid var(--rule); }
+.ov-review-dialog-heading h2 { font-family: var(--font-display); font-size: 1.625rem; line-height: 1.2; }
+.ov-review-dialog-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; scrollbar-width: thin; scrollbar-color: var(--fg-3) var(--panel); }
+.ov-review-full-text { margin-top: 16px; font-size: 1rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A desktop dashboard shares the viewport; smaller or zoomed windows use natural flow. */
+@media (min-width: 1280px) and (min-height: 700px) {
   .app-shell-overview {
-    --ov-space: clamp(12px, calc(4dvh - 20px), 24px);
-    --ov-gap: clamp(12px, calc(3dvh - 12px), 20px);
-    --ov-plot-height: clamp(88px, calc(24dvh - 96px), 160px);
-    display: flex; flex-direction: column; min-height: 100dvh;
+    --ov-space: clamp(12px, 1.8dvh, 20px);
+    --ov-gap: clamp(12px, 1.8dvh, 20px);
+    display: flex; flex-direction: column; height: 100dvh;
   }
   .app-shell-overview > .site-header { flex: none; }
   .app-shell-overview > main { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-top: var(--ov-gap); }
-  .overview-page { display: flex; flex-direction: column; flex: 1; padding-bottom: var(--ov-gap); }
-  /* Review expansion changes only its own panel; columns never stretch each other's rows. */
-  .overview-grid { flex: 1; gap: var(--ov-gap); align-items: start; }
-  .ov-column { gap: var(--ov-gap); grid-template-rows: auto auto auto; align-content: start; }
+  .overview-page { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-bottom: var(--ov-gap); }
+  .overview-page > .notice { flex: none; margin-bottom: var(--ov-gap); }
+  .overview-grid { flex: 1; min-height: 0; gap: var(--ov-gap); align-items: stretch; }
+  .ov-column { min-height: 0; gap: var(--ov-gap); }
+  .ov-left { grid-template-rows: auto auto minmax(0, 1fr); }
+  .ov-right { grid-template-rows: auto minmax(0, 1fr); }
+  .ov-insights { min-height: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ov-gap); }
   .ov-panel { padding: var(--ov-space); }
-  .ov-panel-heading { margin-bottom: clamp(10px, 1.4dvh, 16px); }
-  .ov-product { grid-template-columns: clamp(120px, 16dvh, 168px) minmax(0, 1fr); gap: var(--ov-gap); }
+  .ov-panel-heading { margin-bottom: 12px; }
+  .ov-product { grid-template-columns: clamp(92px, 13dvh, 144px) minmax(0, 1fr); gap: var(--ov-gap); }
   .ov-product-art { align-self: center; }
   .ov-product-copy { padding: 0; }
-  .ov-product h1 { font-size: clamp(2.5rem, 4.5dvh, 3rem); }
-  .ov-product-meta, .ov-product-description, .ov-product-window { margin-top: clamp(8px, calc(2dvh - 8px), 14px); }
+  .ov-product h1 { font-size: clamp(2rem, 4.5dvh, 3rem); }
+  .ov-product-meta, .ov-product-description, .ov-product-window { margin-top: 8px; }
   .ov-product-links { margin-top: 0; }
   .ov-keywords, .ov-activity, .ov-sentiment, .ov-filters { display: flex; flex-direction: column; }
-  .ov-keyword-list { display: grid; flex: 1; align-content: space-evenly; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
-  .ov-keyword { grid-template-columns: minmax(68px, 1fr) minmax(0, 1.5fr) 44px; gap: 8px; min-height: clamp(24px, calc(6dvh - 24px), 40px); padding-block: 2px; font-size: clamp(.875rem, 1.6dvh, 1rem); }
+  .ov-insights .ov-panel-heading { align-items: baseline; gap: 4px 12px; }
+  .ov-insights h2 { font-size: clamp(1.25rem, 1.7vw, 1.625rem); }
+  .ov-keyword-list { display: grid; flex: 1; align-content: space-evenly; }
+  .ov-keyword { grid-template-columns: minmax(68px, 1fr) minmax(0, 1.5fr) 36px; gap: 8px; min-height: 24px; padding-block: 2px; font-size: .875rem; }
   .ov-keywords .ov-chart-footnote { margin-top: 6px; }
   .ov-sentiment-bar { flex: none; height: clamp(14px, 1.7dvh, 20px); margin-top: var(--ov-gap); }
-  .ov-sentiment-metrics { flex: 1; align-items: center; margin-top: var(--ov-gap); }
+  .ov-sentiment-metrics { align-items: center; margin-top: var(--ov-gap); }
   .ov-sentiment-metric dd { display: flex; align-items: baseline; gap: 8px; }
   .ov-sentiment-metric dd span { margin-top: 0; }
   .ov-sentiment-metric strong { font-size: clamp(1.75rem, 3.2dvh, 2.25rem); }
-  .ov-filter-grid { flex: 1; align-content: center; gap: var(--ov-gap); }
+  .ov-sentiment-metrics-four .ov-sentiment-metric { gap: 8px; }
+  .ov-sentiment-metrics-four dd { display: block; }
+  .ov-sentiment-metrics-four dd span { display: block; }
+  .ov-filter-grid { gap: 12px; }
   .ov-activity .ov-panel-heading { margin-bottom: 0; }
-  .ov-chart-subtitle { display: flex; flex-wrap: wrap; gap: 0 8px; }
-  .ov-activity-chart { flex: 1; grid-template-rows: minmax(var(--ov-plot-height), 1fr) auto; margin-top: var(--ov-gap); }
-  .ov-activity-plot { height: 100%; min-height: var(--ov-plot-height); }
+  .ov-activity .ov-chart-heading { gap: 8px; }
+  .ov-activity-chart { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr) auto; grid-template-columns: 28px minmax(0, 1fr); margin-top: 16px; }
+  .ov-activity-plot { height: 100%; min-height: 0; }
   .ov-activity-caption { margin-top: 8px; }
-  .ov-reviews { padding-bottom: 0; }
-  .ov-review { padding: var(--ov-space) 0; }
-  .ov-review-text { font-size: clamp(.8125rem, 1.5dvh, .9375rem); }
-  .ov-reviews.is-collapsed .ov-review-text.is-truncated { -webkit-line-clamp: 2; }
-  .ov-page-jump { flex-basis: auto; padding-top: 0; }
+  .ov-chart-empty { min-height: 0; flex: 1; }
+  .ov-reviews { display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
+  .ov-reviews-heading, .ov-active-filter { flex: none; }
+  .ov-review-viewport { flex: 1; max-height: none; }
+  .ov-review { padding: 16px 0; gap: 8px; }
+  .ov-review-heading { line-height: 1.35; }
+  .ov-review-badges { line-height: 1.4; margin: 4px 0 6px; }
+  .ov-review-text { font-size: .875rem; line-height: 1.5; }
+  .ov-review-actions { margin-top: 4px; gap: 0 12px; }
+  .ov-review-footer { flex: none; min-height: 64px; }
+  .ov-pagination { padding: 12px 0; }
+  .ov-page-jump { position: relative; flex-basis: auto; padding-top: 0; }
+  /* Keep validation beside its page input without shifting the reading window. */
+  .ov-page-error { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 1; width: max-content; max-width: min(28rem, calc(100vw - 64px)); padding: 6px 10px; border: 1px solid var(--danger); background: var(--ground); }
 }
-@media (min-width: 1100px) and (min-height: 900px) {
-  .ov-reviews.is-collapsed .ov-review-text.is-truncated { -webkit-line-clamp: 3; }
+@media (min-width: 1280px) and (min-height: 700px) and (max-height: 820px) {
+  .ov-product-description { display: none; }
+  .ov-review { padding-block: 12px; }
+  .ov-review-text.is-truncated { -webkit-line-clamp: 2; }
+  .ov-filter-options button { min-height: 34px; }
+  .ov-panel-heading { margin-bottom: 8px; }
+  .ov-sort select { min-height: 38px; padding-block: 6px; }
+  .ov-filter-group legend, .ov-search label { margin-bottom: 6px; }
+  .ov-review-footer { min-height: 54px; }
+  .ov-pagination { padding-block: 8px; }
+  .ov-keywords .ov-chart-footnote { font-size: .75rem; }
 }
 @media (max-width: 1000px) {
   .overview-grid { gap: 16px; }
@@ -153,7 +187,7 @@
   .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .ov-column { gap: 16px; }
   .ov-keyword { min-height: 40px; }
-  .ov-filter-options button, .ov-filter-row .ov-filter-options button, .ov-review-toggle { min-height: 44px; }
+  .ov-filter-options button, .ov-filter-row .ov-filter-options button { min-height: 44px; }
   .ov-pagination button, .ov-page-jump input { min-height: 44px; }
 }
 @media (max-width: 420px) {

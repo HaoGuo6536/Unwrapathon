@@ -1,4 +1,4 @@
-import { useCallback, useId, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { getOverview } from '../api/client'
 import type { Dataset, OverviewData, OverviewFilters, OverviewReview, ReviewSentiment } from '../api/types'
@@ -9,7 +9,7 @@ import { useResource } from '../hooks/useResource'
 import { humanDate, windowText } from '../presentation'
 import './overview.css'
 
-const DEFAULT_FILTERS: OverviewFilters = { sentiment: 'all', rating: 'all', keyword: '', q: '', sort: 'newest', offset: 0, limit: 6 }
+const DEFAULT_FILTERS: OverviewFilters = { sentiment: 'all', rating: 'all', keyword: '', q: '', sort: 'newest', offset: 0, limit: 5 }
 const loadOverview = (signal: AbortSignal) => getOverview(DEFAULT_FILTERS, signal)
 const sources = { steam: 'Steam', app_store: 'Google Play', reddit: 'Reddit', youtube: 'YouTube', twitter_support: 'Twitter' }
 const sentiments: Record<ReviewSentiment, string> = { positive: 'Positive', neutral: 'Neutral', negative: 'Negative', unrated: 'Unrated' }
@@ -68,10 +68,15 @@ function Keywords({ data, active, onSelect }: { data: OverviewData; active: stri
 }
 
 function ReviewEntry({ review }: { review: OverviewReview }) {
-  const [expanded, setExpanded] = useState(false)
+  const [opened, setOpened] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !opened) opener.current?.focus()
+    wasOpen.current = opened
+  }, [opened])
   const source = safeSource(review.source_uri)
-  const long = review.content_raw.length > 240 || review.content_raw.split('\n').length > 3
-  return <article className="ov-review">
+  return <><article className="ov-review">
     <div className={`ov-review-mark ov-tone-${review.sentiment}`} aria-hidden="true"><Icon name="quote" size={22} /></div>
     <div className="ov-review-body">
       <div className="ov-review-heading"><span className="ov-review-source">{sources[review.source_type]} review</span><time dateTime={new Date(review.timestamp_source * 1000).toISOString()}>{humanDate(review.timestamp_source, false)}</time></div>
@@ -79,23 +84,51 @@ function ReviewEntry({ review }: { review: OverviewReview }) {
         {review.stars != null && <span>{review.stars}/5 rating</span>}
         {review.playtime_hours != null && <span>{number(Math.round(review.playtime_hours))} hours played</span>}
       </div>
-      <p className={`ov-review-text${long && !expanded ? ' is-truncated' : ''}`}>{review.content_raw}</p>
+      <p className="ov-review-text is-truncated">{review.content_raw}</p>
       <div className="ov-review-actions">
-        {long && <button className="btn-link" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? 'Show less' : 'Read full review'}</button>}
+        <button ref={opener} type="button" className="btn-link" aria-haspopup="dialog" onClick={() => setOpened(true)}>Read full review</button>
         {source ? <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a> : <span>Source link unavailable</span>}
         {review.helpful_votes != null && <span>{number(review.helpful_votes)} found helpful</span>}
       </div>
     </div>
-  </article>
+  </article>{opened && <FullReview review={review} onClose={() => setOpened(false)} />}</>
 }
 
-function ReviewPagination({ data, onPage }: { data: OverviewData; onPage: (page: number) => void }) {
+function FullReview({ review, onClose }: { review: OverviewReview; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  const source = safeSource(review.source_uri)
+  useEffect(() => {
+    const element = dialog.current
+    if (element && !element.open) {
+      if (typeof element.showModal === 'function') element.showModal()
+      else element.setAttribute('open', '')
+    }
+  }, [])
+  return <dialog ref={dialog} className="ov-review-dialog" aria-labelledby={titleId} onClose={onClose}
+    onCancel={(event) => { event.preventDefault(); onClose() }}>
+    <div className="ov-review-dialog-heading"><h2 id={titleId}>Original review</h2><button type="button" className="btn-sm" onClick={onClose}>Close</button></div>
+    <div className="ov-review-dialog-content">
+      <div className="ov-review-heading"><span>{sources[review.source_type]} review</span><time dateTime={new Date(review.timestamp_source * 1000).toISOString()}>{humanDate(review.timestamp_source, false)}</time></div>
+      <div className="ov-review-badges"><span className={`ov-sentiment-label ov-tone-${review.sentiment}`}>{sentiments[review.sentiment]}</span>
+        {review.stars != null && <span>{review.stars}/5 rating</span>}
+        {review.playtime_hours != null && <span>{number(Math.round(review.playtime_hours))} hours played</span>}
+      </div>
+      <p className="ov-review-full-text">{review.content_raw}</p>
+      <div className="ov-review-actions">{source ? <a href={source} target="_blank" rel="noopener noreferrer">Source <Icon name="chevron" size={12} /></a> : <span>Source link unavailable</span>}
+        {review.helpful_votes != null && <span>{number(review.helpful_votes)} found helpful</span>}</div>
+    </div>
+  </dialog>
+}
+
+function ReviewPagination({ data, onPage, disabled = false }: { data: OverviewData; onPage: (page: number) => void; disabled?: boolean }) {
   const currentPage = Math.floor(data.offset / data.limit) + 1
   const totalPages = Math.ceil(data.matched_reviews / data.limit)
   const [page, setPage] = useState(String(currentPage))
   const [error, setError] = useState('')
   const jump = (event: FormEvent) => {
     event.preventDefault()
+    if (disabled) return
     const destination = Number(page)
     if (!page.trim() || !Number.isInteger(destination) || destination < 1 || destination > totalPages) {
       setError(`Enter a page from 1 to ${number(totalPages)}.`)
@@ -107,15 +140,15 @@ function ReviewPagination({ data, onPage }: { data: OverviewData; onPage: (page:
   return <div className="ov-pagination">
     <span>{number(data.offset + 1)}–{number(Math.min(data.offset + data.reviews.length, data.matched_reviews))} of {number(data.matched_reviews)}</span>
     <div className="ov-pagination-buttons">
-      <button aria-label="Previous reviews" disabled={currentPage === 1} onClick={() => onPage(currentPage - 1)}>Previous</button>
-      <button aria-label="Next reviews" disabled={currentPage === totalPages} onClick={() => onPage(currentPage + 1)}>Next</button>
+      <button aria-label="Previous reviews" disabled={disabled || currentPage === 1} onClick={() => onPage(currentPage - 1)}>Previous</button>
+      <button aria-label="Next reviews" disabled={disabled || currentPage === totalPages} onClick={() => onPage(currentPage + 1)}>Next</button>
     </div>
     <form className="ov-page-jump" onSubmit={jump} noValidate>
       <label htmlFor="ov-review-page">Page</label>
-      <input id="ov-review-page" type="number" inputMode="numeric" min="1" max={totalPages} step="1" required value={page}
+      <input id="ov-review-page" type="number" inputMode="numeric" min="1" max={totalPages} step="1" required value={page} disabled={disabled}
         aria-label="Review page number" aria-invalid={error ? true : undefined} aria-describedby={error ? 'ov-page-error' : 'ov-page-total'}
         onChange={(event) => { setPage(event.target.value); setError('') }} />
-      <span id="ov-page-total">of {number(totalPages)}</span><button type="submit">Go</button>
+      <span id="ov-page-total">of {number(totalPages)}</span><button type="submit" disabled={disabled}>Go</button>
       {error && <p id="ov-page-error" className="ov-page-error" role="alert">{error}</p>}
     </form>
   </div>
@@ -124,19 +157,21 @@ function ReviewPagination({ data, onPage }: { data: OverviewData; onPage: (page:
 function OverviewDashboard({ data, dataset }: { data: OverviewData; dataset?: Dataset }) {
   const [filters, setFilters] = useState(DEFAULT_FILTERS)
   const [search, setSearch] = useState('')
-  const [reviewsExpanded, setReviewsExpanded] = useState(false)
-  const reviewsContentId = useId()
+  const [lastPage, setLastPage] = useState(data)
+  const reviewViewport = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (reviewViewport.current) reviewViewport.current.scrollTop = 0
+  }, [filters])
   const load = useCallback((signal: AbortSignal) => filters === DEFAULT_FILTERS ? Promise.resolve(data) : getOverview(filters, signal), [data, filters])
   const reviews = useResource(load)
   const update = (next: Partial<OverviewFilters>) => setFilters((current) => ({ ...current, ...next, offset: 0 }))
   const filtered = !!(filters.q || filters.keyword || filters.sentiment !== 'all')
-  const clear = () => { setFilters(DEFAULT_FILTERS); setSearch('') }
+  const clear = () => { setFilters(current => ({ ...DEFAULT_FILTERS, limit: current.limit })); setSearch('') }
   const searchReviews = (event: FormEvent) => { event.preventDefault(); update({ q: search.trim() }) }
   const shown = reviews.data
-  const toggleReviews = () => {
-    if (reviewsExpanded && filters.offset > 0) setFilters(current => ({ ...current, offset: 0 }))
-    setReviewsExpanded(current => !current)
-  }
+  // Keep the page controls in place while the next five reviews load.
+  if (shown && shown !== lastPage) setLastPage(shown)
+  const pageData = shown ?? lastPage
   const filtersPanel = <section className="ov-panel ov-filters" aria-labelledby="ov-filters-title">
           <div className="ov-panel-heading ov-filter-heading">
             <div className="ov-filter-title"><h2 id="ov-filters-title">Filter reviews</h2>{filtered && <button className="btn-link" onClick={clear}>Clear all</button>}</div>
@@ -165,22 +200,21 @@ function OverviewDashboard({ data, dataset }: { data: OverviewData; dataset?: Da
             </fieldset>
           </div>
         </section>
-  const reviewsPanel = <section className={`ov-panel ov-reviews ${reviewsExpanded ? 'is-expanded' : 'is-collapsed'}`} aria-labelledby="ov-reviews-title" aria-busy={reviews.loading}>
+  const reviewsPanel = <section className="ov-panel ov-reviews" aria-labelledby="ov-reviews-title" aria-busy={reviews.loading}>
           <div className="ov-panel-heading ov-reviews-heading">
             <h2 id="ov-reviews-title">Reviews</h2>
             <div className="ov-review-tools"><span role="status" className="ov-muted">{shown ? `${number(shown.matched_reviews)} ${filtered ? 'matching' : 'total'}` : 'Loading…'}</span>
-            {(shown?.matched_reviews ?? data.matched_reviews) > 1 && <button type="button" className="ov-review-toggle" aria-expanded={reviewsExpanded}
-              aria-controls={reviewsContentId} onClick={toggleReviews}>{reviewsExpanded ? 'Collapse reviews' : 'Expand reviews'}</button>}
             </div>
           </div>
-          <div id={reviewsContentId}>
           {(filters.q || filters.keyword) && <p className="ov-active-filter">{filters.keyword && <>Keyword: <strong>{filters.keyword}</strong>{filters.q ? ' · ' : ''}</>}{filters.q && <>Search: <strong>“{filters.q}”</strong></>}</p>}
+          <div className="ov-review-viewport" ref={reviewViewport} role="region" aria-label="Review list" tabIndex={0}>
           <LoadState {...reviews} />
-          {shown && <>{shown.reviews.length ? <div className="ov-review-list">{(reviewsExpanded ? shown.reviews : shown.reviews.slice(0, 1)).map((review) => <ReviewEntry key={review.record_id} review={review} />)}</div> :
-            <div className="ov-empty"><p>{data.total_reviews ? 'No reviews match these filters.' : 'No reviews are available in this dataset.'}</p>{filtered && <button className="btn-link" onClick={clear}>Clear filters</button>}</div>}
-            {reviewsExpanded && shown.matched_reviews > 1 && <ReviewPagination key={`${shown.offset}-${shown.matched_reviews}`} data={shown}
-              onPage={(page) => setFilters({ ...filters, offset: (page - 1) * shown.limit })} />}
-          </>}
+          {shown && (shown.reviews.length ? <div className="ov-review-list">{shown.reviews.map((review) => <ReviewEntry key={review.record_id} review={review} />)}</div> :
+            <div className="ov-empty"><p>{data.total_reviews ? 'No reviews match these filters.' : 'No reviews are available in this dataset.'}</p>{filtered && <button className="btn-link" onClick={clear}>Clear filters</button>}</div>)}
+          </div>
+          <div className="ov-review-footer">
+            {pageData.matched_reviews > 1 && <ReviewPagination key={`${pageData.offset}-${pageData.limit}-${pageData.matched_reviews}`} data={pageData} disabled={reviews.loading}
+              onPage={(page) => setFilters({ ...filters, offset: (page - 1) * pageData.limit })} />}
           </div>
         </section>
   const product = <ProductSummary data={data} dataset={dataset} />
@@ -190,8 +224,8 @@ function OverviewDashboard({ data, dataset }: { data: OverviewData; dataset?: Da
   return <>
     {data.coverage_note && <p className="notice">{data.coverage_note}</p>}
     <div className="overview-grid">
-      <div className="ov-column ov-left">{product}{sentiment}{filtersPanel}</div>
-      <div className="ov-column ov-right">{keywords}{activity}{reviewsPanel}</div>
+      <div className="ov-column ov-left">{product}{sentiment}<div className="ov-insights">{keywords}{activity}</div></div>
+      <div className="ov-column ov-right">{filtersPanel}{reviewsPanel}</div>
     </div>
   </>
 }
