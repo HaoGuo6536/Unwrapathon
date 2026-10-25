@@ -20,6 +20,11 @@ export function Build({ info }: { info: HubInfo }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [job, setJob] = useState<BuildJob | null>(null)
+  // The shown job as its progress panel last polled it. The hub runs one build at a time,
+  // so while it is active the page starts nothing else and the panel never swaps away.
+  const [live, setLive] = useState<BuildJob | null>(null)
+  const current = job && live?.job_id === job.job_id ? live : job
+  const running = !!current && isActive(current)
   const [historyError, setHistoryError] = useState('')
   const [historyGeneration, setHistoryGeneration] = useState(0)
   // complete: search saw a valid run.json. The hub's 409 only means the folder exists.
@@ -50,7 +55,7 @@ export function Build({ info }: { info: HubInfo }) {
     finally { if (!controller.signal.aborted) setSearching(false) }
   }
   async function start(body: BuildRequest) {
-    if (busy) return
+    if (busy || running) return
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
@@ -119,15 +124,16 @@ export function Build({ info }: { info: HubInfo }) {
       </fieldset>
       {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
       <div className="build-actions">
-        <button className="btn-primary" disabled={!body || busy || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
-        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
+        <button className="btn-primary" disabled={!body || busy || running || selected?.protected || !info.builds_enabled}>{busy ? 'Starting…' : 'Build'}</button>
+        {body && selected?.exists && !selected.protected && <button type="button" disabled={busy || running || !info.builds_enabled} onClick={() => { if (window.confirm('Rebuild this dataset? This reuses cached answers and may spend more model calls.')) void start({ ...body, rebuild: true }) }}>Rebuild</button>}
       </div>
+      {running && current && <p className="build-note" role="status">{current.request.title || current.slug} is still building. Wait for it to finish, or cancel it, before starting another.</p>}
     </form>
     {error && <p role="alert" className="error">{error}</p>}
-    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
+    {exists && <div className="build-actions build-exists">{exists.complete && <button onClick={() => openDataset(resultSlug(exists.request))}>Open {exists.request.title || exists.request.app_id}</button>}<button disabled={busy || running || !info.builds_enabled} onClick={() => { void start({ ...exists.request, rebuild: true }) }}>Rebuild</button></div>}
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
-    {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />}
+    {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} onUpdate={setLive} />}
     </div>
     <YarnHero />
   </section>

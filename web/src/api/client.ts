@@ -1,3 +1,4 @@
+import { notifyError } from '../toast'
 import type { AskAnswer, OverviewData, OverviewFilters, RansomAnswer, RecordDetail, ThemeDetail, ThemeListResponse, Topic, TopicListResponse, UnwrappedData } from './types'
 
 function bodyMessage(body: unknown): string | undefined {
@@ -27,14 +28,45 @@ export function configureDataset(slug: string | null) {
   if (slug !== selectedDataset) records.clear()
   selectedDataset = slug
 }
+// What the user was doing when a call failed, for the error popup's title.
+function action(path: string, method = 'GET') {
+  const name = path.split(/[/?]/)[1]
+  if (name === 'builds') return method === 'POST' ? 'Could not start the build' : method === 'DELETE' ? 'Could not cancel the build' : 'Could not load build progress'
+  return ({ search: 'Store search failed', hub: 'Could not reach the hub', datasets: 'Could not list datasets',
+    ask: 'Could not answer the question', ransom: 'Could not build the note card', records: 'Could not load the review',
+    overview: 'Could not load the overview', unwrapped: 'Could not load Unwrapped' } as Record<string, string>)[name]
+    ?? 'Could not load topics'
+}
+function statusMessage(status: number) {
+  return status >= 502 && status <= 504 ? 'The server or the store is not responding. Try again in a minute.'
+    : status >= 500 ? 'The server hit an error. Try again, or check the hub window for details.'
+    : `The request was refused (HTTP ${status}).`
+}
+// Pages already explain a missing resource (404), and a 409 for an existing dataset offers Open and Rebuild.
+const expected = (status: number, body: unknown) => status === 404
+  || (status === 409 && !!body && typeof body === 'object' && 'exists' in body)
+
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const datasetEndpoint = /^\/(themes|topics|emerging|records|unwrapped|overview|ask|ransom)(?:[/?]|$)/.test(path)
   const prefix = selectedDataset && datasetEndpoint ? `/d/${encodeURIComponent(selectedDataset)}` : ''
-  const response = await fetch(`/api${prefix}${path}`, init)
+  let response: Response
+  try {
+    response = await fetch(`/api${prefix}${path}`, init)
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    const message = 'Cannot reach the Unspooled server. Check that the hub is still running.'
+    notifyError(action(path, init?.method), message)
+    throw new Error(message)
+  }
   const text = await response.text()
   let body: unknown = text
   try { body = text ? JSON.parse(text) : null } catch { /* Preserve non-JSON errors, too. */ }
-  if (!response.ok) throw new ApiError(response.status, body)
+  if (!response.ok) {
+    if (!expected(response.status, body) && !init?.signal?.aborted) {
+      notifyError(action(path, init?.method), bodyMessage(body) || statusMessage(response.status))
+    }
+    throw new ApiError(response.status, body)
+  }
   if (!text || typeof body === 'string') throw new Error('API returned an invalid JSON response')
   return body as T
 }

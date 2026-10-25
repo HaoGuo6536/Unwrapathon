@@ -43,6 +43,10 @@ REHEARSAL_HINT = "the note card was not rehearsed; it stays withheld"
 SMALL_HINT = ("small pulls can give no themes because of the cluster floor; try larger "
               "--max-items/--days. Raw caches are per app per day: delete the named raw file "
               "to re-pull today, or wait for a later day. A new dataset name alone reuses it.")
+STORE_DOWN = ("Could not fetch reviews: {store} is not responding or is refusing requests. Try again in a "
+              "few minutes; datasets you already built still open. ({detail})")
+STORE_FAILURE = re.compile(r"GetAppReviews (?:request failed|HTTP 429|HTTP 5\d\d)|Google Play pull ended early|"
+                           r"ConnectError|ConnectTimeout|ReadTimeout|URLError|getaddrinfo|timed out")
 HINTS = {
     "quota_stopped": "resume after the daily reset; answers so far are cached",
     "capped": "resume to continue; answers so far are cached",
@@ -485,6 +489,11 @@ class JobManager:
                 job["hint"] = line[6:] if line.startswith("HINT: ") else SMALL_HINT
             if line.startswith("FAILED "):
                 job["error"] = line
+                # The pull's own lines (or the traceback of a child pull) say whether the store
+                # stopped answering; say so plainly instead of "exit 1".
+                if line.startswith("FAILED pull ") and any(STORE_FAILURE.search(seen) for seen in job["log_tail"][-40:]):
+                    job["error"] = STORE_DOWN.format(
+                        store="Steam" if job["request"]["source"] == "steam" else "Google Play", detail=line[7:])
 
             summary = re.fullmatch(r"Records: (\d+); themes: (\d+); topics: (\d+)", line)
             if summary:

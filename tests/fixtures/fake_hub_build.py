@@ -52,6 +52,11 @@ def main():
             stream.write(json.dumps({"attempts": [{"fixture": True}] * args.answers}) + "\n")
         print(f"VERIFIED: FRAGMENTS; attempts={args.answers}; ranking=fixture; latency_s=0.001", flush=True)
         return 0
+    if args.mode == "store_down":
+        print(f"RuntimeError: Steam GetAppReviews request failed for app {app_id} after 0 pages (0 reviews)",
+              file=sys.stderr, flush=True)
+        print(f"FAILED pull steam app {app_id}: exit 1", file=sys.stderr, flush=True)
+        return 1
     if args.mode == "cached":
         print(f"{app_id}: cached ({raw}); existing pull settings are unchanged", flush=True)
     else:

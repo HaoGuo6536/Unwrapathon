@@ -145,14 +145,20 @@ def test_h4_success_stages_catalog_open_and_durable_log(setup):
     ("quota", "quota_stopped", "FAILED pipeline: exit 2", "resume after the daily reset"),
     ("exit2", "failed", "FAILED pipeline: not a quota failure", ""),
     ("tiny", "succeeded", None, "cluster floor"),
+    ("store_down", "failed", "FAILED pull steam app 10: exit 1", ""),
 ])
 def test_h4_failure_quota_and_small_pull_hints(setup, mode, state, error, hint):
     with TestClient(make_hub(setup, build_command=fake_command(setup, mode)), base_url=URL) as client:
         job = wait_job(client, start(client))
         assert job["state"] == state, job
         if error:
-            assert error in job["error"]
             assert any(error in line for line in job["log_tail"])
+            if mode == "store_down":
+                # The popup leads with the outage, not the exit code.
+                assert job["error"].startswith("Could not fetch reviews: Steam is not responding")
+                assert error.removeprefix("FAILED ") in job["error"]
+            else:
+                assert error in job["error"]
             assert not (setup[0] / "steam_10/display.json").exists()
         assert hint in (job["hint"] or "")
 

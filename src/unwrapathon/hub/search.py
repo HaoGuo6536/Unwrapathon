@@ -19,7 +19,11 @@ from unwrapathon.ingest.targets import (
 )
 from unwrapathon.report.run_artifact import RunArtifact
 
-UNAVAILABLE = "search unavailable; paste a store link or ID"
+# Per store: the popup says which store is down and what still works.
+UNAVAILABLE = {"steam": "Steam search is not responding right now. Try again in a minute, "
+                        "or paste a store link or ID.",
+               "gplay": "Google Play search is not responding right now. Try again in a minute, "
+                        "or paste a store link or ID."}
 
 
 def parse_target(source, query):
@@ -162,7 +166,7 @@ class StoreSearch:
                 if len(rows) == 10:
                     break
         except Exception:  # noqa: BLE001 -- third-party scraper exceptions are not an API contract.
-            raise HTTPException(502, UNAVAILABLE) from None
+            raise HTTPException(502, UNAVAILABLE[source]) from None
         self.cache[key] = time.monotonic(), rows
         self.cache.move_to_end(key)
         while len(self.cache) > 256:
