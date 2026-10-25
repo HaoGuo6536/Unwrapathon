@@ -30,6 +30,30 @@ def _inner(token: Any) -> Any:
     return getattr(token, "token", token)
 
 
+def _fetch_page(app_id: str, *, lang: str, country: str, sort: Any, count: int,
+                continuation_token: Any = None, filter_score_with: int | None = None):
+    """Read one source page without reviews()'s count-filling/error-swallowing loop.
+
+    These scraper internals are intentionally isolated here and covered by transport
+    tests. Imports remain lazy because importing the scraper changes TLS defaults.
+    """
+    from google_play_scraper.constants.element import ElementSpecs
+    from google_play_scraper.constants.request import Formats
+    from google_play_scraper.features.reviews import (
+        _ContinuationToken,
+        _fetch_review_items,
+    )
+
+    rows, token = _fetch_review_items(
+        Formats.Reviews.build(lang=lang, country=country), app_id, sort.value, count,
+        filter_score_with, None, _inner(continuation_token),
+    )
+    page = [{key: spec.extract_content(row) for key, spec in ElementSpecs.Review.items()}
+            for row in rows]
+    return page, _ContinuationToken(None if isinstance(token, list) else token,
+                                    lang, country, sort.value, count, filter_score_with, None)
+
+
 class _RatingFeedError(RuntimeError):
     """A filtered feed cannot establish complete, correctly partitioned coverage."""
 
@@ -40,7 +64,7 @@ class GooglePlayAdapter:
 
     def __init__(self, salt: bytes, reviews_fn: Callable[..., Any] | None = None,
                  sleep_s: float = 0.5, sleep_fn: Callable[[float], None] = time.sleep,
-                 allow_partial: bool = False):
+                 allow_partial: bool = False, *, single_page: bool = False):
         if sleep_s < 0:
             raise ValueError("sleep_s must be non-negative")
         self.salt = salt
@@ -48,6 +72,8 @@ class GooglePlayAdapter:
         self.sleep_s = sleep_s
         self.sleep_fn = sleep_fn
         self.allow_partial = allow_partial
+        # Legacy injected reviews() callbacks can hide errors. Native pages cannot.
+        self.single_page = reviews_fn is None or single_page
 
     def _item(self, review: dict[str, Any], app_id: str, timestamp: float) -> RawItem:
         review_id = str(review["reviewId"])
@@ -73,41 +99,46 @@ class GooglePlayAdapter:
             raise ValueError("max_items must be non-negative")
         if max_items == 0:
             return
-        reviews_fn = self.reviews_fn
+        reviews_fn = self.reviews_fn or _fetch_page
         sort: Any = _NEWEST  # Sort.NEWEST's value, also accepted by the real reviews().
-        if reviews_fn is None:
-            # Import only for live pulls: the scraper disables urllib TLS verification
-            # process-wide at import time. CSV-only runs and injected stubs avoid it.
-            from google_play_scraper import Sort, reviews
-
-            reviews_fn = reviews
-            sort = Sort.NEWEST
         token = None
         emitted = 0
         pages = skipped = 0
         oldest = None
         logger = get_logger(__name__)
         seen: set[str] = set()
+        cursors: set[str] = set()
         confirming_end = False
         confirmed_len = 0
         while True:
             prev = token
+            failure = None
             for delay in (0, 5, 15, 45):
                 if delay:
                     self.sleep_fn(delay)
-                page, token = reviews_fn(
-                    app_id, lang=lang, country=country, sort=sort, count=200,
-                    continuation_token=prev,
-                )
-                if page:
+                try:
+                    page, token = reviews_fn(
+                        app_id, lang=lang, country=country, sort=sort, count=200,
+                        continuation_token=prev,
+                    )
+                    failure = None
+                except _RatingFeedError:
+                    raise  # Cancelled/invalid optional feeds must fall back immediately.
+                except Exception as exc:  # noqa: BLE001 -- transport and parse failures retry.
+                    page, token, failure = [], prev, exc
+                    continue
+                if page or (self.single_page and _inner(token) is None):
                     break
             if not page:
+                if self.single_page and failure is None and _inner(token) is None:
+                    logger.info("Google Play source exhausted after %d reviews, %d pages", emitted, pages)
+                    return
                 detail = (f"Google Play pull ended early at oldest={oldest} "
                           f"(since={since}) after {pages} pages")
                 if self.allow_partial:
                     log_fallback(logger, "Google Play partial pull", detail)
                     return
-                raise RuntimeError(detail)
+                raise RuntimeError(detail) from failure
             pages += 1
             for review in page:
                 review_id = str(review.get("reviewId"))
@@ -133,6 +164,9 @@ class GooglePlayAdapter:
                 if max_items is not None and emitted >= max_items:
                     return
             if _inner(token) is None:
+                if self.single_page:
+                    logger.info("Google Play source exhausted after %d reviews, %d pages", emitted, pages)
+                    return
                 # reviews() returns a None token both at the real end and when a later
                 # internal fetch failed mid-call (it swallows the exception), so re-request
                 # this page once: a real end repeats with as many reviews and a None token.
@@ -148,6 +182,14 @@ class GooglePlayAdapter:
                 confirming_end, confirmed_len, token = True, len(page), prev
             else:
                 confirming_end = False
+                cursor = str(_inner(token))
+                if cursor in cursors:
+                    detail = f"Google Play pagination stalled after {pages} pages (repeated cursor)"
+                    if self.allow_partial:
+                        log_fallback(logger, "Google Play partial pull", detail)
+                        return
+                    raise RuntimeError(detail)
+                cursors.add(cursor)
             self.sleep_fn(self.sleep_s)
 
     def fetch_concurrent(self, app_id: str, since: float, lang: str = "en", country: str = "us",
@@ -171,11 +213,7 @@ class GooglePlayAdapter:
         if workers == 1 or (max_items is not None and max_items <= 200):
             yield from self.fetch(app_id, **options)
             return
-        reviews_fn = self.reviews_fn
-        if reviews_fn is None:
-            from google_play_scraper import reviews
-
-            reviews_fn = reviews
+        reviews_fn = self.reviews_fn or _fetch_page
         cancelled = Event()
         logger = get_logger(__name__)
 
@@ -184,7 +222,7 @@ class GooglePlayAdapter:
                 if cancelled.is_set():
                     raise _RatingFeedError("another rating feed failed")
                 batch, token = reviews_fn(*args, **kwargs, filter_score_with=score)
-                if not batch:
+                if not batch and not self.single_page:
                     # An empty feed and a swallowed scraper error look identical.
                     # Let the unfiltered path establish coverage instead of waiting
                     # through every retry separately for an absent star rating.
@@ -194,7 +232,8 @@ class GooglePlayAdapter:
                 return batch, token
 
             adapter = GooglePlayAdapter(self.salt, reviews_fn=page, sleep_s=self.sleep_s,
-                                        sleep_fn=self.sleep_fn, allow_partial=False)
+                                        sleep_fn=self.sleep_fn, allow_partial=False,
+                                        single_page=self.single_page)
             try:
                 return list(adapter.fetch(app_id, **options))
             except Exception:

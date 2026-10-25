@@ -38,7 +38,7 @@ logger = get_logger(__name__)
 STAGES = ("pull", "ingest", "embed", "themes", "temporal", "label", "purity", "group",
           "report", "unwrapped", "rehearse")
 ACTIVE = {"queued", "running"}
-CACHED_HINT = "this rebuild reuses today's pull; its window and limit stay as first pulled"
+CACHED_HINT = "Reusing cached reviews where available; applying the selected days and review limit."
 REHEARSAL_HINT = "the note card was not rehearsed; it stays withheld"
 SMALL_HINT = ("small pulls can give no themes because of the cluster floor; try larger "
               "--max-items/--days. Raw caches are per app per day: delete the named raw file "
@@ -59,8 +59,8 @@ class BuildRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source: Literal["steam", "gplay"]
     app_id: str = Field(min_length=1, max_length=150)
-    days: int = Field(default=90, ge=1, le=365)
-    max_items: int = Field(default=10000, ge=100, le=50000)
+    days: int = Field(default=90, ge=1)
+    max_items: int = Field(default=10000, ge=1)
     language: str = Field(default="english", pattern=r"^[a-z]{2,20}$")
     lang: str = Field(default="en", pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
     country: str = Field(default="us", pattern=r"^[a-z]{2}$")
@@ -70,7 +70,7 @@ class BuildRequest(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     # PLAN-020 D3: pull the newest chunk first and extend while there are too few topics;
     # 0 pulls the whole window at once (the "Add 30 more days" control sends 0).
-    chunk_days: int = Field(default=30, ge=0, le=365)
+    chunk_days: int = Field(default=0, ge=0)
     min_topics: int = Field(default=5, ge=0, le=50)
 
     @model_validator(mode="after")
@@ -476,6 +476,14 @@ class JobManager:
             if stage and stage[1] in STAGES:
                 self._done(job, stage[1])
             raw = re.fullmatch(r"[^\r\n]+: (\d+) non-empty raw records", line)
+            fetch = re.search(r"Steam fetch window (\d+:\d+): (\d+) reviews; (\d+) pages", line)
+            if fetch:
+                windows = job["raw"].setdefault("fetch_windows", {})
+                previous = windows.get(fetch[1], {"reviews": 0, "pages": 0})
+                windows[fetch[1]] = {"reviews": max(previous["reviews"], int(fetch[2])),
+                                     "pages": max(previous["pages"], int(fetch[3]))}
+                job["raw"]["fetched_reviews"] = sum(row["reviews"] for row in windows.values())
+                job["raw"]["fetched_pages"] = sum(row["pages"] for row in windows.values())
             if raw:
                 job["raw"]["records"] = int(raw[1])
                 self._done(job, "pull")
@@ -696,6 +704,8 @@ class JobManager:
                     else:
                         manifest = json.loads((directory / "dataset.json").read_text(encoding="utf-8"))
                         job["summary"] = {"pulled_days": pulled_days(manifest.get("raw_files", []), time.time()),
+                                          "selected_reviews": manifest.get("selection", {}).get("selected_reviews"),
+                                          "source_exhausted": manifest.get("selection", {}).get("source_exhausted", False),
                                           "records": run.meta.counts.records, "themes": run.meta.counts.themes,
                                           "topics": sum(not t.set_aside for t in run.topics), "verdicts": dict(Counter(
                                               t.verification.verdict.value if t.verification else "UNLABELLED"
