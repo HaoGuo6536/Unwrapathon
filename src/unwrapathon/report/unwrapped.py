@@ -7,7 +7,6 @@ from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 import numpy as np
 from pydantic import (
@@ -421,12 +420,11 @@ _PHONE = re.compile(r"(?<!\w)\+?\d[\d\s().-]*\d(?!\w)")
 
 
 def private_review(record: EvidenceRecord) -> bool:
-    if _PRIVATE.search(record.content_raw) or any(
-            sum(char.isdigit() for char in match.group()) >= 7 for match in _PHONE.finditer(record.content_raw)):
-        return True
-    uri = urlsplit(record.source_uri)
-    return (uri.hostname or "").lower() in {"steamcommunity.com", "www.steamcommunity.com"} and bool(
-        re.match(r"/(?:profiles|id)/", uri.path, re.IGNORECASE))
+    # Only the text counts. Every Steam review now links to its reviewer's profile
+    # (/profiles/<id>/recommended/<app>), as every quote's Source link already does, so a
+    # profile link no longer marks one review as private.
+    return bool(_PRIVATE.search(record.content_raw)) or any(
+        sum(char.isdigit() for char in match.group()) >= 7 for match in _PHONE.finditer(record.content_raw))
 
 
 def _ratio(numerator, denominator):
@@ -578,7 +576,7 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                    {field: metadata[rid][field] if rid else None}, records, topic=topic,
                    embeddings=embeddings, withheld=withheld, longest=True,
                    parameters={"min_votes": 1 if cid == "C5" else None,
-                               "privacy_filter": "email, phone, URL, @handle, Steam profile URI",
+                               "privacy_filter": "email, phone, URL, @handle in the text",
                                "ties": "longer raw review, then record ID"}))
     third = window.days // 3
     first_ids = {rid for rid in ids if third and _day(records[rid]) < window.start + timedelta(days=third)}
