@@ -10,9 +10,13 @@ function pageCount(count: number): number {
   return Number.isFinite(count) && count >= 1 ? Math.floor(count) : 1
 }
 
+// Playback rate: 2 runs the calendar twice as fast as its original timing (user brief,
+// 2026-10-24). Raise it to speed the card up further.
+const SPEED = 2
+
 function timings(count: number) {
-  const markMs = Math.min(1000, 3200 / count)
-  const transitionMs = count > 1 ? Math.min(600, 1800 / (count - 1)) : 0
+  const markMs = Math.min(1000, 3200 / count) / SPEED
+  const transitionMs = count > 1 ? Math.min(600, 1800 / (count - 1)) / SPEED : 0
   return { markMs, transitionMs, total: count * markMs + (count - 1) * transitionMs }
 }
 

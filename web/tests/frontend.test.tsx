@@ -6,6 +6,7 @@ import { ApiError, request } from '../src/api/client'
 import { InsightCard } from '../src/components/InsightCard'
 import { AskBox } from '../src/components/AskBox'
 import { Themes } from '../src/pages/Themes'
+import { TopicCard } from '../src/components/TopicCard'
 import Shell from '../src/pages/Shell'
 
 const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8')) as RunArtifact
@@ -120,7 +121,7 @@ describe('time series and trust', () => {
     expect(screen.getByText('Emerging · 3.0× baseline')).toBeTruthy()
     expect(screen.getByText('Fading')).toBeTruthy()
     expect(screen.getByText('Shifting')).toBeTruthy()
-    expect(screen.getByRole('img', { name: /^Share of reviews per day over 2 buckets/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Reviews per day over 2 buckets: bars are the reviews each day/ })).toBeTruthy()
   })
   it('cards carry no trust breakdown or formulas', () => {
     const { container } = render(<InsightCard insight={theme('verified')} meta={run.meta} />)
@@ -162,6 +163,10 @@ describe('pages and forward-compatible topics', () => {
     const members = document.querySelector('.topic-members') as HTMLElement
     await waitFor(() => expect(members.querySelectorAll('article')).toHaveLength(2))
     expect([...members.querySelectorAll('h2')].map((heading) => heading.textContent)).toEqual(['Verified downloads', 'Partial downloads'])
+    // One topic per screen: the Topics page leaves the quotes to the topic's evidence page.
+    expect(document.querySelector('.topic-card > article .quote')).toBeNull()
+    cleanup()
+    render(<TopicCard topic={topic} themes={run.themes} meta={run.meta} />)
     const topicCard = document.querySelector('.topic-card > article')!
     expect(topicCard.querySelectorAll('.quote-failed')).toHaveLength(2)
     expect(topicCard.textContent).not.toContain('✓')

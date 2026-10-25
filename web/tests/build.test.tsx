@@ -41,8 +41,9 @@ beforeEach(() => {
   })
 })
 afterEach(() => { cleanup(); configureDataset(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); fetchMock.mockReset() })
+// The one store field (labelled "Search by name", or "Store link or ID" on an offline hub).
 async function choose() {
-  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: '30' } })
+  fireEvent.change(document.getElementById('store-search')!, { target: { value: '30' } })
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Thirty', { selector: 'strong' })
 }
@@ -91,14 +92,26 @@ it('Google Play results show developer, an Open button when built, and protected
 })
 it('offline mode keeps the one search field for links and IDs, parsed through /search, and forces cached builds', async () => {
   render(<Build info={{ ...info, search_enabled: false, offline: true }} />)
-  expect(screen.getByLabelText('Search by name')).toHaveProperty('disabled', false)
-  expect(screen.getByText('Links/IDs are also accepted')).toBeTruthy()
+  // No name search offline: the field asks for a link or ID and says why.
+  expect(screen.getByLabelText('Store link or ID')).toHaveProperty('disabled', false)
+  expect(screen.queryByLabelText('Search by name')).toBeNull()
+  expect(screen.getByText('This hub is offline, so name search is off. Paste a store link or ID.')).toBeTruthy()
   await choose()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
   await screen.findByText('Embedding text…')
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body)).offline).toBe(true)
   expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/search?source=steam&q=30'))).toBe(true)
+})
+it('an offline name search shows the hub sentence without the HTTP status', async () => {
+  fetchMock.mockImplementation(async (url) => String(url).startsWith('/api/search?')
+    ? json({ detail: 'Offline hub disables name search; paste a store link or ID' }, 403) : json([]))
+  render(<Build info={{ ...info, search_enabled: false, offline: true }} />)
+  fireEvent.change(screen.getByLabelText('Store link or ID'), { target: { value: 'hollow knight' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Offline hub disables name search; paste a store link or ID')
+  expect(alert.textContent).not.toContain('HTTP 403')
 })
 it.each([403, 422])('HTTP %s errors are plain text and do not create progress', async (status) => {
   postStatus = status; postBody = status === 403 ? { detail: 'Protected dataset; never rebuilt by this command' } : { detail: [{ msg: 'days must be at most 365' }] }
