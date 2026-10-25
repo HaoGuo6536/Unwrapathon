@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react'
 import type { RansomFragment, VerificationResult } from '../api/types'
 import { noteSentiment } from '../note-sentiment'
 import type { NoteSentiment } from '../note-sentiment'
-import { fragmentStyle, humanDate } from '../presentation'
+import { fragmentStyle, humanDate, webSource } from '../presentation'
 import { layoutReviews, rotatedReviewSize } from '../visuals/review-layout'
 import type { ReviewPage, ReviewSize } from '../visuals/review-layout'
 import { useEvidenceLabels } from './EvidenceLabels'
@@ -51,12 +51,12 @@ function ReviewText({ entry, quote, part = 0, compact = false, fallback = false,
   const linkLabel = `Open review: ${entry.quote} · Topic: ${labels[entry.fragment?.theme_id ?? ''] ?? entry.fragment?.theme_id ?? ''}`
   return <>
     <span className={`review-drop-continuation${compact ? ' sr-only' : ''}`} hidden={!part}>{entry.reason ? 'Excluded fragment continued' : 'Review continued'}</span>
-    <span className="review-drop-action" hidden={!fallback}>{entry.reason ? `Excluded · ${entry.reason}` : fallback && sourceHref ? <a href={sourceHref} draggable={false} aria-label={linkLabel}>Open complete review</a> : 'Open complete review'}</span>
+    <span className="review-drop-action" hidden={!fallback}>{entry.reason ? `Excluded · ${entry.reason}` : fallback && sourceHref ? <a href={sourceHref} target="_blank" rel="noopener noreferrer" draggable={false} aria-label={linkLabel}>Open complete review</a> : 'Open complete review'}</span>
     <span className={`review-drop-quote${fallback ? ' sr-only' : ''}`}>{quote}</span>
     {entry.fragment && <>
       <span className="review-drop-meta" hidden={fallback}>
         {!compact && <span aria-hidden="true">{humanDate(entry.fragment.date)} · </span>}
-        {sourceHref && !fallback ? <a className="review-drop-source" href={sourceHref} draggable={false} aria-label={linkLabel}>{compact ? 'Open review' : sourceName(entry.fragment.source_uri)}</a> : <span className="review-drop-source">{sourceName(entry.fragment.source_uri)}</span>}
+        {sourceHref && !fallback ? <a className="review-drop-source" href={sourceHref} target="_blank" rel="noopener noreferrer" draggable={false} aria-label={linkLabel}>{compact ? 'Open review' : sourceName(entry.fragment.source_uri)}</a> : <span className="review-drop-source">{sourceName(entry.fragment.source_uri)}</span>}
       </span>
       <span className="sr-only"> · {humanDate(entry.fragment.date)} · Topic: {labels[entry.fragment.theme_id] ?? entry.fragment.theme_id} · {sourceName(entry.fragment.source_uri)}</span>
     </>}
@@ -261,7 +261,7 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
           zIndex={rank < 0 ? placement.index + 1 : measured.pieces.length + rank + 1} selected={order.at(-1) === key} active={active}
           excluded={!!entry.reason} compact={piece.compact} fallback={piece.fallback} tileStyle={tileStyle} instructionsId={instructionsId}
           onSelect={() => selectNote(key)} onMove={(offset) => moveNote(key, offset)}>
-          <ReviewText entry={entry} quote={piece.quote} part={piece.part} compact={piece.compact} fallback={piece.fallback} labels={labels} sourceHref={entry.reason ? undefined : `#/records/${encodeURIComponent(entry.recordId)}`} />
+          <ReviewText entry={entry} quote={piece.quote} part={piece.part} compact={piece.compact} fallback={piece.fallback} labels={labels} sourceHref={entry.reason ? undefined : webSource(entry.fragment?.source_uri)} />
         </MovableReview>
       })}
     </ol>

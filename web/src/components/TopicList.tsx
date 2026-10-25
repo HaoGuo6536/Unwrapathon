@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { RunMeta, Theme, Topic } from '../api/types'
 import { reducedMotion } from '../motion'
+import { continueTab } from '../tab-scroll'
 import { TopicCard } from './TopicCard'
 import { YarnProgress } from './YarnProgress'
 
@@ -78,7 +79,9 @@ export function TopicList({ topics, themes, meta }: { topics: Topic[]; themes: T
       if (size < 1 || now - lastMove < MOVE_MS || now - lastInside < 150) return
       if (!notched && !fresh) return
       lastMove = now
-      go(current.current + Math.sign(delta))
+      // Up from the first topic the scroll carries on into Unwrapped (tab-scroll.ts).
+      if (current.current === 0 && delta < 0) continueTab('/topics', -1)
+      else go(current.current + Math.sign(delta))
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)

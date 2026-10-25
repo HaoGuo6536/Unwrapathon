@@ -29,7 +29,7 @@ it('H2 single mode: no picker, Add link or dataset prefix; /hub is called first'
   render(<Shell />)
   await screen.findByText('single')
   expect(screen.queryByRole('combobox')).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Add a game or app' })).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Research' })).toBeNull()
   expect(fetchMock.mock.calls[0][0]).toBe('/api/hub')
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/d/'))).toBe(false)
 })
@@ -91,27 +91,29 @@ it('empty hub can reach the Add page without any dataset reads', async () => {
   fetchMock.mockImplementation(async (url) => String(url) === '/api/hub' ? json({ ...info, default_dataset: null }) : json([]))
   render(<Shell />)
   const notice = await screen.findByText(/No datasets available/)
-  fireEvent.click(within(notice).getByRole('link', { name: 'Add a game or app' }))
+  fireEvent.click(within(notice).getByRole('link', { name: 'Research a game or app' }))
   await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes'))).toBe(false)
 })
-it('every tab always shows, and the picker only on Overview, Unwrapped and Topics', async () => {
+it('every tab always shows, the picker on every tab and the date range on the dataset tabs', async () => {
   const tabs = () => within(screen.getByRole('navigation', { name: 'Main navigation' })).getAllByRole('link').map((link) => link.textContent)
   history.replaceState(null, '', '/?dataset=unknown#/topics')
   const view = render(<Shell />)
   await screen.findByText('Unknown dataset: unknown. Choose a dataset above.')
-  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
+  expect(tabs()).toEqual(['Research', 'Overview', 'Highlights', 'Topics'])
   expect(screen.getByRole('combobox', { name: 'Dataset' })).toBeTruthy()
-  // Home is the Build page: no hash lands there, and the brand links back to it.
+  // Home is the Research page: no hash lands there, and the brand links back to it.
   view.unmount(); history.replaceState(null, '', '/')
   render(<Shell />)
   await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(screen.getByRole('link', { name: 'Unspooled' }).getAttribute('href')).toBe('#/build')
-  expect(tabs()).toEqual(['Add a game or app', 'Overview', 'Unwrapped', 'Topics'])
-  expect(screen.getByRole('link', { name: 'Add a game or app' }).getAttribute('aria-current')).toBe('page')
-  expect(screen.queryByRole('combobox', { name: 'Dataset' })).toBeNull()
+  expect(tabs()).toEqual(['Research', 'Overview', 'Highlights', 'Topics'])
+  expect(screen.getByRole('link', { name: 'Research' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
+  expect(document.querySelector('.dataset-window')).toBeNull()
   window.location.hash = '/topics'
-  expect(await screen.findByRole('combobox', { name: 'Dataset' })).toHaveProperty('value', 'steam_10')
+  // The run's daily buckets give the date range, in one place on each dataset tab.
+  await waitFor(() => expect(document.querySelector('.dataset-window')?.textContent).toMatch(/\d+ days?$/))
 })
 it('picker labels title, source and count, and switching opens the dataset Overview with full navigation', () => {
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})

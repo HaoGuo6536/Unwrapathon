@@ -78,6 +78,24 @@ def dataset(directory, source="app_store"):
     return ids, noise_id
 
 
+def test_keywords_skip_filler_and_the_products_own_name_but_still_filter(tmp_path):
+    dataset(tmp_path)
+    write_json_atomic(tmp_path / "display.json", {"title": "Battery Pro: Every Day"})
+    retained = read_jsonl(tmp_path / "records.jsonl", EvidenceRecord)
+    retained[2].content_raw = retained[2].content = "Camera performance ever remains average, please."
+    write_jsonl_atomic(tmp_path / "records.jsonl", retained)
+    payload = json.loads((tmp_path / "run.json").read_text(encoding="utf-8"))
+    payload["records"][retained[2].record_id]["content_raw"] = retained[2].content_raw
+    write_json_atomic(tmp_path / "run.json", payload)
+    with TestClient(create_app(tmp_path / "run.json")) as client:
+        summary = client.get("/overview").json()
+        words = {row["keyword"] for row in summary["keywords"]}
+        assert not words & {"battery", "pro", "every", "day", "ever", "please"}
+        assert "camera" in words
+        # The ranking drops the name; filtering reviews by it still works.
+        assert client.get("/overview", params={"keyword": "battery"}).json()["matched_reviews"] == 2
+
+
 def test_summary_counts_noise_once_excludes_duplicates_and_does_not_sum_topics(tmp_path):
     ids, noise_id = dataset(tmp_path)
     with TestClient(create_app(tmp_path / "run.json")) as client:

@@ -14,6 +14,6 @@ export function Unwrapped({ onUnavailable, meta }: { onUnavailable: () => void; 
   useEffect(() => {
     if (!result.loading && !result.error && !result.data) onUnavailable()
   }, [result.loading, result.error, result.data, onUnavailable])
-  return <section className="page"><h1 className="sr-only">Unwrapped</h1>
+  return <section className="page"><h1 className="sr-only">Highlights</h1>
     <LoadState {...result} />{result.data && <UnwrappedDeck data={result.data} meta={meta} />}</section>
 }

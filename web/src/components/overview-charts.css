@@ -16,7 +16,10 @@
 .ov-chart-y-axis span { position: absolute; right: 0; transform: translateY(-50%); }
 .ov-activity-plot { display: block; width: 100%; height: 128px; overflow: visible; }
 .ov-chart-gridline { stroke: var(--rule); stroke-width: 1; vector-effect: non-scaling-stroke; }
-.ov-chart-bar { fill: currentColor; }
+.ov-chart-bar { fill: currentColor; transition: opacity var(--dur-fast) linear; }
+/* Hovering a day lights its column and dims the other days. */
+.ov-chart-band { fill: var(--fg); opacity: .06; }
+:is(.ov-activity-plot g, .ov-sentiment-bar .ov-chart-bar).is-dim { opacity: .45; }
 .ov-chart-x-axis { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); grid-column: 2; padding-top: 8px; color: var(--fg-2); font-family: var(--font-ui); font-size: .75rem; line-height: 1.5; }
 .ov-chart-x-axis span { text-align: center; white-space: nowrap; }
 .ov-activity-caption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; margin-top: 14px; font-size: .75rem; }

@@ -5,7 +5,8 @@ import { AskBox } from './AskBox'
 import { UnwrappedCard } from './UnwrappedCard'
 import { YarnProgress } from './YarnProgress'
 import { reducedMotion } from '../motion'
-import { cardTitle, windowText } from '../presentation'
+import { cardTitle } from '../presentation'
+import { continueTab, takeEntry } from '../tab-scroll'
 
 export const ASK_PAGE = 'Ask the reviews'
 // True while an element between the wheel's target and the deck can still scroll that way,
@@ -23,7 +24,8 @@ function scrollsInside(target: EventTarget | null, stop: Element, delta: number)
 
 // One full-screen page per card, then the Ask page, side by side on a track that scrolls
 // sideways. A wheel or trackpad gesture turns one page; arrow keys, swipes and the yarn
-// checkpoints move too. Nothing scrolls up and down here.
+// checkpoints move too. Nothing scrolls up and down here; past either end the wheel carries
+// on into Overview or Topics (tab-scroll.ts).
 export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMeta | null }) {
   const track = useRef<HTMLDivElement>(null), deck = useRef<HTMLElement>(null)
   // Withheld means the artifact has no publishable insight. Omit the entire slide and
@@ -93,11 +95,32 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
       last = now
       if (!armed || Math.abs(event.deltaY) < 2) return
       armed = false
-      go(current.current + Math.sign(event.deltaY))
+      // Past the first or last page the scroll carries on into the tab before or after.
+      const target = current.current + Math.sign(event.deltaY)
+      if (target < 0 || target >= pages) continueTab('/unwrapped', event.deltaY)
+      else go(target)
     }
     element.addEventListener('wheel', onWheel, { passive: false })
     return () => element.removeEventListener('wheel', onWheel)
-  }, [go])
+  }, [go, pages])
+  // Reached by scrolling out of Overview the deck opens on its first page; up out of Topics,
+  // on its last. The deck stays mounted while hidden, so this runs on every arrival, a frame
+  // after the hash change has shown it again.
+  useEffect(() => {
+    function enter() {
+      const at = window.location.hash === '#/unwrapped' ? takeEntry('/unwrapped') : null
+      if (!at) return
+      const page = at === 'start' ? 0 : pages - 1
+      requestAnimationFrame(() => {
+        select(page)
+        arrive(page)
+        if (track.current) track.current.scrollLeft = page * track.current.clientWidth
+      })
+    }
+    enter()
+    window.addEventListener('hashchange', enter)
+    return () => window.removeEventListener('hashchange', enter)
+  }, [pages, select, arrive])
   useEffect(() => {
     const element = track.current
     if (!element || typeof ResizeObserver !== 'function') return
@@ -124,8 +147,8 @@ export function UnwrappedDeck({ data, meta }: { data: UnwrappedData; meta: RunMe
     'data-seen': seen.has(i) ? '' : undefined, inert: i !== index,
   })
   return <section className="unwrapped-deck" aria-label="Unwrapped story deck" tabIndex={0} onKeyDown={onKeyDown} ref={deck}>
+    {/* The date range is the shell's, above every dataset tab (DatasetWindow in Shell.tsx). */}
     <div className="deck-progress">
-      <p className="deck-window">{windowText(data.window)}{data.window.days > 0 && <span className="deck-days"> {data.window.days.toLocaleString('en-US')} {data.window.days === 1 ? 'day' : 'days'}</span>}</p>
       <YarnProgress titles={titles} index={index} track={track} onJump={go} />
       <p className="sr-only" role="status">{titles[index].replace(/^Card \d+: /, `Card ${index + 1} of ${pages}: `)}</p>
     </div>

@@ -51,8 +51,8 @@ it('a page starts playing as it scrolls in, before the scroll settles', () => {
 })
 it('pages sideways by keys, the wheel and yarn checkpoints, ending on the Ask page, with no Back or Next', () => {
   render(<UnwrappedDeck data={deck()} meta={null} />)
-  // The deck names the real window once, above the yarn.
-  expect(screen.getByText('Oct 1 – Oct 20, 2026')).toBeTruthy()
+  // The date range belongs to the shell now, above every dataset tab, not to the deck.
+  expect(screen.queryByText('Oct 1 – Oct 20, 2026')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Back' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Next' })).toBeNull()
   // Every card is a page, and the ninth-style last page only asks questions.
@@ -156,7 +156,7 @@ it.each(['VERIFIED', 'PARTIAL', 'REJECTED'] as const)('applies S8 to %s cards an
   expect(screen.queryByText('How this was computed')).toBeNull()
   expect(container.textContent).not.toContain('countable_feedback')
 })
-it('lands on Unwrapped without pipeline diagnostics and opens topic and record evidence routes', async () => {
+it('lands on Highlights without pipeline diagnostics, opens topic evidence, and has no review page', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/api/themes') return json({ meta: run.meta, themes: run.themes })
     if (url === '/api/unwrapped') return json(deck())
@@ -171,7 +171,10 @@ it('lands on Unwrapped without pipeline diagnostics and opens topic and record e
   expect(screen.getAllByRole('heading', { name: 'Ask the reviews' })).toHaveLength(1)
   expect(screen.queryByText('deck diagnostic')).toBeNull()
   const nav = screen.getByRole('navigation', { name: 'Main navigation' })
-  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Unwrapped', 'Topics'])
+  expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual(['Overview', 'Highlights', 'Topics'])
+  // The date range sits above the deck in the shell, as on Overview and Topics.
+  expect(document.querySelector('.dataset-window')?.textContent).toMatch(/days?$/)
+  expect(document.querySelector('.deck-progress')?.textContent).not.toMatch(/\d{4}/)
   const retainedDeck = document.querySelector('.deck-host')
   await act(async () => { window.location.hash = '/overview'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
   const overview = screen.getByRole('region', { name: 'Overview' })
@@ -185,13 +188,14 @@ it('lands on Unwrapped without pipeline diagnostics and opens topic and record e
   // Asking lives only on the deck's last page.
   expect(document.documentElement.classList.contains('deck-view')).toBe(false)
   expect(screen.queryByRole('heading', { name: 'Ask the reviews' })).toBeNull()
+  // Reviews open on their store directly; the old in-app review page is gone.
   await act(async () => { window.location.hash = '/records/r'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-  expect(await screen.findByText('Original review')).toBeTruthy()
+  expect(await screen.findByText('Page not found')).toBeTruthy()
 })
 it('only a 404 redirects Unwrapped to Topics and says so on the Topics page', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/api/themes' ? json({ meta: run.meta, themes: [] }) : url === '/api/topics' ? json({ meta: run.meta, topics: [] }) : json({}, 404)))
   render(<Shell />)
-  expect(await screen.findByText('No Unwrapped recap for this dataset, so here are its topics.')).toBeTruthy()
+  expect(await screen.findByText('No Highlights for this dataset, so here are its topics.')).toBeTruthy()
   expect(window.location.hash).toBe('#/topics')
 })
 it('does not conceal a non-404 deck error by opening Topics', async () => {

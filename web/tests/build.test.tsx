@@ -49,6 +49,11 @@ async function choose() {
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Thirty', { selector: 'strong' })
 }
+// The calendar lives under Advanced options and replaces the Days field while they are open.
+async function openAdvanced() {
+  fireEvent.click(document.querySelector('details.build-advanced > summary')!)
+  return screen.findByRole('button', { name: 'Date range' })
+}
 it('search only on submit, then build JSON includes chosen title, bounds and defaults', async () => {
   render(<Build info={info} />)
   expect(screen.queryByLabelText('Store link or ID')).toBeNull()
@@ -57,8 +62,9 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/search'))).toBe(false)
   fireEvent.submit(screen.getByLabelText('Search by name').closest('form')!)
   await screen.findByText('Thirty', { selector: 'strong' })
-  // The window is one date-range button under Advanced options: the last 30 days by default.
-  expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('30 days')
+  // The window is a Days field, the last 30 days by default; the calendar waits under Advanced options.
+  expect(screen.getByLabelText('Days')).toHaveProperty('value', '30')
+  expect(screen.queryByRole('button', { name: 'Date range' })).toBeNull()
   expect(screen.getByLabelText('Review limit').getAttribute('type')).toBe('number')
   expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('1')
   expect(screen.getByLabelText('Review limit').getAttribute('max')).toBeNull()
@@ -127,7 +133,7 @@ it('rebuilding waits for confirmation and preserves the selected product and opt
   results = [{ source: 'steam', app_id: '30', title: 'Thirty', exists: true, protected: false }]
   const nativeConfirm = vi.spyOn(window, 'confirm')
   render(<Build info={info} />); await choose()
-  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  fireEvent.click(await openAdvanced())
   fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
   fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '5000' } })
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }))
@@ -256,17 +262,50 @@ it('a dataset row’s Rebuild fills the form with its product and dates, then re
   fireEvent.click(screen.getByRole('button', { name: 'Rebuild Steam: Ten' }))
   expect(screen.getByLabelText('Search by name')).toHaveProperty('value', 'Ten')
   expect(screen.getByRole('radio', { name: 'Ten' })).toHaveProperty('checked', true)
+  // Its range ended five days ago, which only the calendar shows, so Advanced options open.
   expect(document.querySelector('details.build-advanced')).toHaveProperty('open', true)
   expect(screen.getByRole('button', { name: 'Date range' }).textContent).toContain('16 days')
+  expect(screen.queryByLabelText('Days')).toBeNull()
   fireEvent.click(document.querySelector<HTMLButtonElement>('.build-actions button:not(.btn-primary)')!)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Rebuild dataset' }))
   await screen.findByText('Embedding text…')
   expect(JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]?.body))).toEqual(
     { ...body, app_id: '10', title: 'Ten', days: 16, end_date: daysBefore(5), rebuild: true })
 })
+it('a Rebuild whose range ends today with the default locale keeps Advanced options closed', () => {
+  const datasets = [{ slug: 'steam_10', title: 'Ten', source_type: 'steam' as const, records: 10, topics: 2, window: 30, created_at: 1, protected: false, loaded: false,
+    has_unwrapped: true, app_id: '10', start_date: daysBefore(44), end_date: today }]
+  render(<Build info={info} datasets={datasets} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Rebuild Steam: Ten' }))
+  expect(document.querySelector('details.build-advanced')).toHaveProperty('open', false)
+  expect(screen.getByLabelText('Days')).toHaveProperty('value', '45')
+  expect(document.getElementById('build-days-end')).toBeNull()
+})
+it('Days counts back from the range end and gives way to the calendar under Advanced options', async () => {
+  render(<Build info={info} />); await choose()
+  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '90' } })
+  const range = await openAdvanced()
+  expect(range.textContent).toContain('90 days')
+  expect(screen.queryByLabelText('Days')).toBeNull()
+  // A calendar range ending earlier stays when Advanced options close; Days says where it ends.
+  fireEvent.click(range)
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+  const first = new Date(Date.now()); first.setUTCDate(1); first.setUTCMonth(first.getUTCMonth() - 1)
+  const label = (day: number) => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), day)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
+  fireEvent.click(screen.getByRole('button', { name: label(1) }))
+  fireEvent.click(screen.getByRole('button', { name: label(10) }))
+  fireEvent.click(document.querySelector('details.build-advanced > summary')!)
+  await waitFor(() => expect(screen.getByLabelText('Days')).toHaveProperty('value', '10'))
+  expect(document.getElementById('build-days-end')?.textContent).toContain('The days end on')
+  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '5' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Build' }))
+  await screen.findByText('Embedding text…')
+  const end = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), 10)).toISOString().slice(0, 10)
+  expect(JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')![1]?.body))).toEqual({ ...body, days: 5, end_date: end })
+})
 it('the date range takes a start and an end day from the calendar, in either order', async () => {
   render(<Build info={info} />); await choose()
-  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  fireEvent.click(await openAdvanced())
   fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
   const first = new Date(Date.now()); first.setUTCDate(1); first.setUTCMonth(first.getUTCMonth() - 1)
   const label = (day: number) => new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), day)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
@@ -402,7 +441,7 @@ it('submits values above the old caps without a hidden short window', async () =
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   await screen.findByText('Thirty', { selector: 'strong' })
   // Two years back: the calendar has no 365-day cap any more.
-  fireEvent.click(screen.getByRole('button', { name: 'Date range' }))
+  fireEvent.click(await openAdvanced())
   for (let i = 0; i < 24; i++) fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
   const start = new Date(Date.now()); start.setUTCDate(1); start.setUTCMonth(start.getUTCMonth() - 24)
   const startDay = start.toISOString().slice(0, 10)

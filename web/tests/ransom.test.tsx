@@ -19,7 +19,9 @@ it.each(['VERIFIED', 'PARTIAL', 'REJECTED'] as const)('shows %s fragments under 
     expect(tile.textContent).not.toContain('Record:')
     expect(tile.textContent).not.toContain('https://')
     expect(tile.querySelector('.sr-only')?.textContent).toContain('Oct 20, 2026')
-    expect(tile.getAttribute('href')).toMatch(/^#\/records\//)
+    // A tile opens its review on the store itself, in a new tab.
+    expect(tile.getAttribute('href')).toMatch(/^https:\/\//)
+    expect(tile.getAttribute('target')).toBe('_blank')
     // Tiles carry no check mark; the date and topic remain.
     expect(tile.textContent?.includes('✓')).toBe(false)
   }

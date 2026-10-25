@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { errorMessage, getTheme, isAbortError } from '../api/client'
 import { shiftingText } from '../api/drift'
-import { bucketDates, bucketUnit, percent, recentShare, rollingMean, RECENT_BUCKETS } from '../api/share'
+import { bucketDates, bucketLabel, bucketUnit, percent, recentShare, rollingMean, RECENT_BUCKETS } from '../api/share'
 import type { LabelAttempt, RunMeta, TemporalState, Theme, ThemeLabel, TrustBreakdown, VerificationResult } from '../api/types'
 import { CountUp } from './CountUp'
 import { Icon } from './Icon'
@@ -77,20 +77,20 @@ export function InsightCard({ insight, meta, detail = false, kind, charts, quote
         <span className="history-latest"><strong className="num">{count(recent.reviews)}</strong>{recent.reviews === 1 ? 'review' : 'reviews'} · last {recent.buckets} {unit}{recent.buckets === 1 ? '' : 's'}</span>
         <Sparkline values={rollingMean(daily)} bars={daily} label={`Reviews per ${unit}`} format={count} recent={RECENT_BUCKETS}
           series={{ bars: `the reviews each ${unit}`, line: `the ${RECENT_BUCKETS}-${unit} average`, latestBar: 'latest count', latestLine: 'latest average' }}
-          dates={bucketDates(state.origin, state.bucket_seconds, daily.length)} />
+          dates={bucketDates(state.origin, state.bucket_seconds, daily.length)} labelAt={bucketLabel(state.origin, state.bucket_seconds)} />
       </div>}
       {!charts && state && recent && !(daily && recent.reviews != null) && <div className="history">
         <span className="history-latest"><strong className="num">{percent(recent.share)}</strong>of reviews · last {recent.buckets} {unit}{recent.buckets === 1 ? '' : 's'}</span>
         <Sparkline values={state.s} bars={state.x} label={`Share of reviews per ${unit}`} format={percent} recent={RECENT_BUCKETS}
-          dates={bucketDates(state.origin, state.bucket_seconds, state.x!.length)} />
+          dates={bucketDates(state.origin, state.bucket_seconds, state.x!.length)} labelAt={bucketLabel(state.origin, state.bucket_seconds)} />
       </div>}
       {state && !recent && <div className="history"><span className="history-label">Smoothed share over time</span>
         {strength.length > 0 && <span className="history-latest"><strong className="num">{percent(strength[strength.length - 1])}</strong>smoothed share · latest</span>}
-        <Sparkline values={state.s} format={percent} /></div>}
+        <Sparkline values={state.s} format={percent} labelAt={bucketLabel(state.origin, state.bucket_seconds)} /></div>}
       {counts && <div className="history"><span className="history-label">{countsLabel}</span>
         <span className="history-latest"><strong className="num">{counts[counts.length - 1].toLocaleString()}</strong>latest bucket</span>
         <Sparkline values={counts} label={countsLabel} format={(value) => value.toLocaleString()}
-          dates={bucketDates(meta?.bucket_origin, meta?.bucket_seconds, counts.length)} /></div>}
+          dates={bucketDates(meta?.bucket_origin, meta?.bucket_seconds, counts.length)} labelAt={bucketLabel(meta?.bucket_origin, meta?.bucket_seconds)} /></div>}
       {control}
     </div>}
     {charts}

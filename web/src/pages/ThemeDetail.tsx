@@ -5,6 +5,7 @@ import type { RunMeta } from '../api/types'
 import { useResource } from '../hooks/useResource'
 import { InsightCard } from '../components/InsightCard'
 import { LoadState } from '../components/LoadState'
+import { RecordSourceLink } from '../components/RecordSourceLink'
 
 export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) {
   const load = useCallback((signal: AbortSignal) => getTheme(id, signal), [id])
@@ -22,7 +23,7 @@ export function ThemeDetail({ id, meta }: { id: string; meta: RunMeta | null }) 
         {looseText(result.data.drift) && <p className="drift-note">{looseText(result.data.drift)}</p>}
         {(result.data.drift.quotes ?? []).map((item) => <figure className="drift-quote" key={item.block_id}>
           <blockquote className="raw-text">{item.quote}</blockquote>
-          <figcaption><a href={`#/records/${encodeURIComponent(item.record_id)}`}>Open the review</a></figcaption>
+          <figcaption><RecordSourceLink id={item.record_id}>Open the review</RecordSourceLink></figcaption>
         </figure>)}
       </section>}
       <h2 className="section-title">Child themes · {result.data.children.length}</h2>

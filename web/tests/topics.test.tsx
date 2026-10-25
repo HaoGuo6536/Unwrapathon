@@ -57,14 +57,16 @@ describe('served topic list', () => {
     const state = { ...structuredClone(run.themes[0].state!), origin: 1791936000, bucket_seconds: 86400, n: [2, 10, 21, 13, 17, 11, 6, 7, 9], x: [.1, .1, .3, .2, .2, .2, .1, .1, .2] }
     const { container } = render(<TopicCard topic={{ ...topic(), state }} themes={[]} meta={run.meta} paged />)
     const [reviews, share] = screen.getAllByRole('radiogroup')
-    expect(within(reviews).getByRole('radio', { name: 'day' }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.click(within(reviews).getByRole('radio', { name: 'week' }))
+    // Both charts open on weeks. Oct 14-22 2026 starts on a Wednesday: weeks from Oct 12 and Oct 19.
     expect(within(reviews).getByRole('radio', { name: 'week' }).getAttribute('aria-checked')).toBe('true')
-    // Oct 14-22 2026 starts on a Wednesday: weeks from Oct 12 and Oct 19. The other chart keeps its own pick.
     expect(screen.getByRole('img', { name: /^Reviews per week over 2 weeks/ })).toBeTruthy()
     expect(container.querySelectorAll('.tc-bar')).toHaveLength(2)
-    expect(within(share).getByRole('radio', { name: 'day' }).getAttribute('aria-checked')).toBe('true')
-    fireEvent.keyDown(within(share).getByRole('radio', { name: 'day' }), { key: 'ArrowLeft' })
+    fireEvent.click(within(reviews).getByRole('radio', { name: 'day' }))
+    expect(within(reviews).getByRole('radio', { name: 'day' }).getAttribute('aria-checked')).toBe('true')
+    expect(container.querySelectorAll('.tc-bar')).toHaveLength(9)
+    // The other chart keeps its own pick.
+    expect(within(share).getByRole('radio', { name: 'week' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(within(share).getByRole('radio', { name: 'week' }), { key: 'ArrowRight' })
     expect(screen.getByRole('img', { name: /^Share of each month's reviews over 1 month/ })).toBeTruthy()
   })
   it.each([
@@ -133,8 +135,8 @@ describe('combined topic history', () => {
   it('prefers the state share chart when a topic has state', () => {
     render(<TopicCard topic={{ ...stateless(), state: run.themes[0].state }} themes={[]} meta={run.meta} />)
     // Daily counts give the topic its chart panels in place of the sparkline.
-    expect(screen.getByRole('img', { name: /^Reviews per day over 2 days Bars are the reviews each day/ })).toBeTruthy()
-    expect(screen.getByRole('img', { name: /^Share of each day's reviews over 2 days/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Reviews per week over \d+ weeks? Bars are the reviews each week/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Share of each week's reviews over \d+ weeks?/ })).toBeTruthy()
     expect(screen.queryByText(countsLabel)).toBeNull()
   })
   it('does not add a counts history to a theme without state', () => {

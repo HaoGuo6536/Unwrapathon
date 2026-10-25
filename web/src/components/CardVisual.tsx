@@ -44,13 +44,17 @@ function ShapeCanvas({ drawing, motion, play, active }: { drawing: Drawing; moti
   return <canvas ref={ref} className={`card-canvas ${drawing.kind}`} aria-hidden="true" />
 }
 
-// C4 and C7: two jars filled to the two shares, labelled underneath.
+// C4 and C7: two jars labelled underneath with the two shares. The right-hand jar is always
+// full and the left one is filled relative to it (user brief, 2026-10-25), so 5% against 7%
+// reads as a jar about 70% full beside a full one; the labels keep the real shares.
 function Jars({ jars }: { jars: { name: string; value: number; tone: Tone }[] }) {
   const jarW = 168, jarH = 300, base = 380, neck = 34, shoulder = 26
+  const reference = jars[jars.length - 1]?.value ?? 0
+  const fill = (value: number, i: number) => i === jars.length - 1 ? 1 : reference > 0 ? Math.min(1, value / reference) : value > 0 ? 1 : 0
   return <Stage className="jars">{jars.map((jar, i) => {
     const x = W / 2 + (i ? 40 : -40 - jarW), inner = jarH - neck - shoulder - 6
     const outline = `M${x + 34} ${base - jarH} h${jarW - 68} v${neck} l${34} ${shoulder} V${base} H${x} V${base - jarH + neck + shoulder} l34 ${-shoulder} Z`
-    const level = Math.max(0.004, Math.min(1, jar.value)) * inner
+    const level = Math.max(0.004, fill(jar.value, i)) * inner
     return <g key={jar.name} className="jar" style={delay(i * 700)}>
       <rect className={`jar-fill tone-${jar.tone}`} x={x + 6} y={base - 6 - level} width={jarW - 12} height={level} />
       <path className="jar-glass" d={outline} />

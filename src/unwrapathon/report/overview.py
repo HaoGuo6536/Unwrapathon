@@ -30,7 +30,16 @@ until up very was wasn't we we'd we'll we're we've were weren't what what's when
 where where's which while who who's whom why why's with won't would wouldn't you you'd
 you'll you're you've your yours yourself yourselves also really even still much get got
 one like game games play played playing good great review reviews
+ever every any anything something everything nothing thing things lot lots way ways make
+makes made want wants need needs know think see use used using say said well back now
+many always since though yet actually literally definitely pretty quite bit little keep
+keeps try trying going gonna wanna please pls plz app apps time times overall
 """.split())
+
+
+def _title_words(title):
+    """The product's own name never ranks as a keyword: every review of Minecraft says it."""
+    return frozenset(_WORD.findall(title.casefold())) if isinstance(title, str) else frozenset()
 
 
 def _object(path):
@@ -147,9 +156,12 @@ class OverviewSnapshot:
                 if day in daily:
                     daily[day]["count"] += 1
                     daily[day][row["sentiment"]] += 1
-        keyword_counts = Counter(word for row in self.rows for word in self.tokens[row["record_id"]])
         display = _object(directory / "display.json")
         title = display.get("title")
+        # Ranking only: the keyword filter still matches a review that names the product.
+        named = _title_words(title) | _title_words(run.dataset.replace("_", " "))
+        keyword_counts = Counter(word for row in self.rows for word in self.tokens[row["record_id"]]
+                                 if word not in named)
         self.summary = {
             "dataset": run.dataset, "source_type": run.source_type.value,
             "product": {"title": title if isinstance(title, str) and title.strip() else run.dataset,

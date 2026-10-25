@@ -7,6 +7,7 @@ import { LoadState } from '../components/LoadState'
 import { ReviewActivity, ReviewSentimentChart } from '../components/OverviewCharts'
 import { useResource } from '../hooks/useResource'
 import { humanDate, windowText } from '../presentation'
+import { takeEntry, usePageEdges } from '../tab-scroll'
 import './overview.css'
 
 const DEFAULT_FILTERS: OverviewFilters = { sentiment: 'all', rating: 'all', keyword: '', q: '', sort: 'newest', offset: 0, limit: 5 }
@@ -18,6 +19,25 @@ const safeSource = (uri: string | null) => { try { return uri && ['https:', 'htt
 
 export function Overview({ dataset }: { dataset?: Dataset }) {
   const result = useResource(loadOverview)
+  usePageEdges('/overview')
+  // Reached by scrolling up out of Unwrapped: open at the bottom, where that scroll comes from.
+  // Panels below the charts keep loading, so the page stays pinned to its bottom while it grows
+  // (for a moment at most), until the reader scrolls or types.
+  const loaded = !!result.data
+  useEffect(() => {
+    if (!loaded || takeEntry('/overview') !== 'end') return
+    const until = performance.now() + 1500
+    let frame = 0
+    const pin = () => {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+      frame = performance.now() < until ? requestAnimationFrame(pin) : 0
+    }
+    const release = () => cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(pin)
+    const events = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const
+    events.forEach((name) => window.addEventListener(name, release, { once: true, passive: true }))
+    return () => { release(); events.forEach((name) => window.removeEventListener(name, release)) }
+  }, [loaded])
   return <section className="page overview-page" aria-label="Overview">
     <LoadState {...result} />
     {result.data && <OverviewDashboard key={result.data.dataset} data={result.data} dataset={dataset} />}
@@ -42,7 +62,7 @@ function ProductSummary({ data, dataset }: { data: OverviewData; dataset?: Datas
     <div className="ov-product-copy">
       <h1 id="ov-product-title">{title}</h1>
       <p className="ov-product-meta"><span>{sources[data.product.source_type]}</span><span>{number(data.total_reviews)} reviews</span></p>
-      <p className="ov-product-description">A closer look at what people are saying. Explore recurring keywords, track review activity, and inspect the feedback behind the numbers.</p>
+      <p className="ov-product-description">A closer look at what people are saying. Explore recurring keywords, track review activity, and inspect feedback.</p>
       <p className="ov-product-window">{data.window.start && data.window.end ? windowText(data.window) : 'Review dates unavailable'}</p>
       <div className="ov-product-links"><a href="#/topics">Explore topics <Icon name="chevron" size={13} /></a>
         {source && <a href={source} target="_blank" rel="noopener noreferrer">View on {sources[data.product.source_type]} <Icon name="chevron" size={13} /></a>}</div>
@@ -200,7 +220,8 @@ function OverviewDashboard({ data, dataset }: { data: OverviewData; dataset?: Da
             </fieldset>
           </div>
         </section>
-  const reviewsPanel = <section className="ov-panel ov-reviews" aria-labelledby="ov-reviews-title" aria-busy={reviews.loading}>
+  // Scrolling over the reviews reads them; it never carries on into Highlights (tab-scroll.ts).
+  const reviewsPanel = <section className="ov-panel ov-reviews" aria-labelledby="ov-reviews-title" aria-busy={reviews.loading} data-tab-scroll="stay">
           <div className="ov-panel-heading ov-reviews-heading">
             <h2 id="ov-reviews-title">Reviews</h2>
             <div className="ov-review-tools"><span role="status" className="ov-muted">{shown ? `${number(shown.matched_reviews)} ${filtered ? 'matching' : 'total'}` : 'Loading…'}</span>

@@ -35,10 +35,15 @@ export function bucketUnit(seconds: number | null | undefined): string {
 }
 
 export function bucketDates(origin: number | null | undefined, seconds: number | null | undefined, buckets: number): [string, string] | undefined {
-  if (origin == null || !seconds || buckets < 1 || !Number.isFinite(origin)) return undefined
-  const date = (bucket: number) => new Date((origin + bucket * seconds) * 1000)
-    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  const date = bucketLabel(origin, seconds)
+  if (!date || buckets < 1) return undefined
   return [date(0), date(buckets - 1)]
+}
+// One bucket's start date, for a chart's hover readout.
+export function bucketLabel(origin: number | null | undefined, seconds: number | null | undefined): ((bucket: number) => string) | undefined {
+  if (origin == null || !seconds || !Number.isFinite(origin)) return undefined
+  return (bucket) => new Date((origin + bucket * seconds) * 1000)
+    .toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 }
 
 // A round axis top for counts: three equal steps of 1, 2 or 5 times a power of ten.

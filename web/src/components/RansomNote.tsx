@@ -1,7 +1,7 @@
 import type { RansomAnswer } from '../api/types'
 import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
-import { evidenceHref, fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT, shortLabel } from '../presentation'
+import { evidenceHref, fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT, shortLabel, webSource } from '../presentation'
 import { useEvidenceLabels } from './EvidenceLabels'
 import { VerdictBadge } from './VerdictBadge'
 import { ReviewDropBox } from './ReviewDropBox'
@@ -35,7 +35,9 @@ export function RansomNote({ answer, showBadge = true, showTopics = true, presen
     {answer.error && <p className="ransom-fallback">{answer.error}</p>}
     <ol className="ransom-fragments" aria-label="Review fragments in assembled order">
       {fragments.map((fragment, index) => <li key={`${index}:${fragment.record_id}`}>
-        <a className="ransom-tile" style={{ ...fragmentStyle(fragment.quote), '--i': index } as CSSProperties} href={`#/records/${encodeURIComponent(fragment.record_id)}`}>
+        {/* A tile opens its review on the store itself. */}
+        <a className="ransom-tile" style={{ ...fragmentStyle(fragment.quote), '--i': index } as CSSProperties} href={webSource(fragment.source_uri)}
+          target="_blank" rel="noopener noreferrer">
           <span className="tile-quote">{fragment.quote}</span>
           <span className="sr-only"> · {humanDate(fragment.date)} · Topic: {labels[fragment.theme_id] ?? fragment.theme_id}</span>
           <span className="fragment-provenance" aria-hidden="true">{humanDate(fragment.date)} · Topic: {labels[fragment.theme_id] ?? fragment.theme_id}<br />

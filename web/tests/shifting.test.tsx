@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import type { RunArtifact } from '../src/api/types'
 import { looseText, shiftingText } from '../src/api/drift'
 import { ThemeDetail } from '../src/pages/ThemeDetail'
@@ -28,7 +28,9 @@ describe('Why Shifting detail evidence', () => {
     expect(section.textContent).toContain('Shifting · as of 1970-01-02. Synthetic-calibrated')
     expect(within(section).getByRole('heading', { name: 'Why Shifting' })).toBeTruthy()
     expect(section.querySelector('blockquote')?.textContent).toBe(value.drift!.quotes![0].quote)
-    expect(section.querySelector('figcaption a')?.getAttribute('href')).toBe(`#/records/${encodeURIComponent(value.drift!.quotes![0].record_id)}`)
+    // The quote links straight to its review's store page, once the record's address is known.
+    const source = run.records[value.drift!.quotes![0].record_id].source_uri
+    await waitFor(() => expect(section.querySelector('figcaption a')?.getAttribute('href')).toBe(source))
     expect(section.textContent).not.toContain('Block: b1')
     expect(section.textContent).toContain('Synthetic-calibrated threshold')
     expect(section.textContent).not.toContain('✓')

@@ -16,6 +16,10 @@ export function fragmentStyle(text: string): CSSProperties {
   } as CSSProperties
 }
 
+// A review's own page on its store (Steam, Google Play), opened directly; only web links count.
+export function webSource(uri: string | null | undefined): string | undefined {
+  try { return uri && ['https:', 'http:'].includes(new URL(uri).protocol) ? uri : undefined } catch { return undefined }
+}
 export function evidenceHref(id: string, themeIds: string[] = []) {
   return `#/${themeIds.includes(id) ? 'themes' : 'topics'}/${encodeURIComponent(id)}`
 }

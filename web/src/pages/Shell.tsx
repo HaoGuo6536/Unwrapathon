@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { configureDataset, getThemes } from '../api/client'
 import { detectHub } from '../api/hub'
 import type { HubMode } from '../api/hub'
+import type { Dataset, RunMeta } from '../api/types'
+import { rangeText, spanDays, toDay } from '../dates'
+import { reducedMotion } from '../motion'
 import { DatasetPicker } from '../components/DatasetPicker'
 import { Build } from './Build'
 import { useResource } from '../hooks/useResource'
@@ -11,18 +15,15 @@ import { Themes } from './Themes'
 import { Overview } from './Overview'
 import { ThemeDetail } from './ThemeDetail'
 import { Unwrapped } from './Unwrapped'
-import { RecordView, TopicDetail } from './EvidenceDetail'
+import { TopicDetail } from './EvidenceDetail'
 import { EvidenceLabels } from '../components/EvidenceLabels'
 
 // Home is the Build page on a hub and the deck in single mode, which cannot build.
-function readRoute(home = '/unwrapped') {
-  const hash = window.location.hash.slice(1) || home
+function readRoute(home = '/unwrapped', hash = window.location.hash.slice(1) || home) {
   if (hash === '/emerging') return { path: '/overview' }
   if (hash === '/overview' || hash === '/unwrapped' || hash === '/topics' || hash === '/build') return { path: hash }
-  for (const kind of ['topics', 'records']) {
-    if (hash.startsWith(`/${kind}/`)) {
-      try { return { path: `/${kind}/detail`, id: decodeURIComponent(hash.slice(kind.length + 2)) } } catch { /* Show not found. */ }
-    }
+  if (hash.startsWith('/topics/')) {
+    try { return { path: '/topics/detail', id: decodeURIComponent(hash.slice('/topics/'.length)) } } catch { /* Show not found. */ }
   }
   if (hash.startsWith('/themes/')) {
     try { return { path: '/theme', id: decodeURIComponent(hash.slice('/themes/'.length)) } } catch { /* Show not found. */ }
@@ -30,6 +31,22 @@ function readRoute(home = '/unwrapped') {
   return { path: '/not-found' }
 }
 const brand = (home = '/unwrapped') => <a href={`#${home}`} className="brand"><BrandMark /><span>Unspooled</span></a>
+// The top-bar tabs in order: moving to a later one slides the page in from the right, an
+// earlier one from the left, like the deck's pages (user brief, 2026-10-25).
+const TABS = ['/build', '/overview', '/unwrapped', '/topics']
+
+// The reviews' date range, shown in one place on the three dataset tabs. It comes from the
+// run's daily buckets, which cover the same reviews as the Overview and the deck; a hub's
+// dataset row stands in until the run has loaded.
+function DatasetWindow({ meta, row }: { meta: RunMeta | null; row?: Dataset }) {
+  const origin = meta?.bucket_origin, seconds = meta?.bucket_seconds, latest = meta?.latest_bucket
+  const span = origin != null && seconds && latest != null ? [toDay(origin * 1000), toDay((origin + latest * seconds) * 1000)]
+    : row?.start_date && row.end_date ? [row.start_date, row.end_date] : null
+  if (!span) return null
+  const days = spanDays(span[0], span[1])
+  return <p className="dataset-window">{rangeText(span[0], span[1])}
+    <span className="dataset-window-days">{days.toLocaleString('en-US')} {days === 1 ? 'day' : 'days'}</span></p>
+}
 export default function Shell() {
   const mode = useResource(detectHub)
   useEffect(() => () => configureDataset(null), [])
@@ -44,8 +61,8 @@ function DatasetShell({ mode }: { mode: HubMode }) {
   const home = mode.info ? '/build' : '/unwrapped'
   const [route, setRoute] = useState(() => readRoute(home))
   const [deckVisited, setDeckVisited] = useState(route.path === '/unwrapped')
-  const [recordBack, setRecordBack] = useState('#/topics')
   const positions = useRef<Record<string, number>>({})
+  const header = useRef<HTMLElement>(null)
   const previousHash = useRef(window.location.hash || `#${home}`)
   const [deckMissing, setDeckMissing] = useState(false)
   const onUnavailable = useCallback(() => {
@@ -68,47 +85,64 @@ function DatasetShell({ mode }: { mode: HubMode }) {
     let frame = 0
     const navigate = () => {
       const next = window.location.hash || `#${home}`
+      const from = TABS.indexOf(readRoute(home, previousHash.current.slice(1) || home).path), to = TABS.indexOf(readRoute(home).path)
       positions.current[previousHash.current] = window.scrollY
-      if (next.startsWith('#/records/') && !previousHash.current.startsWith('#/records/')) setRecordBack(previousHash.current)
       previousHash.current = next
-      if (next === '#/unwrapped') setDeckVisited(true)
-      setRoute(readRoute(home))
+      const show = () => {
+        if (next === '#/unwrapped') setDeckVisited(true)
+        setRoute(readRoute(home))
+      }
+      // Between two tabs the page slides sideways; the header stays (see .view-transition).
+      if (from >= 0 && to >= 0 && from !== to && typeof document.startViewTransition === 'function' && !reducedMotion()) {
+        document.documentElement.dataset.slide = to > from ? 'forward' : 'back'
+        document.startViewTransition(() => flushSync(show))
+      } else show()
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => window.scrollTo(0, positions.current[next] ?? 0))
     }
     window.addEventListener('hashchange', navigate)
     return () => { window.removeEventListener('hashchange', navigate); cancelAnimationFrame(frame) }
   }, [home])
+  // The Research page's yarn hero stays put under the header, whatever height it wraps to.
+  useEffect(() => {
+    const element = header.current
+    if (!element || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(() => document.documentElement.style.setProperty('--header-h', `${element.offsetHeight}px`))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const tab = (path: string, name: string) => <a href={`#${path}`} aria-current={route.path === path ? 'page' : undefined}>{name}</a>
-  // The dataset picker belongs to the three dataset tabs, not to Build or detail pages.
+  // The date range belongs to the three dataset tabs; the picker to those and to Research.
   const datasetTab = route.path === '/overview' || route.path === '/unwrapped' || route.path === '/topics'
+  const pickerTab = datasetTab || route.path === '/build'
+  const selectedRow = mode.datasets.find((row) => row.slug === mode.selected)
   return <EvidenceLabels themes={result.data?.themes ?? []} enabled={canRead}><div className={`app-shell${route.path === '/overview' ? ' app-shell-overview' : ''}`}>
     <a className="skip-link" href="#main" onClick={(event) => {
       event.preventDefault()
       document.getElementById('main')?.focus()
     }}>Skip to content</a>
-    <header className="site-header">
+    <header className="site-header" ref={header}>
       {brand(home)}
       <nav className="site-nav" aria-label="Main navigation">
-        {mode.info && tab('/build', 'Add a game or app')}{tab('/overview', 'Overview')}{tab('/unwrapped', 'Unwrapped')}{tab('/topics', 'Topics')}</nav>
-      {datasetTab && (mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
-        <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>)}
+        {mode.info && tab('/build', 'Research')}{tab('/overview', 'Overview')}{tab('/unwrapped', 'Highlights')}{tab('/topics', 'Topics')}</nav>
+      {pickerTab && (mode.info ? <DatasetPicker datasets={mode.datasets} selected={mode.selected} /> :
+        datasetTab && <p className="dataset">Dataset <strong>{meta ? dataset || 'dataset unknown' : 'loading…'}</strong></p>)}
     </header>
+    {datasetTab && canRead && <DatasetWindow meta={meta} row={selectedRow} />}
     <main id="main" tabIndex={-1}>
       {/* With no dataset in the link, the hub picks the last one used or the top of the list,
           so nothing is selected only for an unknown link or an empty hub. */}
       {mode.info && !canRead && route.path !== '/build' && <p className="notice">{mode.unknown !== null ? `Unknown dataset: ${mode.unknown}. Choose a dataset above.`
-        : <>No datasets available. <a href="#/build">Add a game or app</a> to get started.</>}</p>}
+        : <>No datasets available. <a href="#/build">Research a game or app</a> to get started.</>}</p>}
       {route.path === '/build' ? (mode.info ? <Build info={mode.info} datasets={mode.datasets} /> :
-        <section className="page"><h1 className="page-title">Add a game or app</h1><p className="page-lede">Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
-      {route.path === '/overview' && canRead && <Overview dataset={mode.datasets.find((row) => row.slug === mode.selected)} />}
+        <section className="page"><h1 className="page-title">Research</h1><p className="page-lede">Start scripts/hub.py to build games and apps from the React UI.</p></section>) : <>
+      {route.path === '/overview' && canRead && <Overview dataset={selectedRow} />}
       {canRead && route.path !== '/overview' && <LoadState {...result} />}
       {result.data && <>
         {deckVisited && <div className="deck-host" hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} meta={meta} /></div>}
         {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing} />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
         {route.path === '/topics/detail' && route.id && <TopicDetail key={route.id} id={route.id} themes={result.data.themes} meta={meta} />}
-        {route.path === '/records/detail' && route.id && <RecordView key={route.id} id={route.id} backHref={recordBack} />}
         {route.path === '/not-found' && <section className="page"><h1 className="page-title">Page not found</h1><p className="page-lede">That address does not match a topic, theme or tab.</p><a className="back-link" href="#/topics">← Return to topics</a></section>}
       </>}
       </>}

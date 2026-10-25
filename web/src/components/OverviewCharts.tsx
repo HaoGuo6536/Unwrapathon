@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import type { OverviewActivity, OverviewData, ReviewSentiment } from '../api/types'
 import { chartCeiling } from '../api/share'
+import { ChartHover } from './ChartHover'
 import './overview-charts.css'
 
 const sentimentOrder: ReviewSentiment[] = ['positive', 'neutral', 'negative', 'unrated']
@@ -70,22 +71,30 @@ export function ReviewActivity({ data }: { data: OverviewData }) {
         <div className="ov-chart-y-axis" aria-hidden="true">
           {ticks.map((tick, index) => <span key={tick} style={{ top: `${index * 100 / 3}%` }}>{number.format(tick)}</span>)}
         </div>
-        <svg className="ov-activity-plot" viewBox="0 0 700 128" preserveAspectRatio="none" role="img" aria-labelledby={`${id}-title ${id}-description`}>
-          <title id={`${id}-title`}>Daily review counts</title>
-          <desc id={`${id}-description`}>{summary}</desc>
-          {ticks.map((tick, index) => <line key={tick} className="ov-chart-gridline" x1="0" x2="700" y1={index * 128 / 3} y2={index * 128 / 3} />)}
-          {days.map((day, index) => <g key={day.date}>
-            {series.map((sentiment, seriesIndex) => {
-              const barWidth = 13
-              const groupWidth = series.length * barWidth + (series.length - 1) * 4
-              const height = day[sentiment] / ceiling * 128
-              return <rect key={sentiment} className={`ov-chart-bar ov-tone-${sentiment}`}
-                x={index * 100 + (100 - groupWidth) / 2 + seriesIndex * 17} y={128 - height} width={barWidth} height={height}>
-                <title>{formatDate(day.date)}: {number.format(day[sentiment])} {sentimentLabels[sentiment].toLowerCase()} reviews</title>
-              </rect>
-            })}
-          </g>)}
-        </svg>
+        {/* Each day's whole column is its hover target; the tooltip lists every series that day. */}
+        <ChartHover count={days.length} label="Daily review counts" indexAt={(x) => Math.floor(x * days.length)}
+          anchor={(index) => ({ x: (index + .5) / days.length, y: 1 - Math.max(0, ...series.map(sentiment => days[index][sentiment])) / ceiling })}
+          readout={(index) => ({ title: formatDate(days[index].date, true), rows: [
+            ...series.map(sentiment => ({ value: number.format(days[index][sentiment]), label: sentimentLabels[sentiment].toLowerCase(), tone: `ov-tone-${sentiment}` })),
+            ...(series.length > 1 ? [{ value: number.format(days[index].count), label: 'reviews in all' }] : []),
+          ] })}>
+          {(active) => <svg className="ov-activity-plot" viewBox="0 0 700 128" preserveAspectRatio="none" role="img" aria-labelledby={`${id}-title ${id}-description`}>
+            <title id={`${id}-title`}>Daily review counts</title>
+            <desc id={`${id}-description`}>{summary}</desc>
+            {active !== null && <rect className="ov-chart-band" x={active * 100} y="0" width="100" height="128" />}
+            {ticks.map((tick, index) => <line key={tick} className="ov-chart-gridline" x1="0" x2="700" y1={index * 128 / 3} y2={index * 128 / 3} />)}
+            {days.map((day, index) => <g key={day.date} className={active !== null && active !== index ? 'is-dim' : undefined}>
+              {series.map((sentiment, seriesIndex) => {
+                // A day's bars take up to 72% of its slot, 4 apart, and never grow past 30 wide.
+                const barWidth = Math.min(30, (72 - (series.length - 1) * 4) / series.length)
+                const groupWidth = series.length * barWidth + (series.length - 1) * 4
+                const height = day[sentiment] / ceiling * 128
+                return <rect key={sentiment} className={`ov-chart-bar ov-tone-${sentiment}`}
+                  x={index * 100 + (100 - groupWidth) / 2 + seriesIndex * (barWidth + 4)} y={128 - height} width={barWidth} height={height} />
+              })}
+            </g>)}
+          </svg>}
+        </ChartHover>
         <div className="ov-chart-x-axis" aria-hidden="true">
           {days.map(day => <span key={day.date}><span className="ov-axis-month">{formatDate(day.date).split(' ')[0]} </span>{dateValue(day.date)?.getUTCDate() ?? day.date}</span>)}
         </div>
@@ -116,23 +125,31 @@ export function ReviewSentimentChart({ data }: { data: OverviewData }) {
   const series = sourceSentiments(data).filter(sentiment => sentiment !== 'unrated' || data.sentiment.unrated > 0)
   const total = sentimentOrder.reduce((sum, sentiment) => sum + data.sentiment[sentiment], 0)
   const percentage = (value: number) => total ? Math.round(value / total * 100) : 0
+  // Where each segment ends, in reviews from the bar's left end.
+  const edges = series.map((_, index) => series.slice(0, index + 1).reduce((sum, sentiment) => sum + data.sentiment[sentiment], 0))
 
   return <section className="ov-panel ov-sentiment" aria-labelledby={`${id}-heading`}>
     <div className="ov-chart-heading">
       <h2 className="ov-panel-heading" id={`${id}-heading`}>Review sentiment</h2>
       <span className="ov-muted ov-sentiment-total">{number.format(total)} reviews · Full dataset</span>
     </div>
-    {total > 0 ? <svg className="ov-sentiment-bar" viewBox="0 0 1000 20" preserveAspectRatio="none" role="img" aria-labelledby={`${id}-title ${id}-description`}>
-      <title id={`${id}-title`}>Review sentiment distribution</title>
-      <desc id={`${id}-description`}>{series.map(sentiment => `${sentimentLabels[sentiment]}: ${number.format(data.sentiment[sentiment])} reviews, ${percentage(data.sentiment[sentiment])}%`).join('. ')}.</desc>
-      {series.map((sentiment, index) => {
-        const width = data.sentiment[sentiment] / total * 1000
-        const x = series.slice(0, index).reduce((sum, preceding) => sum + data.sentiment[preceding], 0) / total * 1000
-        return <rect key={sentiment} className={`ov-chart-bar ov-tone-${sentiment}`} x={x} y="0" width={width} height="20">
-          <title>{sentimentLabels[sentiment]}: {number.format(data.sentiment[sentiment])} reviews</title>
-        </rect>
-      })}
-    </svg> : <div className="ov-sentiment-no-data">No reviews available</div>}
+    {total > 0 ? <ChartHover count={series.length} label="Review sentiment distribution"
+      indexAt={(x) => { const index = edges.findIndex(edge => x * total < edge); return index < 0 ? series.length - 1 : index }}
+      anchor={(index) => ({ x: (edges[index] - data.sentiment[series[index]] / 2) / total, y: 0 })}
+      readout={(index) => ({ title: sentimentLabels[series[index]], rows: [
+        { value: number.format(data.sentiment[series[index]]), label: 'reviews', tone: `ov-tone-${series[index]}` },
+        { value: `${percentage(data.sentiment[series[index]])}%`, label: `of ${number.format(total)}` },
+      ] })}>
+      {(active) => <svg className="ov-sentiment-bar" viewBox="0 0 1000 20" preserveAspectRatio="none" role="img" aria-labelledby={`${id}-title ${id}-description`}>
+        <title id={`${id}-title`}>Review sentiment distribution</title>
+        <desc id={`${id}-description`}>{series.map(sentiment => `${sentimentLabels[sentiment]}: ${number.format(data.sentiment[sentiment])} reviews, ${percentage(data.sentiment[sentiment])}%`).join('. ')}.</desc>
+        {series.map((sentiment, index) => {
+          const width = data.sentiment[sentiment] / total * 1000
+          const x = (edges[index] - data.sentiment[sentiment]) / total * 1000
+          return <rect key={sentiment} className={`ov-chart-bar ov-tone-${sentiment}${active !== null && active !== index ? ' is-dim' : ''}`} x={x} y="0" width={width} height="20" />
+        })}
+      </svg>}
+    </ChartHover> : <div className="ov-sentiment-no-data">No reviews available</div>}
     <dl className={`ov-sentiment-metrics ov-sentiment-metrics-${series.length === 2 ? 'two' : series.length === 4 ? 'four' : 'three'}`}>
       {series.map(sentiment => <div className={`ov-sentiment-metric ov-tone-${sentiment}`} key={sentiment}>
         <SentimentFace sentiment={sentiment} />

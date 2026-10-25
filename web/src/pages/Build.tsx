@@ -6,7 +6,7 @@ import type { BuildJob, BuildRequest, Dataset, HubInfo, SearchResult } from '../
 import { BuildProgress, DatasetRow } from '../components/BuildProgress'
 import { datasetLabel } from '../components/DatasetPicker'
 import { DateRangePicker } from '../components/DateRangePicker'
-import { requestRange, shiftDay, spanDays, todayUtc } from '../dates'
+import { formatDay, requestRange, shiftDay, spanDays, todayUtc } from '../dates'
 import { DotWord } from '../components/DotWord'
 import { YarnHero } from '../components/YarnHero'
 import { RebuildDialog } from '../components/RebuildDialog'
@@ -26,15 +26,19 @@ function latestJobs(jobs: BuildJob[]) {
 // What a row's Rebuild puts back into the form: the product, its date range and, when a build
 // of it is known, that build's limit and locale.
 interface Refill { source: 'steam' | 'gplay'; app_id: string; title: string; start?: string | null; end?: string | null; request?: BuildRequest }
+// The locale Advanced options start with.
+const LOCALE = { language: 'english', lang: 'en', country: 'us' }
 
 export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Dataset[] }) {
   const [source, setSource] = useState<'steam' | 'gplay'>('steam')
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
-  const [options, setOptions] = useState(() => ({ start: shiftDay(todayUtc(), -29), end: todayUtc(), max_items: 10000, language: 'english', lang: 'en', country: 'us',
+  const [options, setOptions] = useState(() => ({ start: shiftDay(todayUtc(), -29), end: todayUtc(), max_items: 10000, ...LOCALE,
     offline: info.offline, rehearse_c8: true, chunk_days: 0 }))
   const [advanced, setAdvanced] = useState(false)
+  // The Days field's text while it is being edited; otherwise it shows the range's length.
+  const [daysText, setDaysText] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -117,13 +121,15 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     pending.current?.abort()
     const product: SearchResult = { source: target.source, app_id: target.app_id, title: target.title, exists: true, protected: false }
     setSource(target.source); setQuery(target.title); setRows([product]); setSelected(product)
-    setExists(null); setError(''); setSearching(false); setAdvanced(true)
-    setOptions((current) => {
-      const end = target.end && target.end <= todayUtc() ? target.end : current.end
-      const start = target.start && target.start <= end ? target.start : current.start
-      const { max_items, language, lang, country } = target.request ?? current
-      return { ...current, max_items, language, lang, country, end, start }
-    })
+    setExists(null); setError(''); setSearching(false); setDaysText(null)
+    const end = target.end && target.end <= todayUtc() ? target.end : options.end
+    const start = target.start && target.start <= end ? target.start : options.start
+    const { max_items, language, lang, country } = target.request ?? options
+    setOptions((current) => ({ ...current, max_items, language, lang, country, end, start }))
+    // Advanced options hold the end date and locale; open them only when the refill needs
+    // them to show what it put back: a range not ending today, or a locale other than the default.
+    setAdvanced(end !== todayUtc() || (target.source === 'steam' ? language !== LOCALE.language
+      : lang !== LOCALE.lang || country !== LOCALE.country))
     setRefilled((value) => value + 1)
     top.current?.scrollIntoView?.({ behavior: reducedMotion() ? 'auto' : 'smooth', block: 'start' })
   }
@@ -133,6 +139,14 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
   const update = (key: string, value: string | number | boolean) => {
     setOptions((current) => ({ ...current, [key]: value }))
+    setExists(null); setError('')
+  }
+  // Days counts back from the range's end, which stays where it is (today unless the
+  // calendar under Advanced options moved it).
+  function changeDays(text: string) {
+    setDaysText(text)
+    const days = Number(text)
+    if (Number.isSafeInteger(days) && days >= 1) setOptions((current) => ({ ...current, start: shiftDay(current.end, 1 - days) }))
     setExists(null); setError('')
   }
   const disabled = busy || searching
@@ -188,17 +202,23 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     <form onSubmit={(event) => { event.preventDefault(); if (body) void start(body) }}>
       <fieldset className="build-options" disabled={busy}><legend className="sr-only">Build options</legend>
         <div className="build-fields">
+          {/* Days gives way to the calendar while Advanced options are open. */}
+          {!advanced && <label>Days<input type="number" min={1} step={1} required value={daysText ?? spanDays(startDay, endDay)}
+            aria-describedby={endDay !== todayUtc() ? 'build-days-end' : undefined}
+            onChange={(event) => changeDays(event.target.value)} onBlur={() => setDaysText(null)} /></label>}
           <label>Review limit<input type="number" min={1} step={1} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
         </div>
-        <details className="build-advanced" open={advanced} onToggle={(event) => setAdvanced(event.currentTarget.open)}>
+        {!advanced && endDay !== todayUtc() && <p className="quiet build-hint" id="build-days-end">
+          The days end on {formatDay(endDay, { month: 'short', day: 'numeric', year: 'numeric' })}; change that under Advanced options.</p>}
+        <details className="build-advanced" open={advanced} onToggle={(event) => { setAdvanced(event.currentTarget.open); setDaysText(null) }}>
           <summary>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" strokeWidth="2" /></svg>
             Advanced options
           </summary>
           <div className="build-fields">
-            <div className="build-field-wide"><label htmlFor="build-dates">Date range</label>
+            {advanced && <div className="build-field-wide"><label htmlFor="build-dates">Date range</label>
               <DateRangePicker id="build-dates" start={options.start} end={options.end} max={todayUtc()}
-                onChange={(start, end) => setOptions((current) => ({ ...current, start, end }))} /></div>
+                onChange={(start, end) => setOptions((current) => ({ ...current, start, end }))} /></div>}
             {source === 'steam' ? <label>Language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
               <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
               <label>Region<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>

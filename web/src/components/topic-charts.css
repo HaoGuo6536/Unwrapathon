@@ -33,6 +33,14 @@
 .tc-line { fill: none; stroke: var(--fg); stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .tc-line-accent { stroke: var(--tc-mark); }
 .tc-dot { stroke: var(--tc-mark); stroke-width: 7; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+/* Hover: a bar's slot lights and the bar goes solid; a point gets a hairline and a larger dot. */
+.tc-band { fill: var(--fg); opacity: .07; }
+.tc-hair { stroke: var(--fg-3); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.tc-bar.is-active { opacity: 1; }
+.tc-dot.is-active { stroke-width: 11; }
+/* Tooltip keys: the topic's mark colour, and the cream average line. */
+.tc-key-mark { color: var(--tc-mark); }
+.tc-key-line { color: var(--fg); }
 .tc-x { position: relative; grid-column: 2; height: 18px; margin-top: 6px; font-family: var(--font-ui); font-size: .6875rem; color: var(--fg-2); }
 .tc-x span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .tc-x span:first-child { transform: none; }
@@ -48,6 +56,7 @@
 .topic-slide .tc-panel { min-height: 0; }
 .topic-slide .tc-plot { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(56px, 1fr) auto; }
 .topic-slide .tc-plot svg { height: 100%; min-height: 0; }
+.topic-slide .tc-plot .chart-hover { min-height: 0; }
 @media (forced-colors: active) {
   .tc-bar, .tc-swatch { fill: CanvasText; background: CanvasText; }
   .tc-dot { stroke: CanvasText; }

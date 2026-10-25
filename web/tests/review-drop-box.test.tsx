@@ -72,7 +72,7 @@ it('makes a 500-word review completely available through ordered continuation pa
   expect(pageCount).toBeGreaterThan(1)
   expect(reconstructed).toBe(quote)
   expect(container.querySelector('.review-drop-field .review-drop-continuation')?.textContent).toBe('Review continued')
-  expect(container.querySelector('.review-drop-field a')?.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(container.querySelector('.review-drop-field a')?.getAttribute('href')).toBe('https://example.com/reviews/one')
   expect(container.querySelector('.review-drop-field .review-drop-meta')?.textContent).toContain('Oct 20, 2026 · example.com')
 })
 
@@ -137,7 +137,7 @@ it('offers one bounded source action when a useful word cannot fit', async () =>
   expect(container.querySelectorAll('.review-drop-field .review-drop-item')).toHaveLength(1)
   expect(container.querySelector('.review-drop-field .review-drop-action')?.textContent).toBe('Open complete review')
   expect(container.querySelector('.review-drop-field .review-drop-quote')?.textContent).toBe(quote)
-  expect(container.querySelector('.review-drop-field a')?.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(container.querySelector('.review-drop-field a')?.getAttribute('href')).toBe('https://example.com/reviews/one')
   expect(screen.queryByRole('navigation', { name: 'Review pages' })).toBeNull()
 })
 
@@ -221,7 +221,7 @@ it.each([
   expect(items[0].style.zIndex).toBe(front)
   expect(items[0].dataset.selected).toBe('true')
   expect(tile.querySelector('a')).toBe(source)
-  expect(source.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(source.getAttribute('href')).toBe('https://example.com/reviews/one')
   expect(source.getAttribute('aria-label')).toContain('Topic: easy setup')
   expect(fireEvent.click(source)).toBe(true)
   expect(getRecord).not.toHaveBeenCalled()
@@ -233,7 +233,7 @@ it('gives praise and a complaint from the same positively rated review different
   await waitFor(() => expect(container.querySelectorAll('.review-drop-field .review-drop-tile')).toHaveLength(2))
   const tiles = [...container.querySelectorAll<HTMLElement>('.review-drop-field .review-drop-tile')]
   expect(tiles.map((tile) => tile.style.backgroundColor)).toEqual(['rgb(214, 226, 255)', 'rgb(247, 210, 205)'])
-  expect(tiles.map((tile) => tile.querySelector('a')?.getAttribute('href'))).toEqual(['#/records/review%2Fone', '#/records/review%2Fone'])
+  expect(tiles.map((tile) => tile.querySelector('a')?.getAttribute('href'))).toEqual(['https://example.com/reviews/one', 'https://example.com/reviews/one'])
   expect(getRecord).not.toHaveBeenCalled()
 })
 
@@ -243,6 +243,6 @@ it('keeps neutral text grey with a source action without fetching the review rat
   const tile = container.querySelector<HTMLElement>('.review-drop-field .review-drop-tile')!
   expect(getRecord).not.toHaveBeenCalled()
   expect(tile.style.backgroundColor).toBe('rgb(225, 223, 219)')
-  expect(tile.querySelector('a')?.getAttribute('href')).toBe('#/records/review%2Fone')
+  expect(tile.querySelector('a')?.getAttribute('href')).toBe('https://example.com/reviews/one')
   expect(fireEvent.click(tile.querySelector('a')!)).toBe(true)
 })
