@@ -56,9 +56,30 @@ def pulled_days(raw_files, now: float) -> int | None:
     return int(min(days)) if days else None
 
 
-def write_coverage(target: Path, since: float, days: float, until: float | None = None) -> None:
+def write_coverage(target: Path, since: float, days: float, until: float | None = None,
+                   sample: dict | None = None) -> None:
+    """sample is {"rate", "max_items"} when the pull kept one share of every day's reviews:
+    the window is spanned but not complete, and the sample fits only that window and limit."""
     write_json_atomic(coverage_path(target), {"since": since, "days": days,
-                                              **({"until": until} if until is not None else {})})
+                                              **({"until": until} if until is not None else {}),
+                                              **({"sample": sample} if sample is not None else {})})
+
+
+def discard_raw_cache(target: Path) -> None:
+    """Remove a day file and its window record so the next pull writes it afresh."""
+    lock = target.with_suffix(".jsonl.lock")
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise FileExistsError(
+            f"pull lock {lock} is held; delete it if no other pull is running"
+        ) from None
+    try:
+        coverage_path(target).unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+    finally:
+        lock.unlink()
+    get_logger(__name__).info("discarded %s", target)
 
 
 def extend_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str,

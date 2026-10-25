@@ -246,10 +246,12 @@ def end_of(end_date: Date | None, now: float) -> float:
 
 
 def publish(source: str, items: list[RawItem], day: Date, app: str | None, target: Path,
-            since: float, days: float, max_items: int | None, until: float | None = None) -> int:
+            since: float, days: float, max_items: int | None, until: float | None = None,
+            sample: dict | None = None) -> int:
     """Write or extend the day file, then record the oldest instant it now covers.
 
-    until is the window's end when it stops before the pull time (an end date)."""
+    until is the window's end when it stops before the pull time (an end date); sample
+    marks a day-sampled pull (see write_coverage)."""
     if target.exists():
         until = until if until is not None else (read_coverage(target) or {}).get("until")
         count = extend_raw_cache(source, items, day, app=app)
@@ -257,5 +259,6 @@ def publish(source: str, items: list[RawItem], day: Date, app: str | None, targe
         count = write_raw_cache(source, items, day, app=app)
     # A pull cut short by max_items covers back to its oldest kept review, not `since`.
     truncated = max_items is not None and len(items) >= max_items and items
-    write_coverage(target, min(item.source_timestamp for item in items) if truncated else since, days, until)
+    write_coverage(target, min(item.source_timestamp for item in items) if truncated else since, days, until,
+                   sample)
     return count

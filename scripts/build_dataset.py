@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import math
 import os
 import shutil
 import signal
@@ -19,7 +20,7 @@ import httpx
 from unwrapathon.config import require_openai_key
 from unwrapathon.devserver import check_port, start_child, wait_for_ui
 from unwrapathon.devserver import stop_children as _stop_children
-from unwrapathon.ingest.cache import coverage_until, read_coverage
+from unwrapathon.ingest.cache import coverage_until, discard_raw_cache, read_coverage
 from unwrapathon.ingest.pull_window import end_of
 from unwrapathon.ingest.targets import PROTECTED, dataset_name, valid_steam_id
 from unwrapathon.paths import cache_dir, processed_dir, raw_path
@@ -168,7 +169,8 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
     if source == "steam":
         # Steam filters by date: fetch sub-windows at once, about one per 30 days (4 to 8).
         window = days if days is not None else args.days if args.days is not None else DEFAULT_DAYS
-        command.extend(["--windows", str(min(8, max(4, -(-window // 30))))])
+        # Above --max-items, keep one share of every day rather than only the newest reviews.
+        command.extend(["--sample", "--windows", str(min(8, max(4, -(-window // 30))))])
     return command
 
 
@@ -176,6 +178,23 @@ def covered_days(path: Path) -> float | None:
     """Days back from its end that a windowed pull covers; None for whole-window pulls."""
     coverage = read_coverage(path)
     return None if coverage is None else (coverage_until(path, coverage, time.time()) - coverage["since"]) / 86400
+
+
+def stale_sample(path: Path, days: int, max_items: int | None, until: float | None) -> str | None:
+    """Why a day-sampled raw cache cannot serve this request; None if it is not a sample or
+    was drawn for exactly this window and review limit. Any other request needs a different
+    share of every day, so reusing or extending the sample would skew it."""
+    coverage = read_coverage(path)
+    sample = (coverage or {}).get("sample")
+    if not sample:
+        return None
+    if coverage["days"] != days:
+        return f"it samples {coverage['days']} days, not {days}"
+    if sample["max_items"] != max_items:
+        return f"it samples {sample['max_items']} reviews, not {max_items}"
+    if coverage.get("until") != until:
+        return "it samples a window with a different end date"
+    return None
 
 
 def date_range(args: argparse.Namespace) -> tuple[str, str] | None:
@@ -406,6 +425,9 @@ def main(argv: list[str] | None = None) -> int:
         target = chunk or args.days
         # Selections end at the window's end: now, or the midnight after --end-date.
         selection_end = end_of(args.end_date, time.time())
+        # A pull records "until" only for an end date already past, as pull_steam.py does.
+        past_end = end_of(args.end_date, math.inf)
+        sample_until = past_end if past_end < time.time() else None
 
         def pull_all(days):
             """Pull or extend each app to `days`; returns the per-app review counts."""
@@ -413,6 +435,15 @@ def main(argv: list[str] | None = None) -> int:
             counts = []
             for app, path in zip(apps, files, strict=True):
                 step = f"pull {source} app {app}"
+                stale = stale_sample(path, window if days is None else days, args.max_items,
+                                     sample_until) if path.is_file() else None
+                if stale and args.offline:
+                    print(f"WARNING: {app}: cached raw is a day sample for another request ({stale}); "
+                          "offline, so it is used as it is", flush=True)
+                elif stale:
+                    print(f"{app}: cached raw is a day sample for another request ({stale}); "
+                          "pulling again", flush=True)
+                    discard_raw_cache(path)
                 covered = covered_days(path) if path.is_file() else None
                 extend = (path.is_file() and not args.offline and days is not None
                           and (covered is None or covered < days - 0.01))

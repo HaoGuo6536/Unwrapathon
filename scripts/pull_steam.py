@@ -82,9 +82,11 @@ def main(argv=None, client_factory=None) -> int:
                         args.app_id, since=start, until=end, language=args.language,
                         on_total=on_total),
                     since, until, max_items / total, args.windows)
-                # The sample spans the whole window, so coverage starts at since.
+                # The sample spans the whole window, so coverage starts at since; the record
+                # says it is a sample, which never counts as every review in the window.
                 pull_window.publish("steam", items, day, app, target, since, args.days, None,
-                                    until=window_end if window_end < now.timestamp() else None)
+                                    until=window_end if window_end < now.timestamp() else None,
+                                    sample={"rate": max_items / total, "max_items": max_items})
                 return 0
         items = pull_window.fetch_windows(
             lambda start, end: adapter.fetch(args.app_id, since=start, until=end,
