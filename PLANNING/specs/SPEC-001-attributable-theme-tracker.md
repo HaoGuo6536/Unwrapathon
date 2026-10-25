@@ -140,7 +140,9 @@ hash; raw usernames are never stored. The adapter is the only place that knows t
 re-fetched during a demo. The demo runs fully offline from cache.
 
 **Build selection (owner request, 2026-10-24).** The normal hub build uses the full
-selected day window and at most the selected number of newest raw reviews. Both accept
+selected day window and at most the selected number of raw reviews. When a Steam window
+holds more than that number, the pull keeps the same share of every UTC day's reviews
+(corrected 2026-10-25 at the owner's request; it had said "newest" reviews). Both accept
 positive whole numbers without product-level upper caps. Rebuilds reselect records
 from reusable raw caches and extend insufficient coverage; they must not retain records
 excluded by the new selection. If the source is exhausted within the requested window,

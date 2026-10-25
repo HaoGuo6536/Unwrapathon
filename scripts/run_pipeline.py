@@ -13,6 +13,7 @@ import importlib
 import json
 import os
 from dataclasses import replace
+from datetime import date
 from threading import Thread
 from time import perf_counter
 
@@ -139,6 +140,10 @@ def run_one(stage: str, args, settings, *, timings=None):
         raw = args.raw if args.raw is not None else previous.get("raw_files", [])
         window = args.window_days if args.window_days is not None else previous.get("window_days")
         kwargs = {"raw_globs": raw, "window_days": window}
+        # A dated build keeps its range on later ingests, like window_days.
+        for key in ("start_date", "end_date"):
+            if getattr(args, key, None) or previous.get(key):
+                kwargs[key] = getattr(args, key, None) or previous[key]
         if getattr(args, "replace_records", False):
             kwargs.update(replace_records=True, selection_end=args.selection_end,
                           max_items=args.max_items)
@@ -174,6 +179,10 @@ def main(argv: list[str] | None = None, *, rehearsal=None) -> int:
     parser.add_argument("--split-params", help="replacement params.json (requires its explicit SHA-256)")
     parser.add_argument("--split-params-sha256")
     parser.add_argument("--window-days", type=float)
+    parser.add_argument("--start-date", type=lambda value: date.fromisoformat(value).isoformat(),
+                        help="Ingest keeps only reviews from this UTC day on (YYYY-MM-DD)")
+    parser.add_argument("--end-date", type=lambda value: date.fromisoformat(value).isoformat(),
+                        help="Ingest keeps only reviews up to this UTC day (YYYY-MM-DD, inclusive)")
     parser.add_argument("--selection-end", type=float)
     parser.add_argument("--max-items", type=int)
     parser.add_argument("--replace-records", action="store_true",

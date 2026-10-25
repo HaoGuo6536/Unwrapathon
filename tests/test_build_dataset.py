@@ -179,7 +179,8 @@ def test_exact_pull_and_pipeline_commands(cli, capsys, source, option, app, lang
     script = "pull_steam.py" if source == "steam" else "pull_reviews.py"
     assert pull == [sys.executable, str(ROOT / "scripts" / script), "--app-id", app, "--per-app",
                     "--date", day.isoformat(), "--days", "14", "--max-items", "50",
-                    language, value, *extra, *(["--windows", "4"] if source == "steam" else [])]
+                    language, value, *extra,
+                    *(["--sample", "--windows", "4"] if source == "steam" else [])]
     dataset = cli.dataset_name(source, [app])
     assert pipeline == [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset,
                         "--raw", str(raw_path(source, day, app=app)), "--no-split",
@@ -742,7 +743,9 @@ def test_generated_command_with_real_pull_cli(cli, monkeypatch, source, option, 
     assert actual == expected
     item, = read_jsonl(actual, RawItem)
     assert item.external_id == "r1" and item.source_type.value == source
-    assert len(calls) == 1  # a one-review cap must never start an older Steam window
+    # Steam first counts the window (1 review is not above the cap, so no sampling); a
+    # one-review cap must never start an older Steam window.
+    assert len(calls) == (2 if source == "steam" else 1)
 
 
 def test_steam_sub_windows_scale_with_the_window(cli):
@@ -857,3 +860,17 @@ def test_rehearsal_reserves_two_answers(cli, monkeypatch):
 def test_rehearse_question_requires_in_process(cli):
     with pytest.raises(SystemExit):
         cli.parse_args(["--steam", "1", "--rehearse-question", "Q?"])
+
+
+def test_end_date_caches_under_that_day_and_trims_ingest(cli):
+    assert cli.main(["--steam", "1", "--days", "10", "--end-date", "2026-01-20", "--no-serve"]) == 0
+    pull, pipeline = [call[0] for call in cli.calls]
+    assert pull[pull.index("--date") + 1] == "2026-01-20" and pull[pull.index("--end-date") + 1] == "2026-01-20"
+    assert pipeline[-4:] == ["--start-date", "2026-01-11", "--end-date", "2026-01-20"]
+    assert pipeline[pipeline.index("--raw") + 1] == str(raw_path("steam", "2026-01-20", app="1"))
+
+
+def test_end_date_must_not_be_in_the_future(cli, capsys):
+    with pytest.raises(SystemExit):
+        cli.main(["--steam", "1", "--end-date", "2999-01-01", "--no-serve"])
+    assert "--end-date must not be in the future" in capsys.readouterr().err

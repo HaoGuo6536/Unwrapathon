@@ -1,6 +1,6 @@
 """Windowed review pulls shared by the pull scripts (PLAN-020 D3).
 
-A first pull covers [now - days, now]. An extension pulls only the older part,
+A first pull covers [end - days, end], where end is now or the midnight after an end date. An extension pulls only the older part,
 [now - days, coverage since), and merges it into the same day's raw file. A first pull
 whose window holds more than max_items reviews can instead sample every day at one rate.
 """
@@ -10,6 +10,7 @@ import json
 import math
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from datetime import date as Date
 from itertools import pairwise
 from pathlib import Path
@@ -237,15 +238,27 @@ def _newest_first(batches: Iterable[list[RawItem]]) -> list[RawItem]:
     return list(unique.values())
 
 
+def end_of(end_date: Date | None, now: float) -> float:
+    """A window's end: the midnight after its inclusive end date, never later than now."""
+    if end_date is None:
+        return now
+    return min(now, datetime.combine(end_date, datetime.min.time(), UTC).timestamp() + 86400)
+
 
 def publish(source: str, items: list[RawItem], day: Date, app: str | None, target: Path,
-            since: float, days: float, max_items: int | None) -> int:
-    """Write or extend the day file, then record the oldest instant it now covers."""
+            since: float, days: float, max_items: int | None, until: float | None = None,
+            sample: dict | None = None) -> int:
+    """Write or extend the day file, then record the oldest instant it now covers.
+
+    until is the window's end when it stops before the pull time (an end date); sample
+    marks a day-sampled pull (see write_coverage)."""
     if target.exists():
+        until = until if until is not None else (read_coverage(target) or {}).get("until")
         count = extend_raw_cache(source, items, day, app=app)
     else:
         count = write_raw_cache(source, items, day, app=app)
     # A pull cut short by max_items covers back to its oldest kept review, not `since`.
     truncated = max_items is not None and len(items) >= max_items and items
-    write_coverage(target, min(item.source_timestamp for item in items) if truncated else since, days)
+    write_coverage(target, min(item.source_timestamp for item in items) if truncated else since, days, until,
+                   sample)
     return count
