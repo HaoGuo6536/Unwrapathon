@@ -119,6 +119,27 @@ export interface Dataset {
   protected: boolean; loaded: boolean; has_unwrapped: boolean
   pulled_days?: number | null
 }
+export type ReviewSentiment = 'positive' | 'neutral' | 'negative' | 'unrated'
+export interface OverviewReview extends RecordDetail {
+  sentiment: ReviewSentiment; stars: number | null; recommended: boolean | null
+  helpful_votes: number | null; app_version: string | null; playtime_hours: number | null
+}
+export interface OverviewActivity extends Record<ReviewSentiment, number> { date: string; count: number }
+export interface OverviewData {
+  dataset: string
+  product: { title: string; source_type: SourceType; source_uri: string | null }
+  window: { start: string | null; end: string | null; days: number }
+  total_reviews: number; matched_reviews: number
+  sentiment: Record<ReviewSentiment, number>
+  activity: OverviewActivity[]; keywords: { keyword: string; count: number }[]
+  capabilities: { ratings: boolean; helpful_votes: boolean }
+  coverage: 'all_retained' | 'theme_members_only'; coverage_note: string | null
+  excluded_records: number | null; reviews: OverviewReview[]; offset: number; limit: number
+}
+export interface OverviewFilters {
+  sentiment: ReviewSentiment | 'all'; rating: string; keyword: string; q: string
+  sort: 'newest' | 'oldest' | 'helpful'; offset: number; limit: number
+}
 export interface SearchResult {
   source: 'steam' | 'gplay'; app_id: string; title: string; developer?: string
   exists: boolean; protected: boolean
