@@ -49,7 +49,8 @@ it('NO_FRAGMENTS is plain text with nearest topic links, never a tile', () => {
   const answer = note(); answer.error = 'NO_FRAGMENTS'
   const { container } = render(<RansomNote answer={answer} />)
   expect(screen.getByText(NO_FRAGMENTS_TEXT)).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'group' }).getAttribute('href')).toBe('#/topics/group')
+  // Nearest topics open on the Topics page itself, with a way back to Highlights.
+  expect(screen.getByRole('link', { name: 'group' }).getAttribute('href')).toBe('#/topics?topic=group&from=highlights')
   expect(container.querySelector('.ransom-tile')).toBeNull()
   expect(screen.queryByText(NOTE_DISCLAIMER)).toBeNull()
   expect(container.querySelector('.verdict, .verification-note, .is-muted, .answer-meta, ol')).toBeNull()

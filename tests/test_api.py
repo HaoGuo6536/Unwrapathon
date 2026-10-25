@@ -192,7 +192,9 @@ def test_topics_shape_ranking_detail_and_unknown(client):
     assert set(payload) == {"meta", "topics"} and payload["meta"]["dataset"] == "fixture"
     topics = payload["topics"]
     assert {tuple(topic["theme_ids"]) for topic in topics} == {("partial", "verified"), ("rejected",)}
-    assert topics == sorted(topics, key=lambda topic: (-topic["state"]["rank_score"], topic["topic_id"]))
+    # Most supporting reviews first (each card's own count); the trend score breaks ties.
+    assert topics == sorted(topics, key=lambda topic: (-sum(topic["state"]["n"]), -topic["state"]["rank_score"],
+                                                       topic["topic_id"]))
     for topic in topics:
         assert set(topic) == {"topic_id", "label", "verification", "theme_ids", "bucket_counts", "state", "trust",
                               "merged_by_cap", "set_aside", "sentiment"}
@@ -207,7 +209,7 @@ def test_topics_shape_ranking_detail_and_unknown(client):
     assert client.get("/topics/unknown").status_code == 404
 
 
-def test_topic_rank_ties_by_id_and_missing_states(tmp_path):
+def test_topics_without_states_rank_by_bucket_counts_or_members(tmp_path):
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
     for theme in payload["themes"]:
         theme["state"] = None
@@ -217,19 +219,31 @@ def test_topic_rank_ties_by_id_and_missing_states(tmp_path):
     target.write_text(json.dumps(payload), encoding="utf-8")
     with TestClient(create_app(target)) as client:
         topics = client.get("/topics").json()["topics"]
-        assert [t["topic_id"] for t in topics] == sorted(t["topic_id"] for t in topics)
+        assert [t["theme_ids"] for t in topics] == [["partial", "verified"], ["rejected"]]  # 5 reviews, then 3
+    for topic in payload["topics"]:
+        topic["bucket_counts"] = {}
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    with TestClient(create_app(target)) as client:
+        members = {theme["theme_id"]: set(theme["member_record_ids"]) for theme in payload["themes"]}
+        size = lambda topic: len(set().union(*(members[tid] for tid in topic["theme_ids"])))
+        topics = client.get("/topics").json()["topics"]
+        assert [size(t) for t in topics] == sorted((size(t) for t in topics), reverse=True)
 
 
-@pytest.mark.parametrize("scores,expected", [
-    ((.01, .99), [["rejected"], ["partial", "verified"]]),
-    ((0, None), None),
-    ((.5, .5), None),
-    ((.01, "legacy"), [["rejected"], ["partial", "verified"]]),
-    (None, [["partial", "verified"], ["rejected"]]),
+@pytest.mark.parametrize("scores,counts,expected", [
+    # A smaller topic's higher trend score no longer lifts it over a bigger one.
+    ((.01, .99), None, [["partial", "verified"], ["rejected"]]),
+    # With equal support the trend score decides, then the topic id.
+    ((.01, .99), "equal", [["rejected"], ["partial", "verified"]]),
+    ((.5, .5), "equal", None),
+    ((.01, "legacy"), None, [["partial", "verified"], ["rejected"]]),
+    (None, None, [["partial", "verified"], ["rejected"]]),
 ])
-def test_topics_rank_by_own_state_or_legacy_members(tmp_path, scores, expected):
+def test_topics_rank_by_supporting_reviews_then_trend_score(tmp_path, scores, counts, expected):
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
     multi, single = sorted(payload["topics"], key=lambda topic: -len(topic["theme_ids"]))
+    if counts == "equal":
+        single["state"]["n"] = list(multi["state"]["n"])
     for i, topic in enumerate((multi, single)):
         if scores is None:
             del topic["state"]  # Old run.json need not have this key either.

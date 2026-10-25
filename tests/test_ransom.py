@@ -30,10 +30,13 @@ from unwrapathon.report.ransom import (
     load_ransom_cache,
     rehearse_question,
     render_prompt,
+    SPREAD_REQUEST,
     retrieve,
     save_ransom_cache,
     still_valid,
+    take_turns,
 )
+from unwrapathon.report.unwrapped import FIXED_QUESTION
 from unwrapathon.report.run_artifact import RunArtifact, RunRecord, RunTheme
 from unwrapathon.report.unwrapped import (
     build_fragment_pool,
@@ -636,3 +639,31 @@ def test_c8_composition_is_pure_roundtrips_and_clears_previously_shown_note(data
     assert [c for c in cleared.cards if c.card_id != "C8"] == [c for c in artifact.cards if c.card_id != "C8"]
     assert shown.note is not cache[normalise_question(FIXED_QUESTION)]
     assert ransom.compose_c8(None, cache) is None
+
+
+def test_the_fixed_note_spreads_wider_and_asks_for_six_to_eight(dataset):
+    _, run, pool, matrix = dataset
+    note = rehearse_question(FIXED_QUESTION, run, pool, matrix, FakeEmbedder(),
+                             client := FakeClient([good_payload(run)]), Settings())
+    assert note.spread and SPREAD_REQUEST in str(client.calls[0]["contents"])
+    assert still_valid(note, run, pool, matrix)
+    # An asked question keeps the narrower selection and no quota.
+    asked = rehearse_question(QUESTION, run, pool, matrix, FakeEmbedder(),
+                              plain := FakeClient([good_payload(run)]), Settings())
+    assert not asked.spread and SPREAD_REQUEST not in str(plain.calls[0]["contents"])
+    assert still_valid(asked, run, pool, matrix)
+    # A note rehearsed before the change (no spread field) still validates as it was made.
+    narrow = rehearse_question(FIXED_QUESTION, run, pool, matrix, FakeEmbedder(), FakeClient([good_payload(run)]), Settings())
+    old = narrow.model_dump(mode="json")
+    old.pop("spread")
+    tids, topics, window, spans, ranking = retrieve(FIXED_QUESTION, narrow.question_vector, run, pool, matrix)
+    _, spans = render_prompt(FIXED_QUESTION, spans)
+    old.update(ordered_pool=[span.model_dump(mode="json") for span in spans])
+    old["answer"].update(theme_ids=tids, topic_ids=topics, pool_ids=list(dict.fromkeys(span.record_id for span in spans)))
+    assert still_valid(type(narrow).model_validate(old), run, pool, matrix)
+
+
+def test_spread_spans_take_turns_across_themes():
+    spans = [NS(theme_id=tid, n=n) for tid, n in [("a", 1), ("a", 2), ("a", 3), ("b", 1), ("c-child", 1), ("b", 2)]]
+    ordered = take_turns(spans, ["a", "b", "c"], {"a": "a", "b": "b", "c": "c", "c-child": "c"})
+    assert [(span.theme_id, span.n) for span in ordered] == [("a", 1), ("b", 1), ("c-child", 1), ("a", 2), ("b", 2), ("a", 3)]

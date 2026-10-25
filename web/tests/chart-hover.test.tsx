@@ -86,3 +86,20 @@ it('sparklines read out the nearest bucket by its date', () => {
   expect(tip()).toBe('Oct 35 daily share3 smoothed share (EMA)')
   expect(document.querySelector('.sparkline-point')).toBeTruthy()
 })
+
+it('slides a tooltip back inside the chart instead of letting it cross the edge', () => {
+  render(<ReviewActivity data={overview()} />)
+  const layer = sized(screen.getByLabelText(/^Daily review counts\./), 700, 128)
+  Object.defineProperty(layer, 'clientWidth', { value: 700, configurable: true })
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return this.classList.contains('chart-tip') ? 200 : 0 } })
+  try {
+    // The last day centres at 650 of 700: a 200-wide tooltip would end at 750, so it moves 50 left.
+    fireEvent.pointerMove(layer, { clientX: 650, clientY: 5 })
+    expect((document.querySelector('.chart-tip') as HTMLElement).style.getPropertyValue('--nudge')).toBe('-50px')
+    // The first day centres at 50: it would start at -50, so it moves 50 right.
+    fireEvent.pointerMove(layer, { clientX: 20, clientY: 5 })
+    expect((document.querySelector('.chart-tip') as HTMLElement).style.getPropertyValue('--nudge')).toBe('50px')
+  } finally {
+    delete (HTMLElement.prototype as { offsetWidth?: number }).offsetWidth
+  }
+})

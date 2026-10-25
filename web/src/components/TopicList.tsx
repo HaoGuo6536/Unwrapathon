@@ -25,15 +25,20 @@ const MOVE_MS = 280
 // side: a wheel or trackpad gesture moves one topic, and a ball of yarn on the left unrolls
 // down a line with one stop per topic. Topics beyond the cap stay available, collapsed, on
 // a last page, never hidden (PLAN-020 D2).
-export function TopicList({ topics, themes, meta }: { topics: Topic[]; themes: Theme[]; meta: RunMeta | null }) {
+export function TopicList({ topics, themes, meta, focus }: { topics: Topic[]; themes: Theme[]; meta: RunMeta | null; focus?: string }) {
   const shown = topics.filter((topic) => !topic.set_aside)
   const others = topics.filter((topic) => topic.set_aside)
   const titles = [...shown.map((topic, i) => `Topic ${i + 1}: ${topic.label?.label ?? topic.topic_id}`), ...(others.length ? [`Other topics (${others.length})`] : [])]
   const pages = titles.length
   const track = useRef<HTMLDivElement>(null), rail = useRef<HTMLDivElement>(null), deck = useRef<HTMLDivElement>(null)
-  const [index, setIndex] = useState(0)
+  // Opened at one topic (a Highlights card's Topic link), the deck starts on its page: found by
+  // its own ID or a theme it holds; one set aside by the cap is on the last page, under Other
+  // topics. The Topics page remounts the list when the focus changes.
+  const matches = (topic: Topic) => focus !== undefined && (topic.topic_id === focus || topic.theme_ids.includes(focus))
+  const start = Math.max(0, shown.findIndex(matches) >= 0 ? shown.findIndex(matches) : others.some(matches) ? pages - 1 : 0)
+  const [index, setIndex] = useState(start)
   const [railLength, setRailLength] = useState(0)
-  const current = useRef(0)
+  const current = useRef(start)
   // The topic a move is heading for: until the track lands there, its scroll position (half
   // way between two topics) must not pull `current` back, or the next wheel step would aim
   // at the topic already on its way. A fallback clears it if the scroll never lands exactly.
@@ -48,6 +53,14 @@ export function TopicList({ topics, themes, meta }: { topics: Topic[]; themes: T
     element?.scrollTo?.({ top: next * element.clientHeight, behavior: reducedMotion() ? 'auto' : 'smooth' })
   }, [pages])
   useEffect(() => () => window.clearTimeout(fallback.current), [])
+  // Opened at one topic, the track starts on its page (see `start` above) once it is laid out.
+  useEffect(() => {
+    if (!start) return
+    const frame = requestAnimationFrame(() => {
+      if (track.current) track.current.scrollTop = start * track.current.clientHeight
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [start])
   // The page fills the window while the track pages; the window itself never scrolls here.
   useEffect(() => {
     if (!pages) return
@@ -128,7 +141,7 @@ export function TopicList({ topics, themes, meta }: { topics: Topic[]; themes: T
         <TopicCard topic={topic} themes={themes} meta={meta} paged />
       </div>)}
       {!!others.length && <div className="topic-slide topic-slide-others">
-        <details className="other-topics"><summary>Other topics ({others.length})</summary>
+        <details className="other-topics" open><summary>Other topics ({others.length})</summary>
           <p className="muted">Smaller or unverified topics beyond the top {shown.length}.</p>
           <div className="card-list">{others.map((topic) => <TopicCard key={topic.topic_id} topic={topic} themes={themes} meta={meta} paged />)}</div>
         </details>

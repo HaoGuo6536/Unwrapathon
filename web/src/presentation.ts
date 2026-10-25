@@ -16,12 +16,24 @@ export function fragmentStyle(text: string): CSSProperties {
   } as CSSProperties
 }
 
+// Shares side by side (the Highlights jars): whole percents, unless two different shares
+// would read the same (1.4% and 1.2% both "1%"); then one decimal, or two if that still ties.
+export function shareLabels(values: number[]): string[] {
+  let labels = values.map((value) => `${Math.round(value * 100)}%`)
+  for (const digits of [1, 2]) {
+    if (new Set(labels).size === new Set(values).size) break
+    labels = values.map((value) => `${(value * 100).toFixed(digits)}%`)
+  }
+  return labels
+}
 // A review's own page on its store (Steam, Google Play), opened directly; only web links count.
 export function webSource(uri: string | null | undefined): string | undefined {
   try { return uri && ['https:', 'http:'].includes(new URL(uri).protocol) ? uri : undefined } catch { return undefined }
 }
-export function evidenceHref(id: string, themeIds: string[] = []) {
-  return `#/${themeIds.includes(id) ? 'themes' : 'topics'}/${encodeURIComponent(id)}`
+// A topic (or a theme, by the topic holding it) on the Topics page itself, with a way back
+// to Highlights, where these links live.
+export function topicHref(id: string) {
+  return `#/topics?topic=${encodeURIComponent(id)}&from=highlights`
 }
 
 export function humanDate(value: string | number | null, year = true): string {

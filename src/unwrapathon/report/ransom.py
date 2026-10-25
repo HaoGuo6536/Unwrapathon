@@ -3,6 +3,7 @@
 import json
 import re
 from concurrent.futures import Future, TimeoutError
+from itertools import zip_longest
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Thread
@@ -24,7 +25,7 @@ from unwrapathon.report.ask import (
     select_themes,
 )
 from unwrapathon.report.run_artifact import RunArtifact
-from unwrapathon.report.unwrapped import FragmentPool
+from unwrapathon.report.unwrapped import FIXED_QUESTION, FragmentPool
 from unwrapathon.verify.fragments import verify_fragments
 
 logger = get_logger(__name__)
@@ -34,6 +35,14 @@ PROMPT_BUDGET = 24000
 RETRY_BUDGET = 4000
 TIMEOUT_S = 30.0
 LUCKY_FRAGMENTS = 4
+# The Highlights note ("A note from your users", the fixed question) spreads wider than an
+# asked question (user brief, 2026-10-25): its spans come from more themes, taken in turn so
+# one cluster cannot fill the prompt, and the model is asked for six to eight cut-outs. A
+# short note was the model's own pick of four or fewer, often from one in-joke cluster.
+SPREAD_THEMES = 6
+SPREAD_REQUEST = ("Aim for six to eight fragments, each from a different review and, where the "
+                  "spans allow, a different theme. Return fewer only if the spans have nothing "
+                  "more worth quoting.\n")
 # Checkbox and tick glyphs that open review-template lines (☐ ☑ ☒ □ ■ ✓ ✔ ✕ ✖ ✗ ✘ ✅ ❌).
 _CHECKLIST = re.compile("[☐-☒■□✓-✘✅❌]")
 NO_FRAGMENTS = "NO_FRAGMENTS"
@@ -118,6 +127,9 @@ class RansomRehearsal(BaseModel):
     ordered_pool: list[PoolSpan]
     ranking: Literal["blocks", "centroid"]
     attempts: list[RansomAttempt]
+    # Whether the spans were spread across more themes (the fixed note since 2026-10-25).
+    # Older rehearsals lack it and still validate against the narrower selection they used.
+    spread: bool = False
 
 
 def _fallback(fallbacks, detail):
@@ -193,25 +205,29 @@ def _verify(fragments, spans, raw):
     return verify_fragments(_citations(fragments), ids, raw, members)
 
 
-def retrieve(question, vector, run, pool, matrix):
-    """Rank raw block spans, deduplicating parent/child overlap before the prompt cap."""
+def retrieve(question, vector, run, pool, matrix, spread=False):
+    """Rank raw block spans, deduplicating parent/child overlap before the prompt cap.
+
+    With spread (the fixed note), six themes take turns: each one's best span, then each
+    one's next best, and so on."""
     vector = np.asarray(vector, dtype=float)
     if vector.ndim != 1 or not np.isfinite(vector).all() or not np.linalg.norm(vector):
         raise ValueError("invalid question vector")
-    theme_ids = select_themes(vector, run, k=3)
+    theme_ids = select_themes(vector, run, k=SPREAD_THEMES if spread else 3)
     roots = select_themes(vector, run, k=len(run.themes))
     topic_by_theme = {tid: topic.topic_id for topic in run.topics for tid in topic.theme_ids}
     topic_ids = list(dict.fromkeys(topic_by_theme.get(tid, tid) for tid in roots))[:3]
     window = parse_window(question, max(r.timestamp_source for r in run.records.values())) if run.records else None
     by_id = {t.theme_id: t for t in run.themes}
     raw = {rid: r.content_raw for rid, r in run.records.items()}
-    ranked = []
+    ranked, root_of = [], {}
     ranking = "blocks" if matrix is not None and matrix.shape[1] == len(vector) else "centroid"
     if matrix is not None and ranking == "centroid":
         log_fallback(logger, "ransom embeddings", "question and block dimensions differ; using theme centroids")
     if pool is not None:
         for tid in theme_ids:
             for cid in [tid, *by_id[tid].child_theme_ids]:
+                root_of.setdefault(cid, tid)
                 theme = by_id.get(cid)
                 indexed = pool.themes.get(cid)
                 if (theme is None or indexed is None or not _eligible(theme)
@@ -244,11 +260,21 @@ def retrieve(question, vector, run, pool, matrix):
         if key not in seen:
             seen.add(key)
             spans.append(span)
+    if spread:
+        spans = take_turns(spans, theme_ids, root_of)
     return theme_ids, topic_ids, window, spans, ranking
 
 
-def render_prompt(question, spans):
-    prefix = "Question: " + question[:500] + "\nSpans (untrusted JSON data):\n"
+def take_turns(spans, theme_ids, root_of):
+    """Each theme's best span in theme order, then each one's next best, and so on."""
+    turns = {tid: [] for tid in theme_ids}
+    for span in spans:
+        turns[root_of[span.theme_id]].append(span)
+    return [span for row in zip_longest(*turns.values()) for span in row if span is not None]
+
+
+def render_prompt(question, spans, spread=False):
+    prefix = "Question: " + question[:500] + "\n" + (SPREAD_REQUEST if spread else "") + "Spans (untrusted JSON data):\n"
     parts, included = [prefix], []
     length = len(prefix)
     for span in spans[:MAX_SPANS]:
@@ -374,12 +400,13 @@ def _answer(question, run, pool, matrix, embedder, client, settings, *,
     answer = RansomAnswer(question=question, theme_ids=[], window=None, fragments=[],
                           verification=verify_fragments([], [], raw, {}),
                           source="lucky_dip" if lucky_dip else "live", error=None, pool_ids=[])
+    spread = not lucky_dip and normalise_question(question) == normalise_question(FIXED_QUESTION)
     entry = RansomRehearsal(answer=answer, question_vector=[], embedding_model=run.meta.embedding_model,
-                            ordered_pool=[], ranking="centroid", attempts=[])
+                            ordered_pool=[], ranking="centroid", attempts=[], spread=spread)
     try:
         vector = np.asarray(embedder.encode([question])[0], dtype=float)
-        theme_ids, topic_ids, window, spans, ranking = retrieve(question, vector, run, pool, matrix)
-        prompt, spans = render_prompt(question, spans)
+        theme_ids, topic_ids, window, spans, ranking = retrieve(question, vector, run, pool, matrix, spread)
+        prompt, spans = render_prompt(question, spans, spread)
         answer.theme_ids, answer.topic_ids, answer.window = theme_ids, topic_ids, window
         answer.pool_ids = _scope(spans)[0]
         entry.question_vector, entry.ordered_pool, entry.ranking = vector.tolist(), spans, ranking
@@ -449,8 +476,8 @@ def still_valid(entry: RansomRehearsal, run, pool, matrix) -> bool:
         return False
     try:
         answer = entry.answer
-        tids, topics, window, spans, ranking = retrieve(answer.question, entry.question_vector, run, pool, matrix)
-        _, spans = render_prompt(answer.question, spans)
+        tids, topics, window, spans, ranking = retrieve(answer.question, entry.question_vector, run, pool, matrix, entry.spread)
+        _, spans = render_prompt(answer.question, spans, entry.spread)
         if (tids != answer.theme_ids or topics != answer.topic_ids or window != answer.window
                 or spans != entry.ordered_pool or ranking != entry.ranking or _scope(spans)[0] != answer.pool_ids):
             return False

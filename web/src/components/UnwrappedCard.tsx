@@ -5,7 +5,7 @@ import type { LegendItem } from './CardVisual'
 import { CountUp } from './CountUp'
 import { QuoteList } from './QuoteList'
 import { RansomNote } from './RansomNote'
-import { cardTitle, evidenceHref, humanDate, metricLabels, shortLabel, withheldText } from '../presentation'
+import { cardTitle, humanDate, metricLabels, shortLabel, topicHref, withheldText } from '../presentation'
 import { VerdictBadge } from './VerdictBadge'
 
 function metricText(key: string, value: unknown): string {
@@ -77,8 +77,9 @@ export const UnwrappedCard = memo(function UnwrappedCard({ card, window, flip = 
       {!muted && <CardVisual card={card} window={window} legend={legendFor(card)} play={play} active={active} />}
       {card.card_id === 'C8' && card.note ? <RansomNote answer={card.note} showBadge={false} showTopics={false} presentation="box" play={play} active={active} />
         : <QuoteList label={{ label: card.title, summary: '', confidence: 0, citations: card.quotes.slice(0, 1) }} verification={card.verification} recordsOpen />}
-      {card.topic_id && <p className="related"><a className="related-link" title={card.topic_label ?? card.topic_id} href={evidenceHref(card.topic_id, card.topic_id.startsWith('grp_') ? [] : [card.topic_id])}>
-        Evidence<span className="sr-only">: {shortLabel(card.topic_label ?? card.topic_id)}</span></a></p>}
+      {/* Opens the topic on the Topics page, which offers a way back to this card. */}
+      {card.topic_id && <p className="related"><a className="related-link" title={card.topic_label ?? card.topic_id} href={topicHref(card.topic_id)}>
+        Topic<span className="sr-only">: {shortLabel(card.topic_label ?? card.topic_id)}</span></a></p>}
     </>}
   </article>
 })

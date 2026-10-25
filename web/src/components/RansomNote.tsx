@@ -1,7 +1,7 @@
 import type { RansomAnswer } from '../api/types'
 import type { CSSProperties } from 'react'
 import { useMemo } from 'react'
-import { evidenceHref, fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT, shortLabel, webSource } from '../presentation'
+import { fragmentStyle, humanDate, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT, shortLabel, topicHref, webSource } from '../presentation'
 import { useEvidenceLabels } from './EvidenceLabels'
 import { VerdictBadge } from './VerdictBadge'
 import { ReviewDropBox } from './ReviewDropBox'
@@ -16,7 +16,7 @@ export function RansomNote({ answer, showBadge = true, showTopics = true, presen
   const fragments = useMemo(() => rejected || answer.error ? [] : answer.fragments.filter((item) => !verification.failures.some(
     (failure) => failure.record_id === item.record_id && failure.quote === item.quote)), [answer.fragments, answer.error, rejected, verification.failures])
   // Each tile already links to its own review, so the deck's C8 card leaves the topic list out.
-  const topics = showTopics && !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={evidenceHref(id, answer.theme_ids)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
+  const topics = showTopics && !!answer.topic_ids.length && <p className="related">{empty ? 'Nearest topics:' : 'Related topics:'} {answer.topic_ids.map((id) => <a className="related-link" key={id} title={labels[id] ?? id} href={topicHref(id)}>{shortLabel(labels[id] ?? id)}</a>)}</p>
   if (empty) return <section className={`ransom-note${presentation === 'box' ? ' ransom-note-box is-empty' : ''}`} aria-label="Ransom answer">{presentation !== 'box' && <p className="note-question">{answer.question}</p>}<p className="ransom-fallback">{NO_FRAGMENTS_TEXT}</p>{topics}</section>
   if (presentation === 'box') return <section className={`ransom-note ransom-note-box${rejected ? ' is-muted' : ''}`} data-verdict={verification.verdict} aria-label="Ransom note">
     {(showBadge || answer.window || answer.error || topics) && <div className="note-intro">

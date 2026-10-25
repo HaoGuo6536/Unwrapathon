@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode } from 'react'
 import type { UnwrappedCardData, UnwrappedData } from '../api/types'
 import { canAnimate } from '../motion'
-import { cardTitle } from '../presentation'
+import { cardTitle, shareLabels } from '../presentation'
 import { CalendarVisual } from './CalendarVisual'
 import { ParkingVisual } from './ParkingVisual'
 import { DiscPainter } from '../visuals/disc'
@@ -16,7 +16,6 @@ import type { Drawing } from '../visuals/shapes'
 // numbers. Shapes play once their page has arrived (`play`); reduced motion and test DOMs
 // get the final picture straight away.
 const num = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : null
-const pct = (value: number) => `${Math.round(value * 100)}%`
 const delay = (ms: number) => ({ '--d': `${Math.round(ms)}ms` }) as CSSProperties
 export interface LegendItem { tone: 'a' | 'ink' | 'lit' | 'base' | 'none'; text: string }
 type Tone = 'a' | 'ink' | 'lit' | 'base'
@@ -51,6 +50,7 @@ function Jars({ jars }: { jars: { name: string; value: number; tone: Tone }[] })
   const jarW = 168, jarH = 300, base = 380, neck = 34, shoulder = 26
   const reference = jars[jars.length - 1]?.value ?? 0
   const fill = (value: number, i: number) => i === jars.length - 1 ? 1 : reference > 0 ? Math.min(1, value / reference) : value > 0 ? 1 : 0
+  const labels = shareLabels(jars.map((jar) => jar.value))
   return <Stage className="jars">{jars.map((jar, i) => {
     const x = W / 2 + (i ? 40 : -40 - jarW), inner = jarH - neck - shoulder - 6
     const outline = `M${x + 34} ${base - jarH} h${jarW - 68} v${neck} l${34} ${shoulder} V${base} H${x} V${base - jarH + neck + shoulder} l34 ${-shoulder} Z`
@@ -59,7 +59,7 @@ function Jars({ jars }: { jars: { name: string; value: number; tone: Tone }[] })
       <rect className={`jar-fill tone-${jar.tone}`} x={x + 6} y={base - 6 - level} width={jarW - 12} height={level} />
       <path className="jar-glass" d={outline} />
       <rect className="jar-lid" x={x + 26} y={base - jarH - 18} width={jarW - 52} height="14" />
-      <text className="jar-value" x={x + jarW / 2} y={base + 54}>{pct(jar.value)}</text>
+      <text className="jar-value" x={x + jarW / 2} y={base + 54}>{labels[i]}</text>
       <text className="jar-name" x={x + jarW / 2} y={base + 86}>{jar.name}</text>
     </g>
   })}</Stage>

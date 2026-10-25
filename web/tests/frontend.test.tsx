@@ -157,14 +157,19 @@ describe('pages and forward-compatible topics', () => {
     const topic: Topic = { topic_id: 'topic', label: value.label, verification: value.verification, theme_ids: ['verified', 'partial'], bucket_counts: value.bucket_counts, state: value.state, trust: value.trust }
     fetchMock.mockResolvedValue(json({ meta: run.meta, topics: [topic] }))
     render(<Themes themes={run.themes} meta={run.meta} />)
-    const summary = await screen.findByText('2 member themes · open cards')
-    fireEvent.click(summary)
+    await screen.findByRole('heading', { name: value.label!.label })
+    // One topic per screen: the Topics page leaves the quotes and the member themes to the
+    // topic's own evidence page (3f5d95d).
+    expect(document.querySelector('.topic-card > article .quote')).toBeNull()
+    expect(screen.queryByText('2 member themes · open cards')).toBeNull()
+    cleanup()
+    // The evidence page opens the members in server order.
+    render(<TopicCard topic={topic} themes={run.themes} meta={run.meta} />)
+    fireEvent.click(screen.getByText('2 member themes · open cards'))
     await waitFor(() => expect(document.querySelector('.topic-members')).toBeTruthy())
     const members = document.querySelector('.topic-members') as HTMLElement
     await waitFor(() => expect(members.querySelectorAll('article')).toHaveLength(2))
     expect([...members.querySelectorAll('h2')].map((heading) => heading.textContent)).toEqual(['Verified downloads', 'Partial downloads'])
-    // One topic per screen: the Topics page leaves the quotes to the topic's evidence page.
-    expect(document.querySelector('.topic-card > article .quote')).toBeNull()
     cleanup()
     render(<TopicCard topic={topic} themes={run.themes} meta={run.meta} />)
     const topicCard = document.querySelector('.topic-card > article')!

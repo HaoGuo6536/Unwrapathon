@@ -1,5 +1,6 @@
 """Read endpoints and verified Q&A over a validated in-memory snapshot."""
 
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Literal
@@ -95,7 +96,19 @@ def create_app(run_path: Path, *, embedder=None, client=None, ask_cache_path=Non
         topics_by_id[topic.topic_id]["sentiment"] = {
             key: counts.get(key, 0) for key in ("positive", "neutral", "negative", "unrated")}
     rank_by_id = {theme.theme_id: (theme.state.rank_score or 0) if theme.state else 0 for theme in roots}
+
+    # Topics rank by how many reviews support them (user brief, 2026-10-25), the same count
+    # each topic card shows (its daily counts, else its bucket counts, else its members);
+    # the temporal rank score only breaks ties.
+    def supporting_reviews(topic):
+        if topic.state is not None and topic.state.n:
+            return sum(value for value in topic.state.n if math.isfinite(value))
+        if topic.bucket_counts:
+            return sum(topic.bucket_counts.values())
+        return len(set().union(*(members_by_theme.get(tid, ()) for tid in topic.theme_ids)))
+
     ranked_topics = sorted(run.topics, key=lambda topic: (
+        -supporting_reviews(topic),
         -((topic.state.rank_score or 0) if topic.state is not None
           else max((rank_by_id[tid] for tid in topic.theme_ids), default=0)), topic.topic_id))
     app.state.run = run

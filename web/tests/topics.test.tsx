@@ -157,3 +157,21 @@ describe('Shifting is driven only by drift.shifting', () => {
     })
   }
 })
+
+describe('opened from a Highlights card', () => {
+  it('starts on the linked topic, by its ID or a theme it holds', () => {
+    const topics = structuredClone(run.topics!)
+    const stop = () => document.querySelector('[aria-current="step"]')?.getAttribute('aria-label')
+    for (const focus of [topics[1].topic_id, topics[1].theme_ids[0]]) {
+      render(<TopicList topics={topics} themes={run.themes} meta={run.meta} focus={focus} />)
+      expect(stop()).toContain(topics[1].label!.label)
+      cleanup()
+    }
+  })
+  it('opens the Other topics on their page', () => {
+    const topics = structuredClone(run.topics!)
+    topics[1].set_aside = true
+    const { container } = render(<TopicList topics={topics} themes={run.themes} meta={run.meta} />)
+    expect((container.querySelector('details.other-topics') as HTMLDetailsElement).open).toBe(true)
+  })
+})

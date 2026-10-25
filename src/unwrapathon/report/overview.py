@@ -30,10 +30,25 @@ until up very was wasn't we we'd we'll we're we've were weren't what what's when
 where where's which while who who's whom why why's with won't would wouldn't you you'd
 you'll you're you've your yours yourself yourselves also really even still much get got
 one like game games play played playing good great review reviews
-ever every any anything something everything nothing thing things lot lots way ways make
+will ever every any anything something everything nothing thing things lot lots way ways make
 makes made want wants need needs know think see use used using say said well back now
 many always since though yet actually literally definitely pretty quite bit little keep
 keeps try trying going gonna wanna please pls plz app apps time times overall
+""".split())
+
+
+# Everyday review words that say how someone felt, not what about (user brief, 2026-10-25):
+# kept out of the top-keywords ranking so it surfaces what reviews are about (cybergrind,
+# servers, chat), never out of the keyword filter. A fixed list: ranking costs no build time.
+_EVERYDAY_WORDS = frozenset("""
+fun love loved loves loving peak best better good great bad worse worst nice cool awesome
+amazing amazingly incredible fantastic excellent perfect perfectly wonderful beautiful solid
+decent okay fine masterpiece gem goat recommend recommended recommending worth enjoy enjoyed
+enjoying enjoyable favorite favourite liked likes hate hated terrible awful horrible trash
+garbage boring addictive addicting cute lol lmao wow omg yes yeah thanks thank super
+absolutely totally highly honestly truly simply kinda stuff everyone anyone someone people
+guys man bro dude hours hour minutes years year days day first last long big new old right
+sure buy bought fuck fucking shit damn ass hell crap
 """.split())
 
 
@@ -159,7 +174,7 @@ class OverviewSnapshot:
         display = _object(directory / "display.json")
         title = display.get("title")
         # Ranking only: the keyword filter still matches a review that names the product.
-        named = _title_words(title) | _title_words(run.dataset.replace("_", " "))
+        named = _title_words(title) | _title_words(run.dataset.replace("_", " ")) | _EVERYDAY_WORDS
         keyword_counts = Counter(word for row in self.rows for word in self.tokens[row["record_id"]]
                                  if word not in named)
         self.summary = {

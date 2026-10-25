@@ -4,7 +4,7 @@ import { UnwrappedDeck } from '../src/components/UnwrappedDeck'
 import { UnwrappedCard } from '../src/components/UnwrappedCard'
 import Shell from '../src/pages/Shell'
 import { deck, json, run } from './presentation-fixture'
-import { cardTitle, humanDate, shortLabel, windowText } from '../src/presentation'
+import { cardTitle, humanDate, shareLabels, shortLabel, windowText } from '../src/presentation'
 import { drawingFor } from '../src/visuals/shapes'
 
 beforeEach(() => {
@@ -267,7 +267,10 @@ it('labels the C1 runs in a legend instead of a metric row', () => {
   expect(marks.filter((mark) => mark.tone === 'a')).toHaveLength(90)
   expect(marks.filter((mark) => mark.tone === 'ink')).toHaveLength(10)
   expect(container.querySelector('.deck-metrics')).toBeNull()
-  expect(screen.getAllByRole('link', { name: /^Evidence/ })).toHaveLength(1)
+  // The card's Topic link opens that topic on the Topics page, not a separate evidence page.
+  const topic = screen.getByRole('link', { name: /^Topic/ })
+  expect(topic.getAttribute('href')).toBe(`#/topics?topic=${encodeURIComponent(card.topic_id!)}&from=highlights`)
+  expect(screen.queryByRole('link', { name: /^Evidence/ })).toBeNull()
 })
 it('rounds Top Complaints to a complete pyramid laid bottom-up, keeping the share, with a mention/other legend', () => {
   const data = deck(), card = { ...data.cards[0], card_id: 'C2' }
@@ -337,4 +340,11 @@ it('alternates which side each page puts its visual on', () => {
   data.cards[1].withheld = null
   render(<UnwrappedDeck data={data} meta={null} />)
   expect([...document.querySelectorAll('.unwrapped-card')].map((card) => card.classList.contains('is-flipped'))).toEqual([false, true, false])
+})
+it('jar labels add decimals only when two different shares would read the same', () => {
+  expect(shareLabels([0.34, 0.7])).toEqual(['34%', '70%'])
+  expect(shareLabels([0.012, 0.014])).toEqual(['1.2%', '1.4%'])
+  expect(shareLabels([0.0121, 0.0124])).toEqual(['1.21%', '1.24%'])
+  // Equal shares stay whole: there is nothing to tell apart.
+  expect(shareLabels([0.05, 0.05])).toEqual(['5%', '5%'])
 })

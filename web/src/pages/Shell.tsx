@@ -19,8 +19,13 @@ import { TopicDetail } from './EvidenceDetail'
 import { EvidenceLabels } from '../components/EvidenceLabels'
 
 // Home is the Build page on a hub and the deck in single mode, which cannot build.
-function readRoute(home = '/unwrapped', hash = window.location.hash.slice(1) || home) {
+function readRoute(home = '/unwrapped', hash = window.location.hash.slice(1) || home): { path: string; id?: string; focus?: string; from?: string } {
   if (hash === '/emerging') return { path: '/overview' }
+  // The Topics page opened at one topic (a Highlights card's Topic link), with a way back.
+  if (hash.startsWith('/topics?')) {
+    const query = new URLSearchParams(hash.slice('/topics?'.length))
+    return { path: '/topics', focus: query.get('topic') ?? undefined, from: query.get('from') ?? undefined }
+  }
   if (hash === '/overview' || hash === '/unwrapped' || hash === '/topics' || hash === '/build') return { path: hash }
   if (hash.startsWith('/topics/')) {
     try { return { path: '/topics/detail', id: decodeURIComponent(hash.slice('/topics/'.length)) } } catch { /* Show not found. */ }
@@ -140,7 +145,8 @@ function DatasetShell({ mode }: { mode: HubMode }) {
       {canRead && route.path !== '/overview' && <LoadState {...result} />}
       {result.data && <>
         {deckVisited && <div className="deck-host" hidden={route.path !== '/unwrapped'}><Unwrapped onUnavailable={onUnavailable} meta={meta} /></div>}
-        {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing} />}
+        {route.path === '/topics' && <Themes themes={result.data.themes} meta={meta} deckMissing={deckMissing}
+          focus={route.focus} backToHighlights={route.from === 'highlights'} />}
         {route.path === '/theme' && route.id && <ThemeDetail key={route.id} id={route.id} meta={meta} />}
         {route.path === '/topics/detail' && route.id && <TopicDetail key={route.id} id={route.id} themes={result.data.themes} meta={meta} />}
         {route.path === '/not-found' && <section className="page"><h1 className="page-title">Page not found</h1><p className="page-lede">That address does not match a topic, theme or tab.</p><a className="back-link" href="#/topics">← Return to topics</a></section>}

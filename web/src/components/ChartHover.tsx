@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { KeyboardEvent, PointerEvent, ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import './chart-hover.css'
 
 // What a chart reads out for one position: its heading (a date or a category) and one row
@@ -34,13 +34,24 @@ export function ChartHover({ count, indexAt, anchor, readout, label, children }:
     setActive(Math.max(0, Math.min(count - 1, next)))
   }
   const at = active === null ? null : anchor(active), shown = active === null ? null : readout(active)
-  // Near a side the tooltip opens inward rather than past the chart's edge.
-  const align = at && (at.x < 0.18 ? 'start' : at.x > 0.82 ? 'end' : 'center')
-  return <span className="chart-hover" tabIndex={0} aria-label={`${label}. Use the arrow keys to read each value.`}
+  // The tooltip centres on its mark but never crosses the chart's sides (it would widen the
+  // panel and give it a scrollbar): measured before paint, it is slid back inside.
+  const host = useRef<HTMLSpanElement>(null), tip = useRef<HTMLSpanElement>(null)
+  const [nudge, setNudge] = useState(0)
+  const anchorX = at?.x
+  useLayoutEffect(() => {
+    const box = host.current, element = tip.current
+    if (!box || !element || anchorX === undefined) return
+    const width = box.clientWidth, own = element.offsetWidth, centre = anchorX * width
+    const start = Math.min(Math.max(centre - own / 2, 0), Math.max(0, width - own))
+    setNudge(Math.round(start - (centre - own / 2)))
+  }, [active, anchorX])
+  return <span className="chart-hover" ref={host} tabIndex={0} aria-label={`${label}. Use the arrow keys to read each value.`}
     onPointerMove={point} onPointerDown={point} onPointerLeave={() => setActive(null)}
     onFocus={() => setActive((current) => current ?? count - 1)} onBlur={() => setActive(null)} onKeyDown={onKeyDown}>
     {children(active)}
-    {shown && at && <span className="chart-tip" role="status" data-align={align} style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%` }}>
+    {shown && at && <span className="chart-tip" role="status" ref={tip}
+      style={{ left: `${at.x * 100}%`, top: `${at.y * 100}%`, '--nudge': `${nudge}px` } as CSSProperties}>
       <span className="chart-tip-title">{shown.title}</span>
       {shown.rows.map((row) => <span className="chart-tip-row" key={row.label}>
         {row.tone !== undefined && <span className={`chart-tip-key ${row.tone}`} aria-hidden="true" />}
