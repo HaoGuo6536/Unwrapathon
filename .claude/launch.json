@@ -38,6 +38,12 @@
       "port": 5173
     },
     {
+      "name": "hub-api",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["scripts/hub.py", "--ui", "none"],
+      "port": 8000
+    },
+    {
       "name": "hub-offline",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["scripts/hub.py", "--offline", "--no-ask-model"],

@@ -1,0 +1,152 @@
+{
+  "app": "com.google.android.apps.classroom",
+  "lang": "en",
+  "country": "us",
+  "cutoff_at": "2026-10-25T01:07:48.265275+00:00",
+  "results": [
+    {
+      "days": 30,
+      "mode": "serial",
+      "seconds": 1.289,
+      "reviews": 265,
+      "unique_ids": 265,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d6bc885560d84e6e2cbe2b89b8eb75974c29d0e597f39a5d4200a64125201ec2",
+      "scores": {
+        "1": 94,
+        "2": 19,
+        "3": 19,
+        "4": 24,
+        "5": 109
+      }
+    },
+    {
+      "days": 30,
+      "mode": "parallel",
+      "seconds": 0.31,
+      "reviews": 265,
+      "unique_ids": 265,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d6bc885560d84e6e2cbe2b89b8eb75974c29d0e597f39a5d4200a64125201ec2",
+      "scores": {
+        "1": 94,
+        "2": 19,
+        "3": 19,
+        "4": 24,
+        "5": 109
+      }
+    },
+    {
+      "days": 30,
+      "mode": "parallel",
+      "seconds": 0.336,
+      "reviews": 265,
+      "unique_ids": 265,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d6bc885560d84e6e2cbe2b89b8eb75974c29d0e597f39a5d4200a64125201ec2",
+      "scores": {
+        "1": 94,
+        "2": 19,
+        "3": 19,
+        "4": 24,
+        "5": 109
+      }
+    },
+    {
+      "days": 30,
+      "mode": "serial",
+      "seconds": 1.2,
+      "reviews": 265,
+      "unique_ids": 265,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d6bc885560d84e6e2cbe2b89b8eb75974c29d0e597f39a5d4200a64125201ec2",
+      "scores": {
+        "1": 94,
+        "2": 19,
+        "3": 19,
+        "4": 24,
+        "5": 109
+      }
+    },
+    {
+      "days": 365,
+      "mode": "serial",
+      "seconds": 12.929,
+      "reviews": 2997,
+      "unique_ids": 2997,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d1c901a63b6ce0f0d91c3fcc5f1738206cc8181da4b3bdf2634fd7eac9e8efe9",
+      "scores": {
+        "1": 1202,
+        "2": 160,
+        "3": 161,
+        "4": 235,
+        "5": 1239
+      }
+    },
+    {
+      "days": 365,
+      "mode": "parallel",
+      "seconds": 5.197,
+      "reviews": 2997,
+      "unique_ids": 2997,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d1c901a63b6ce0f0d91c3fcc5f1738206cc8181da4b3bdf2634fd7eac9e8efe9",
+      "scores": {
+        "1": 1202,
+        "2": 160,
+        "3": 161,
+        "4": 235,
+        "5": 1239
+      }
+    },
+    {
+      "days": 365,
+      "mode": "parallel",
+      "seconds": 5.266,
+      "reviews": 2997,
+      "unique_ids": 2997,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d1c901a63b6ce0f0d91c3fcc5f1738206cc8181da4b3bdf2634fd7eac9e8efe9",
+      "scores": {
+        "1": 1202,
+        "2": 160,
+        "3": 161,
+        "4": 235,
+        "5": 1239
+      }
+    },
+    {
+      "days": 365,
+      "mode": "serial",
+      "seconds": 12.186,
+      "reviews": 2997,
+      "unique_ids": 2997,
+      "missing_vs_serial": 0,
+      "extra_vs_serial": 0,
+      "changed_fields": 0,
+      "id_hash": "d1c901a63b6ce0f0d91c3fcc5f1738206cc8181da4b3bdf2634fd7eac9e8efe9",
+      "scores": {
+        "1": 1202,
+        "2": 160,
+        "3": 161,
+        "4": 235,
+        "5": 1239
+      }
+    }
+  ]
+}

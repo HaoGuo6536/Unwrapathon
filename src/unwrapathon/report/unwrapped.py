@@ -48,6 +48,7 @@ MIN_RISER_RECORDS = 20
 MIN_GROWTH = 1.5
 MIN_EXCESS = 20
 MIN_NEGATIVE_LIFT = 1.5
+TAKEN = "Every eligible topic is already on an earlier card"
 
 
 class Window(BaseModel):
@@ -273,6 +274,25 @@ def cut_quote(text: str) -> str | None:
     return text if len(match_normalise(text)) >= 25 else None
 
 
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def whole_sentence(quote: str, spans: list[str]) -> str:
+    """Widen a cited clause to the sentences holding it, inside the member span it came from.
+
+    Member spans start and end on sentence boundaries, so the widened text still verifies.
+    A quote not found verbatim in any span is returned unchanged.
+    """
+    for span in spans:
+        at = span.find(quote)
+        if at < 0:
+            continue
+        start = max((m.end() for m in _SENTENCE_BREAK.finditer(span, 0, at)), default=0)
+        stop = next((m.start() for m in _SENTENCE_BREAK.finditer(span, at + len(quote))), len(span))
+        return span[start:stop].strip()
+    return quote
+
+
 def _label(citations):
     return ThemeLabel(label="Stored review evidence", summary="", citations=citations, confidence=0.0)
 
@@ -281,14 +301,15 @@ def _substantive(quote):
     return sum(any(char.isalpha() for char in word) for word in quote.split()) >= 6
 
 
-def _passing(topic, records, scope, spans):
+def _passing(topic, records, scope, spans, exclude=frozenset()):
     failed = {(f.record_id, f.quote) for f in topic.verification.failures}
     for citation in topic.label.citations:
         rid = citation.record_id
-        if (rid not in scope or rid not in records or not is_countable(records[rid])
+        if (rid not in scope or rid in exclude or rid not in records or not is_countable(records[rid])
                 or (rid, citation.quote) in failed):
             continue
-        quote = cut_quote(citation.quote)
+        # A model citation can open mid-sentence; a card quote never does.
+        quote = cut_quote(whole_sentence(citation.quote, spans.get(rid, [])))
         if quote and _substantive(quote):
             candidate = Citation(record_id=rid, quote=quote)
             if verify(_label([candidate]), scope, {rid: records[rid].content_raw}, member_spans=spans).passed:
@@ -323,10 +344,10 @@ def _claim_centroid(topic, records, embeddings, spans):
     return centroid, "topic_centroid"
 
 
-def _quotes(topic, records, scope, embeddings, *, longest=False):
+def _quotes(topic, records, scope, embeddings, *, longest=False, exclude=frozenset()):
     spans = build_member_spans(topic, records)
     centroid, rank = _claim_centroid(topic, records, embeddings, spans)
-    selected = [] if longest else list(_passing(topic, records, scope, spans))
+    selected = [] if longest else list(_passing(topic, records, scope, spans, exclude))
     selected = list({c.record_id: c for c in reversed(selected)}.values())[::-1][:3]
     seen = {c.record_id for c in selected}
     if len(selected) == 3:
@@ -334,7 +355,7 @@ def _quotes(topic, records, scope, embeddings, *, longest=False):
     norm = np.linalg.norm(centroid)
     members = set(topic.member_block_ids)
     ranked = []
-    for rid in sorted(scope - seen):
+    for rid in sorted(scope - seen - exclude):
         if rid not in records or not is_countable(records[rid]):
             continue
         record = records[rid]
@@ -362,13 +383,13 @@ def _quotes(topic, records, scope, embeddings, *, longest=False):
 
 def _card(cid, title, rule, window, scope, numbers, records, *, parameters=None,
           topic=None, embeddings=None, withheld=None, longest=False, quotes=None, spans=None,
-          quote_topics=None):
+          quote_topics=None, exclude=frozenset()):
     scope = set(scope)
     parameters = dict(parameters or {})
     if quotes is None:
         if topic and not withheld:
             quotes, spans, parameters["quote_rank"] = _quotes(
-                topic, records, scope, embeddings or {}, longest=longest)
+                topic, records, scope, embeddings or {}, longest=longest, exclude=exclude)
         else:
             quotes, spans = [], {}
     if cid != "C8":
@@ -463,31 +484,26 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
     members = {t.theme_id: set(t.member_record_ids) & ids for t in topics}
     day_counts = Counter(_day(records[rid]) for rid in ids)
     busiest = min(day_counts, key=lambda d: (-day_counts[d], d)) if day_counts else None
-    top = sorted(topics, key=lambda t: (-len(members[t.theme_id]), t.theme_id))[:3]
-    citations, spans, quote_topics = [], {}, {}
-    for topic in top:
-        topic_spans = build_member_spans(topic, records)
-        for rid, values in topic_spans.items():
-            spans.setdefault(rid, []).extend(values)
-        first = next((c for c in _passing(topic, records, ids, topic_spans)
-                      if c.record_id not in quote_topics), None)
-        if first:
-            citations.append(first)
-            quote_topics[first.record_id] = topic.theme_id
-    cards = [_card("C1", "Your feedback in numbers", "countable_feedback", window, ids, {
-        "reviews": len(ids), "negative": len(negatives), "positive": len(positives),
-        "neutral": sum(value == "neutral" for value in classes.values()),
-        "unrated": sum(value == "unrated" for value in classes.values()),
-        "negative_share": _ratio(len(negatives), len(ids)), "positive_share": _ratio(len(positives), len(ids)),
-        "busiest_day": str(busiest) if busiest else None, "busiest_day_reviews": day_counts.get(busiest, 0),
-        "window_days": window.days,
-    }, records, quotes=citations, spans=spans, quote_topics=quote_topics,
-        parameters={"polarity": "app_store: <=2 negative, >=4 positive, 3 neutral; steam: voted_up"})]
+    # One deck never repeats a review or a topic. C2 to C7 take only what the shown cards
+    # before them left; C1's sample quotes are picked last, around all of theirs.
+    used_reviews, used_topics, cards = set(), set(), []
+
+    def show(card):
+        if not card.withheld:
+            used_reviews.update(c.record_id for c in card.quotes)
+            if card.topic_id:
+                used_topics.add(card.topic_id)
+        cards.append(card)
+
+    def unused():
+        return [t for t in topics if t.theme_id not in used_topics]
+
     for cid, title, selected in (("C2", "Your users' top complaint", negatives),
                                  ("C3", "Most loved", positives)):
-        topic = min(topics, key=lambda t: (-len(members[t.theme_id] & selected), t.theme_id), default=None)
+        topic = min(unused(), key=lambda t: (-len(members[t.theme_id] & selected), t.theme_id), default=None)
         scope = members[topic.theme_id] & selected if topic else set()
-        withheld = ("Unrated source" if not rated else "No VERIFIED topic" if topic is None else
+        withheld = ("Unrated source" if not rated else
+                    (TAKEN if topics else "No VERIFIED topic") if topic is None else
                     "Fewer than 10 negative members" if cid == "C2" and len(scope) < MIN_NEGATIVES else
                     "No positive members" if cid == "C3" and not scope else None)
         numbers = {"members": len(scope), "all_polarity_reviews": len(selected),
@@ -495,16 +511,17 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                    "topic_reviews": len(members[topic.theme_id]) if topic else 0,
                    "topic_negative_share": _ratio(len(members[topic.theme_id] & negatives),
                                                   len(members[topic.theme_id])) if topic else None}
-        cards.append(_card(cid, title, "most_negative_members" if cid == "C2" else "most_positive_members",
-                           window, scope, numbers, records, topic=topic, embeddings=embeddings,
-                           withheld=withheld, parameters={"min_records": MIN_NEGATIVES if cid == "C2" else 1,
-                                                        "eligible_verdict": "VERIFIED"}))
+        show(_card(cid, title, "most_negative_members" if cid == "C2" else "most_positive_members",
+                   window, scope, numbers, records, topic=topic, embeddings=embeddings,
+                   withheld=withheld, exclude=used_reviews,
+                   parameters={"min_records": MIN_NEGATIVES if cid == "C2" else 1,
+                               "eligible_verdict": "VERIFIED"}))
     kind, period, share = _break_period(records, ids, negatives, window)
     period_ids = period[1] if period else set()
     period_negative = period_ids & negatives
     excess = len(period_negative) - share * len(period_ids)
     period_share = _ratio(len(period_negative), len(period_ids))
-    driver = min(topics, key=lambda t: (-(len(members[t.theme_id] & period_negative)
+    driver = min(unused(), key=lambda t: (-(len(members[t.theme_id] & period_negative)
                  - len(members[t.theme_id] & negatives) / max(len(ids), 1) * len(period_ids)), t.theme_id), default=None)
     scope = members[driver.theme_id] & period_negative if driver else set()
     versions = Counter(metadata.get(rid, {}).get("app_version") for rid in period_negative
@@ -516,10 +533,10 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                    ) if period else None
     withheld = ("Unrated source" if not rated else "Nothing broke this window: excess below 20 reviews"
                 if excess < MIN_EXCESS else "Nothing broke this window: negative share below 1.5x baseline"
-                if period_share < MIN_NEGATIVE_LIFT * share else "No VERIFIED driver topic" if driver is None
-                else None)
-    cards.append(_card("C4", "Nothing broke this window" if withheld and rated else
-                       f"The {kind} everything broke", "excess_negatives", window, scope, {
+                if period_share < MIN_NEGATIVE_LIFT * share else
+                (TAKEN if topics else "No VERIFIED driver topic") if driver is None else None)
+    show(_card("C4", "Nothing broke this window" if withheld and rated else
+               f"The {kind} everything broke", "excess_negatives", window, scope, {
         "period_kind": kind, "period_start": str(max(nominal_start, window.start)) if period else None,
         "period_end": str(min(nominal_end, window.end)) if period else None,
         "reviews": len(period_ids), "negative": len(period_negative), "negative_share": period_share,
@@ -529,34 +546,42 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
         "driver_excess": (len(scope) - len(members[driver.theme_id] & negatives) / max(len(ids), 1)
                           * len(period_ids)) if driver else None,
         "app_version": version, "app_version_negative": versions.get(version, 0),
-    }, records, topic=driver, embeddings=embeddings, withheld=withheld,
+    }, records, topic=driver, embeddings=embeddings, withheld=withheld, exclude=used_reviews,
         parameters={"min_excess": MIN_EXCESS, "min_negative_share_lift": MIN_NEGATIVE_LIFT,
                     "dominant_excess_share": 0.5, "month_min_window_days": 180, "timezone": "UTC"}))
     candidates = sorted(rid for rid in negatives & set(run_ids)
                         if any(rid in values for values in members.values()) and not private_review(records[rid]))
     for cid, title, field in (("C5", "Most dramatic review", "helpful_votes"),
                               ("C6", "The longest goodbye", "playtime_hours")):
-        available = [rid for rid in candidates if metadata.get(rid, {}).get(field) is not None
-                     and (cid != "C6" or records[rid].source_type == "steam")]
-        rid = min(available, key=lambda rid: (-metadata[rid][field], -len(records[rid].content_raw), rid), default=None)
+        available = sorted((rid for rid in candidates if metadata.get(rid, {}).get(field) is not None
+                            and (cid != "C6" or records[rid].source_type == "steam")
+                            and rid not in used_reviews),
+                           key=lambda rid: (-metadata[rid][field], -len(records[rid].content_raw), rid))
+        # The top review whose topic no earlier card has shown.
+        rid, topic, pool = None, None, unused()
+        for candidate in available:
+            topic = _review_topic(candidate, pool, records)
+            if topic:
+                rid = candidate
+                break
         steam = any(records[rid].source_type == "steam" for rid in ids)
         withheld = ("Not Steam" if cid == "C6" and not steam else "Unrated source" if not rated else
+                    TAKEN if rid is None and available else
                     "No eligible negative review with helpful votes" if cid == "C5" and
                     (rid is None or metadata[rid][field] < 1) else
                     "No eligible negative review with known playtime" if rid is None else None)
-        topic = _review_topic(rid, topics, records) if rid else None
-        cards.append(_card(cid, title, "most_helpful_negative_review" if cid == "C5" else
-                           "most_played_negative_review", window, {rid} if rid else set(),
-                           {field: metadata[rid][field] if rid else None}, records, topic=topic,
-                           embeddings=embeddings, withheld=withheld, longest=True,
-                           parameters={"min_votes": 1 if cid == "C5" else None,
-                                       "privacy_filter": "email, phone, URL, @handle, Steam profile URI",
-                                       "ties": "longer raw review, then record ID"}))
+        show(_card(cid, title, "most_helpful_negative_review" if cid == "C5" else
+                   "most_played_negative_review", window, {rid} if rid else set(),
+                   {field: metadata[rid][field] if rid else None}, records, topic=topic,
+                   embeddings=embeddings, withheld=withheld, longest=True,
+                   parameters={"min_votes": 1 if cid == "C5" else None,
+                               "privacy_filter": "email, phone, URL, @handle, Steam profile URI",
+                               "ties": "longer raw review, then record ID"}))
     third = window.days // 3
     first_ids = {rid for rid in ids if third and _day(records[rid]) < window.start + timedelta(days=third)}
     last_ids = {rid for rid in ids if third and _day(records[rid]) > window.end - timedelta(days=third)}
     risers = []
-    for topic in topics:
+    for topic in unused():
         first, last = len(members[topic.theme_id] & first_ids), len(members[topic.theme_id] & last_ids)
         if last < MIN_RISER_RECORDS or not first_ids or not last_ids:
             continue
@@ -571,15 +596,38 @@ def compute_cards(records, metadata, topics, embeddings, run_ids, window):
                "first_members": best[4] if best else None, "last_members": best[5] if best else None,
                "first_share": best[6] if best else None, "last_share": best[7] if best else None,
                "growth_ratio": best[8] if best else None, "baseline_zero": bool(best and best[6] == 0)}
-    withheld = ("No VERIFIED topic with 20 last-third reviews and traffic in both thirds" if not best else
+    withheld = (TAKEN if topics and not unused() else
+                "No VERIFIED topic with 20 last-third reviews and traffic in both thirds" if not best else
                 "No topic grows by at least 1.5x" if best[8] is not None and best[8] < MIN_GROWTH else None)
-    cards.append(_card("C7", "Fastest riser", "last_to_first_third_share_growth", window, scope, numbers,
-                       records, topic=topic, embeddings=embeddings, withheld=withheld,
-                       parameters={"min_last_third_records": MIN_RISER_RECORDS, "min_growth": MIN_GROWTH,
-                                   "thirds": "equal calendar-day outer thirds; remainder in middle"}))
+    show(_card("C7", "Fastest riser", "last_to_first_third_share_growth", window, scope, numbers,
+               records, topic=topic, embeddings=embeddings, withheld=withheld, exclude=used_reviews,
+               parameters={"min_last_third_records": MIN_RISER_RECORDS, "min_growth": MIN_GROWTH,
+                           "thirds": "equal calendar-day outer thirds; remainder in middle"}))
     cards.append(_card("C8", "A note from your users", "fixed_question_verified_rehearsal", window,
                        [], {}, records, parameters={"question": FIXED_QUESTION},
                        withheld="Filled at serve time from a VERIFIED rehearsal of the fixed question"))
+    # One quote from each of the three largest topics that still have an unused one.
+    citations, spans, quote_topics = [], {}, {}
+    for topic in sorted(topics, key=lambda t: (-len(members[t.theme_id]), t.theme_id)):
+        if len(citations) == 3:
+            break
+        topic_spans = build_member_spans(topic, records)
+        for rid, values in topic_spans.items():
+            spans.setdefault(rid, []).extend(values)
+        first = next((c for c in _passing(topic, records, ids, topic_spans, used_reviews)
+                      if c.record_id not in quote_topics), None)
+        if first:
+            citations.append(first)
+            quote_topics[first.record_id] = topic.theme_id
+    cards.insert(0, _card("C1", "Your feedback in numbers", "countable_feedback", window, ids, {
+        "reviews": len(ids), "negative": len(negatives), "positive": len(positives),
+        "neutral": sum(value == "neutral" for value in classes.values()),
+        "unrated": sum(value == "unrated" for value in classes.values()),
+        "negative_share": _ratio(len(negatives), len(ids)), "positive_share": _ratio(len(positives), len(ids)),
+        "busiest_day": str(busiest) if busiest else None, "busiest_day_reviews": day_counts.get(busiest, 0),
+        "window_days": window.days,
+    }, records, quotes=citations, spans=spans, quote_topics=quote_topics,
+        parameters={"polarity": "app_store: <=2 negative, >=4 positive, 3 neutral; steam: voted_up"}))
     return cards
 
 

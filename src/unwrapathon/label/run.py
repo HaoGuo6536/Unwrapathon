@@ -16,7 +16,7 @@ from unwrapathon.contracts import (
 from unwrapathon.ingest.near_dupe import is_countable
 from unwrapathon.ingest.spans import build_member_spans
 from unwrapathon.io import read_jsonl
-from unwrapathon.label.cache import cache_key, read_cached, write_cached
+from unwrapathon.label.cache import cache_key, read_cached_request, write_cached
 from unwrapathon.label.client import (
     PROVIDERS,
     CallResult,
@@ -97,9 +97,10 @@ async def label_themes(
         nonlocal client, owned_client
         kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT, "user": prompt,
                   "schema": THEME_LABEL_SCHEMA, "effort": request_effort(settings, provider),
-                  "thinking_level": settings.gemini_thinking_level}
+                  "thinking_level": settings.gemini_thinking_level,
+                  "max_tokens": settings.label_max_output_tokens if provider == "openai" else 16000}
         key = cache_key(**kwargs)
-        if not no_label_cache and (cached := read_cached(key)) is not None:
+        if not no_label_cache and (cached := read_cached_request(kwargs)) is not None:
             if cached.fell_back:
                 log_fallback(logger, "label model", f"{model} -> {cached.model_served} (cached)")
             return cached, True
@@ -254,9 +255,10 @@ async def label_groups(groups, themes, records, settings: Settings, model: str |
                 kwargs = {"provider": provider, "model": model, "system": SYSTEM_PROMPT,
                           "user": prompt, "schema": THEME_LABEL_SCHEMA,
                           "effort": request_effort(settings, provider),
-                          "thinking_level": settings.gemini_thinking_level}
+                          "thinking_level": settings.gemini_thinking_level,
+                          "max_tokens": settings.label_max_output_tokens if provider == "openai" else 16000}
                 key = cache_key(**kwargs)
-                result = read_cached(key) if not no_label_cache else None
+                result = read_cached_request(kwargs) if not no_label_cache else None
                 hit = result is not None
                 if result is None:
                     if offline:

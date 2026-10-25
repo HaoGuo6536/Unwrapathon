@@ -177,9 +177,10 @@ def test_exact_pull_and_pipeline_commands(cli, capsys, source, option, app, lang
     pull, pipeline = [call[0] for call in cli.calls]
     day = datetime.now(UTC).date()
     script = "pull_steam.py" if source == "steam" else "pull_reviews.py"
+    windows = ["--sample", "--windows", "4"] if source == "steam" else []
     assert pull == [sys.executable, str(ROOT / "scripts" / script), "--app-id", app, "--per-app",
                     "--date", day.isoformat(), "--days", "14", "--max-items", "50",
-                    language, value, *extra]
+                    language, value, *extra, *windows]
     dataset = cli.dataset_name(source, [app])
     assert pipeline == [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset,
                         "--raw", str(raw_path(source, day, app=app)), "--no-split"]
@@ -736,7 +737,18 @@ def test_generated_command_with_real_pull_cli(cli, monkeypatch, source, option, 
     assert actual == expected
     item, = read_jsonl(actual, RawItem)
     assert item.external_id == "r1" and item.source_type.value == source
-    assert len(calls) == 1
+    # Steam counts the window (1 review is not above --max-items 1, so no sampling), then
+    # fetches 4 date sub-windows at once, one request each.
+    assert len(calls) == (5 if source == "steam" else 1)
+
+
+def test_steam_sub_windows_scale_with_the_window(cli):
+    for days, windows in ((None, "4"), ("14", "4"), ("180", "6"), ("365", "8")):
+        args = cli.parse_args(["--steam", "1"] + (["--days", days] if days else []))
+        command = cli.pull_command(args, "steam", "1", datetime.now(UTC).date())
+        assert command[-2:] == ["--windows", windows]
+    args = cli.parse_args(["--gplay", "com.example"])
+    assert "--windows" not in cli.pull_command(args, "app_store", "com.example", datetime.now(UTC).date())
 
 
 def chunked(cli, monkeypatch, themes, topics):

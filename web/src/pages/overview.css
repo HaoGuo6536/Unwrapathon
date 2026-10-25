@@ -24,7 +24,7 @@
 .ov-product-links a { display: inline-flex; gap: 2px; align-items: center; min-height: 36px; color: var(--signal); font-family: var(--font-ui); font-size: .8125rem; text-decoration: none; }
 .ov-product-links a:hover { text-decoration: underline; }
 .ov-keyword-list { margin: 0; padding: 0; list-style: none; }
-.ov-keyword { display: grid; grid-template-columns: minmax(76px, 1fr) minmax(0, 2.2fr) 40px; gap: 12px; width: 100%; min-height: 28px; padding: 3px 0; border: 0; font-size: .875rem; font-weight: 450; text-align: left; letter-spacing: 0; }
+.ov-keyword { display: grid; grid-template-columns: minmax(76px, 1fr) minmax(0, 2.2fr) 40px; gap: 12px; width: 100%; min-height: 28px; padding: 3px 0; border: 0; background: transparent; font-size: .875rem; font-weight: 450; text-align: left; letter-spacing: 0; }
 .ov-keyword-name { overflow: hidden; text-overflow: ellipsis; }
 .ov-keyword-percent { text-align: right; font-variant-numeric: tabular-nums; color: var(--fg-2); }
 .ov-keywords .ov-chart-footnote { margin-top: 8px; }
@@ -60,13 +60,13 @@
 .ov-search { grid-column: 1 / -1; }
 .ov-search-controls { display: flex; gap: 8px; }
 .ov-search-controls input { min-width: 0; flex: 1; min-height: 42px; font-size: .875rem; border-color: var(--rule); padding: 8px 10px; }
-.ov-search-controls button { min-height: 42px; padding: 8px 14px; font-size: .875rem; border-color: var(--signal); color: var(--signal); }
-.ov-search-controls button:hover { background: var(--signal); color: var(--on-signal); }
+.ov-search-controls button { min-height: 42px; padding: 8px 14px; font-size: .875rem; border-color: var(--signal); background: var(--signal); color: var(--on-signal); }
+.ov-search-controls button:hover { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .ov-reviews { padding-bottom: 0; }
 .ov-reviews > .ov-panel-heading { margin-bottom: 8px; }
 .ov-review-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-left: auto; }
-.ov-review-toggle { min-height: 36px; padding: 6px 10px; font-size: .8125rem; border-color: var(--signal); color: var(--signal); }
-.ov-review-toggle:hover:not(:disabled) { background: var(--signal); color: var(--on-signal); }
+.ov-review-toggle { min-height: 36px; padding: 6px 10px; font-size: .8125rem; border-color: var(--signal); background: var(--signal); color: var(--on-signal); }
+.ov-review-toggle:hover:not(:disabled) { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .ov-review { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding: 18px 0; border-top: 1px solid var(--rule); }
 .ov-review-mark { padding-top: 2px; }
 .ov-review-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-family: var(--font-ui); font-size: .8125rem; }
@@ -93,8 +93,8 @@
 .ov-page-jump { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex-basis: 100%; padding-top: 4px; }
 .ov-page-jump input { width: 70px; min-height: 36px; padding: 6px 8px; border-color: var(--fg-3); font-family: var(--font-ui); font-size: .875rem; font-variant-numeric: tabular-nums; }
 .ov-page-jump input[aria-invalid='true'] { border-color: var(--danger); }
-.ov-page-jump button { color: var(--signal); border-color: var(--signal); }
-.ov-page-jump button:hover { background: var(--signal); color: var(--on-signal); }
+.ov-page-jump button { background: var(--signal); border-color: var(--signal); color: var(--on-signal); }
+.ov-page-jump button:hover { background: var(--fg); border-color: var(--fg); color: var(--ground); }
 .ov-page-error { flex-basis: 100%; color: var(--danger); text-align: right; }
 @media (min-width: 1100px) {
   .app-shell-overview {

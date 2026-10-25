@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
-import type { RansomFragment, VerificationResult } from '../api/types'
+import { getRecord } from '../api/client'
+import type { RansomFragment, ReviewSentiment, VerificationResult } from '../api/types'
 import { fragmentStyle, humanDate } from '../presentation'
 import { layoutReviews, rotatedReviewSize } from '../visuals/review-layout'
 import type { ReviewPage, ReviewSize } from '../visuals/review-layout'
@@ -35,9 +36,13 @@ function sourceName(uri: string) {
   try { return new URL(uri).hostname } catch { return 'Source unavailable' }
 }
 
-function paperStyle(entry: ReviewEntry): CSSProperties {
+// Each review's paper says how it rated: blue for a good review, red for a bad one, grey for
+// neutral or unrated (and while the record is still loading).
+const PAPER: Record<ReviewSentiment, string> = { positive: '#d6e2ff', negative: '#f7d2cd', neutral: '#e1dfdb', unrated: '#e1dfdb' }
+
+function paperStyle(entry: ReviewEntry, sentiment: ReviewSentiment = 'unrated'): CSSProperties {
   const style = fragmentStyle(entry.quote)
-  return entry.reason ? { ...style, backgroundColor: undefined, color: undefined } : style
+  return entry.reason ? { ...style, backgroundColor: undefined, color: undefined } : { ...style, backgroundColor: PAPER[sentiment] }
 }
 
 function ReviewText({ entry, quote, part = 0, compact = false, fallback = false, labels, sourceHref }: { entry: ReviewEntry; quote: string; part?: number; compact?: boolean; fallback?: boolean; labels: Record<string, string>; sourceHref?: string }) {
@@ -75,6 +80,7 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
   const measuredContentRef = useRef('')
   const [measured, setMeasured] = useState<MeasuredReviews>({ pieces: [], pages: [], width: 0, height: 0 })
   const [page, setPage] = useState(0)
+  const [sentiments, setSentiments] = useState<Record<string, ReviewSentiment>>({})
   const contentKey = entries.map((entry) => `${entry.key}:${entry.quote}:${entry.reason ?? ''}`).join('|')
   const instructionsId = useId()
   const [arrangement, setArrangement] = useState<{ content: string; offsets: Record<string, ReviewOffset>; order: string[] }>({ content: '', offsets: {}, order: [] })
@@ -88,6 +94,17 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
     const current = previous.content === contentKey ? previous : { content: contentKey, offsets: {}, order: [] }
     return { ...current, offsets: { ...current.offsets, [key]: offset } }
   })
+
+  // Colour only: a record that fails to load keeps the grey paper.
+  useEffect(() => {
+    const controller = new AbortController()
+    for (const id of new Set(fragments.map((fragment) => fragment.record_id))) {
+      getRecord(id, controller.signal).then((record) => {
+        if (!controller.signal.aborted && record.sentiment) setSentiments((current) => ({ ...current, [id]: record.sentiment! }))
+      }).catch(() => {})
+    }
+    return () => controller.abort()
+  }, [fragments])
 
   useLayoutEffect(() => {
     const field = fieldRef.current
@@ -248,7 +265,7 @@ export function ReviewDropBox({ fragments, failures, play, active }: {
         const { entry } = piece
         const key = `${entry.key}:${piece.part}:${piece.quote}`
         const rank = order.indexOf(key)
-        const tileStyle = { ...paperStyle(entry), ...(piece.fallback ? { '--tile-tilt': '0deg', fontSize: '.875rem', padding: '6px 10px', lineHeight: 1.2 } : {}), position: 'absolute', width: placement.width, left: (placement.boundsWidth - placement.width) / 2, top: (placement.boundsHeight - placement.height) / 2 } as CSSProperties
+        const tileStyle = { ...paperStyle(entry, sentiments[entry.recordId]), ...(piece.fallback ? { '--tile-tilt': '0deg', fontSize: '.875rem', padding: '6px 10px', lineHeight: 1.2 } : {}), position: 'absolute', width: placement.width, left: (placement.boundsWidth - placement.width) / 2, top: (placement.boundsHeight - placement.height) / 2 } as CSSProperties
         return <MovableReview key={key} placement={placement} offset={offsets[key] ?? { x: 0, y: 0 }}
           fieldWidth={measured.width} fieldHeight={measured.height}
           zIndex={rank < 0 ? placement.index + 1 : measured.pieces.length + rank + 1} selected={order.at(-1) === key} active={active}
