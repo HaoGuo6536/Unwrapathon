@@ -171,7 +171,9 @@ def test_pull_steam_samples_every_day_above_the_limit(offline):
     assert len(set(int(i.source_timestamp) // DAY for i in kept)) == len(totals)
     # One count, then one page per UTC day: every quota fits in a first page.
     assert calls[0]["num_per_page"] == "1" and len(calls) == 1 + len(totals)
-    assert abs(read_coverage(target)["since"] - (now - 3 * DAY)) < 60  # The whole window.
+    coverage = read_coverage(target)
+    assert abs(coverage["since"] - (now - 3 * DAY)) < 60  # The whole window, but marked a sample.
+    assert coverage["sample"] == {"rate": 150 / len(stamps), "max_items": 150}
 
 
 def test_pull_steam_under_the_limit_pulls_everything(offline):
@@ -184,3 +186,4 @@ def test_pull_steam_under_the_limit_pulls_everything(offline):
                         lambda **kw: httpx.Client(transport=httpx.MockTransport(handler))) == 0
     assert len(read_jsonl(raw_path("steam", day, app="7"), RawItem)) == len(stamps)
     assert calls[0]["num_per_page"] == "1"  # The preliminary count, then ordinary windows.
+    assert "sample" not in read_coverage(raw_path("steam", day, app="7"))

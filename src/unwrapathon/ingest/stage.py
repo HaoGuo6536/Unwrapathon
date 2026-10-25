@@ -105,12 +105,14 @@ def run_stage(
     if replace_records and not selected:
         raise ValueError("0 reviews in the selected window; widen the days or check the language")
     # A finite date-filtered pull proves exhaustion only inside that window.
-    # Unknown legacy coverage or a capped pull must not imply global exhaustion.
+    # Unknown legacy coverage or a capped pull must not imply global exhaustion, and nor
+    # must a day sample, which spans the window but keeps only a share of it.
     exhausted = False
     if max_items is not None and available < max_items and selection_end is not None and window_days is not None:
         since = max(0, selection_end - window_days * 86400)
         coverage = [read_coverage(Path(path)) for path in raw_files]
-        exhausted = all(row is not None and row["since"] <= since + 1 for row in coverage)
+        exhausted = all(row is not None and not row.get("sample") and row["since"] <= since + 1
+                        for row in coverage)
     result = ingest(selected, existing=existing, settings=settings)
     existing_ids = {record.record_id for record in existing}
     # Existing records are not re-segmented; preserve downstream block annotations.
