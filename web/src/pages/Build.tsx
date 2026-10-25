@@ -4,13 +4,18 @@ import { ApiError, errorMessage } from '../api/client'
 import { isActive, listBuilds, openDataset, resultSlug, searchStore, submitBuild } from '../api/hub'
 import type { BuildJob, BuildRequest, HubInfo, SearchResult } from '../api/types'
 import { BuildProgress } from '../components/BuildProgress'
+import { DotWord } from '../components/DotWord'
+import { YarnHero } from '../components/YarnHero'
+
+// The title's last word cycles through what the page can research.
+const SUBJECTS = ['games', 'apps', 'players', 'feedback']
 
 export function Build({ info }: { info: HubInfo }) {
   const [source, setSource] = useState<'steam' | 'gplay'>('steam')
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
-  const [options, setOptions] = useState({ days: 90, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
+  const [options, setOptions] = useState({ days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -76,7 +81,8 @@ export function Build({ info }: { info: HubInfo }) {
   const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
   const disabled = busy || searching
   return <section className="page build-page">
-    <h1 className="page-title">Add a game or app</h1>
+    <div className="build-main">
+    <h1 className="page-title build-title"><span aria-hidden="true">Research</span><DotWord words={SUBJECTS} /><span className="sr-only">Research a game or app</span></h1>
     <div className="source-tabs" role="tablist" aria-label="Source" onKeyDown={(event) => {
       if (busy || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
       event.preventDefault()
@@ -110,11 +116,6 @@ export function Build({ info }: { info: HubInfo }) {
             <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
           </>}
         </div>
-        <div className="build-checks">
-          <label><input type="checkbox" checked={options.chunk_days > 0} onChange={(event) => update('chunk_days', event.target.checked ? 30 : 0)} /> Newest 30 days first</label>
-          <label><input type="checkbox" checked={options.offline} disabled={info.offline} onChange={(event) => update('offline', event.target.checked)} /> Cached data only</label>
-          <label><input type="checkbox" checked={options.rehearse_c8} onChange={(event) => update('rehearse_c8', event.target.checked)} /> Rehearse note card</label>
-        </div>
       </fieldset>
       {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
       <div className="build-actions">
@@ -127,5 +128,7 @@ export function Build({ info }: { info: HubInfo }) {
     </div>
     {historyError && <p role="alert">{historyError} <button onClick={() => setHistoryGeneration((value) => value + 1)}>Retry recent builds</button></p>}
     {job && <BuildProgress key={job.job_id} initial={job} onResume={(request) => { if (info.builds_enabled) void start(request) }} busy={busy || !info.builds_enabled} />}
+    </div>
+    <YarnHero />
   </section>
 }

@@ -17,7 +17,7 @@ Memorable moment: each Unwrapped card performs its own number before the quotes 
 
 THESIS: Unwrapped is a story deck of drenched colour fields where each analysis acts out its own number (reviews rain into a sentiment grid, one bad day slams its column past the usual) and every claim lands on a verbatim, clickable quote. It refuses the dashboard of rounded cards, eyebrow labels and metric grids.
 
-OWN-WORLD: Unwrap navy #1D1E30 ground, cream #FFF4EE ink, coral #F6524A signal. Story cards drench in full-bleed paired fields: coral/navy, pink/oxblood, lime/navy, oxblood/pink, cream/navy, violet/lime, blue/cream, teal/cream. C2 is pink/oxblood because a navy field vanishes on the navy shell; C8 is teal/cream because the pastel ransom slips need a dark field to read. Barlow Condensed 800 uppercase display, Jost for UI and labels, Manrope for reading text. Square corners, 2px rules, no shadows, no blur.
+OWN-WORLD: Unwrap navy #1D1E30 ground, cream #FFF4EE ink, coral #F6524A signal. Story cards drench in full-bleed paired fields: coral/navy, pink/oxblood, lime/navy, oxblood/pink, cream/navy, violet/lime, blue/cream, teal/cream. C2 is pink/oxblood because a navy field vanishes on the navy shell; C8 is teal/cream because the pastel ransom slips need a dark field to read. Unbounded 800 uppercase display (geometric, futuristic), Jost for UI, labels and reading text. Square corners, 2px rules, no shadows, no blur.
 
 STORY: Judges watch a number move, read the quote under it, click through to the source review, then scan Topics and Emerging as ruled rows on the navy shell and ask the evidence a question.
 

@@ -91,7 +91,7 @@ it('empty hub can reach the Add page without any dataset reads', async () => {
   render(<Shell />)
   await screen.findByText(/No datasets available/)
   fireEvent.click(screen.getByRole('link', { name: 'Add a game or app' }))
-  await screen.findByRole('heading', { name: 'Add a game or app' })
+  await screen.findByRole('heading', { name: 'Research a game or app' })
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/themes'))).toBe(false)
 })
 it('picker labels title, source and count, and switching uses a full-navigation dataset URL', () => {
