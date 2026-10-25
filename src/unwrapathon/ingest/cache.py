@@ -6,6 +6,7 @@ PLAN-020 D3: a day's file can also be extended with an older window. A sidecar
 
 import json
 from collections.abc import Iterable, Iterator
+from datetime import UTC, datetime
 from datetime import date as Date
 from pathlib import Path
 
@@ -20,7 +21,9 @@ def coverage_path(target: Path) -> Path:
 
 
 def read_coverage(target: Path) -> dict | None:
-    """{"since": unix seconds, "days": requested window} or None (older, whole-window pulls)."""
+    """{"since": unix seconds, "days": requested window} or None (older, whole-window pulls).
+
+    A pull that ends before its pull time (an end date) also records "until"."""
     try:
         data = json.loads(coverage_path(target).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) and isinstance(data.get("since"), (int, float)) else None
@@ -28,19 +31,55 @@ def read_coverage(target: Path) -> dict | None:
         return None
 
 
+def coverage_until(target: Path, coverage: dict, now: float) -> float:
+    """Where a windowed file's coverage ends: its recorded "until", else its pull time.
+
+    Files are named for the day they were pulled, so an older file ends no later than
+    the midnight after that day."""
+    if isinstance(coverage.get("until"), (int, float)):
+        return coverage["until"]
+    try:
+        label = datetime.combine(Date.fromisoformat(target.stem), datetime.min.time(), UTC)
+    except ValueError:
+        return now
+    return min(now, label.timestamp() + 86400)
+
+
 def pulled_days(raw_files, now: float) -> int | None:
-    """Whole days back from now that every windowed raw file covers; None if any is a whole pull."""
+    """Whole days that every windowed raw file covers; None if any is a whole pull."""
     days = []
     for name in raw_files:
         coverage = read_coverage(Path(name))
         if coverage is None:
             return None
-        days.append((now - coverage["since"]) / 86400)
+        days.append((coverage_until(Path(name), coverage, now) - coverage["since"]) / 86400)
     return int(min(days)) if days else None
 
 
-def write_coverage(target: Path, since: float, days: float) -> None:
-    write_json_atomic(coverage_path(target), {"since": since, "days": days})
+def write_coverage(target: Path, since: float, days: float, until: float | None = None,
+                   sample: dict | None = None) -> None:
+    """sample is {"rate", "max_items"} when the pull kept one share of every day's reviews:
+    the window is spanned but not complete, and the sample fits only that window and limit."""
+    write_json_atomic(coverage_path(target), {"since": since, "days": days,
+                                              **({"until": until} if until is not None else {}),
+                                              **({"sample": sample} if sample is not None else {})})
+
+
+def discard_raw_cache(target: Path) -> None:
+    """Remove a day file and its window record so the next pull writes it afresh."""
+    lock = target.with_suffix(".jsonl.lock")
+    try:
+        lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise FileExistsError(
+            f"pull lock {lock} is held; delete it if no other pull is running"
+        ) from None
+    try:
+        coverage_path(target).unlink(missing_ok=True)
+        target.unlink(missing_ok=True)
+    finally:
+        lock.unlink()
+    get_logger(__name__).info("discarded %s", target)
 
 
 def extend_raw_cache(source: str | SourceType, items: Iterable[RawItem], date: Date | str,

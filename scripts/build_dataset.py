@@ -3,6 +3,7 @@
 import argparse
 import importlib.util
 import json
+import math
 import os
 import shutil
 import signal
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -19,7 +20,8 @@ import httpx
 from unwrapathon.config import require_openai_key
 from unwrapathon.devserver import check_port, start_child, wait_for_ui
 from unwrapathon.devserver import stop_children as _stop_children
-from unwrapathon.ingest.cache import read_coverage
+from unwrapathon.ingest.cache import coverage_until, discard_raw_cache, read_coverage
+from unwrapathon.ingest.pull_window import end_of
 from unwrapathon.ingest.targets import PROTECTED, dataset_name, valid_steam_id
 from unwrapathon.paths import cache_dir, processed_dir, raw_path
 
@@ -39,6 +41,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     source.add_argument("--gplay", action="append", metavar="APP_ID")
     parser.add_argument("--dataset", help="Portable lowercase name: letters, digits, underscores")
     parser.add_argument("--days", type=int)
+    parser.add_argument("--end-date", type=date.fromisoformat, help=(
+        "Last UTC day of the window (YYYY-MM-DD, inclusive; default today). --days counts back "
+        "from it, and only reviews from those days are kept."))
     parser.add_argument("--max-items", type=int)
     parser.add_argument("--language", help="Steam only: language name, e.g. english")
     parser.add_argument("--lang", help="Google Play only: language code, e.g. en")
@@ -66,6 +71,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--days and --max-items must be non-negative")
     if args.chunk_days < 0 or args.min_topics < 0:
         parser.error("--chunk-days and --min-topics must be non-negative")
+    if args.end_date is not None and args.end_date > datetime.now(UTC).date():
+        parser.error("--end-date must not be in the future")
     if args.rehearse_question is not None and not args.in_process:
         parser.error("--rehearse-question runs inside --in-process builds only")
     if args.steam and args.country is not None:
@@ -157,17 +164,46 @@ def pull_command(args: argparse.Namespace, source: str, app: str, day: date,
             command.extend([flag, str(value)])
     if extend:
         command.append("--extend")
+    if args.end_date is not None:
+        command.extend(["--end-date", args.end_date.isoformat()])
     if source == "steam":
         # Steam filters by date: fetch sub-windows at once, about one per 30 days (4 to 8).
         window = days if days is not None else args.days if args.days is not None else DEFAULT_DAYS
-        command.extend(["--windows", str(min(8, max(4, -(-window // 30))))])
+        # Above --max-items, keep one share of every day rather than only the newest reviews.
+        command.extend(["--sample", "--windows", str(min(8, max(4, -(-window // 30))))])
     return command
 
 
 def covered_days(path: Path) -> float | None:
-    """Days back from now that a windowed pull covers; None for whole-window pulls."""
+    """Days back from its end that a windowed pull covers; None for whole-window pulls."""
     coverage = read_coverage(path)
-    return None if coverage is None else (time.time() - coverage["since"]) / 86400
+    return None if coverage is None else (coverage_until(path, coverage, time.time()) - coverage["since"]) / 86400
+
+
+def stale_sample(path: Path, days: int, max_items: int | None, until: float | None) -> str | None:
+    """Why a day-sampled raw cache cannot serve this request; None if it is not a sample or
+    was drawn for exactly this window and review limit. Any other request needs a different
+    share of every day, so reusing or extending the sample would skew it."""
+    coverage = read_coverage(path)
+    sample = (coverage or {}).get("sample")
+    if not sample:
+        return None
+    if coverage["days"] != days:
+        return f"it samples {coverage['days']} days, not {days}"
+    if sample["max_items"] != max_items:
+        return f"it samples {sample['max_items']} reviews, not {max_items}"
+    if coverage.get("until") != until:
+        return "it samples a window with a different end date"
+    return None
+
+
+def date_range(args: argparse.Namespace) -> tuple[str, str] | None:
+    """The inclusive (start, end) days an --end-date build keeps; None counts back from now."""
+    if args.end_date is None:
+        return None
+    window = args.days if args.days is not None else DEFAULT_DAYS
+    return (args.end_date - timedelta(days=max(window, 1) - 1)).isoformat(), args.end_date.isoformat()
+
 
 
 def load_script(name: str):
@@ -367,8 +403,10 @@ def main(argv: list[str] | None = None) -> int:
     step = "validation"
     serving = False
     try:
-        day = datetime.now(UTC).date()
+        # A window that ends before today is cached under its end day, apart from today's pull.
+        day = min(datetime.now(UTC).date(), args.end_date or date.max)
         dataset, directory = validate_target(args, source, apps, day)
+        span = date_range(args)
         files = [find_raw(source, app, day, args.offline) for app in apps]
         env = child_environment(args.offline)
         print(f"Source: {source}; apps: {', '.join(apps)}; dataset: {dataset}")
@@ -385,7 +423,11 @@ def main(argv: list[str] | None = None) -> int:
         window = args.days if args.days is not None else DEFAULT_DAYS
         chunk = args.chunk_days if 0 < args.chunk_days < window and not args.offline else 0
         target = chunk or args.days
-        selection_end = time.time()
+        # Selections end at the window's end: now, or the midnight after --end-date.
+        selection_end = end_of(args.end_date, time.time())
+        # A pull records "until" only for an end date already past, as pull_steam.py does.
+        past_end = end_of(args.end_date, math.inf)
+        sample_until = past_end if past_end < time.time() else None
 
         def pull_all(days):
             """Pull or extend each app to `days`; returns the per-app review counts."""
@@ -393,6 +435,15 @@ def main(argv: list[str] | None = None) -> int:
             counts = []
             for app, path in zip(apps, files, strict=True):
                 step = f"pull {source} app {app}"
+                stale = stale_sample(path, window if days is None else days, args.max_items,
+                                     sample_until) if path.is_file() else None
+                if stale and args.offline:
+                    print(f"WARNING: {app}: cached raw is a day sample for another request ({stale}); "
+                          "offline, so it is used as it is", flush=True)
+                elif stale:
+                    print(f"{app}: cached raw is a day sample for another request ({stale}); "
+                          "pulling again", flush=True)
+                    discard_raw_cache(path)
                 covered = covered_days(path) if path.is_file() else None
                 extend = (path.is_file() and not args.offline and days is not None
                           and (covered is None or covered < days - 0.01))
@@ -440,13 +491,15 @@ def main(argv: list[str] | None = None) -> int:
                 command.extend(["--until", "report"])
             if args.offline:
                 command.append("--offline")
+            if span is not None:
+                command.extend(["--start-date", span[0], "--end-date", span[1]])
             run_step(args, command, env, **({"rehearsal": rehearsal} if args.in_process else {}))
 
         rehearsal = (make_rehearsal(args, dataset) if args.rehearse_question and not args.offline
                      and not args.no_unwrapped else None)
         while True:
             counts = pull_all(target)
-            selection_end = time.time()
+            selection_end = end_of(args.end_date, time.time())
             empty = [path for path, count in counts if count == 0]
             if empty:
                 if more_days("no reviews yet in the newest window"):

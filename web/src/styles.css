@@ -50,7 +50,12 @@ button, input, select { font: inherit; color: inherit; }
 a { color: var(--fg); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .22em; }
 a:hover { text-decoration-thickness: 2px; }
 button, summary, select { cursor: pointer; }
-:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+/* No highlight on click (user brief, 2026-10-24): buttons show a thin ring only for the keyboard,
+   and text fields, which match :focus-visible on click too, mark focus with their border instead. */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:focus:not(:focus-visible) { outline: none; }
+input:not([type='radio'], [type='checkbox']):focus-visible, textarea:focus-visible { outline: none; }
+* { -webkit-tap-highlight-color: transparent; }
 h1, h2, h3, p, figure, blockquote, dl, dd { margin: 0; }
 h3 { font-family: var(--font-ui); font-size: .8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-2); }
 code { font-family: var(--font-mono); font-size: .85em; }
@@ -85,13 +90,16 @@ input:focus, select:focus { border-color: var(--fg); }
 /* Selects are controls too: filled like buttons rather than outlined like text fields. */
 select { border-color: var(--rule); background-color: var(--rule); font-weight: 600; }
 input::placeholder { color: var(--fg-3); }
+/* Number fields are typed, not stepped: no spinner arrows (user brief, 2026-10-24). */
+input[type='number'] { appearance: textfield; -moz-appearance: textfield; }
+input[type='number']::-webkit-inner-spin-button, input[type='number']::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input:disabled { opacity: .6; }
 input[type='radio'], input[type='checkbox'] { min-height: 0; width: 18px; height: 18px; padding: 0; accent-color: var(--signal-fill); }
 option { background: var(--navy); color: var(--cream); }
 label { font-family: var(--font-ui); font-weight: 500; }
 /* Boxes share the controls' 3px rounding. */
 :is(.skip-link, .notice, .empty-state, .verdict, .tag, .chip, .failure-reason code, .record-panel, .topic-members, .drift,
-  .record-sheet, .ask-box, .ask-box .answer-mode label, .ransom-note.is-muted, .ransom-tile, .review-drop-tile,
+  .record-sheet, .ask-box, .ransom-note.is-muted, .ransom-tile, .review-drop-tile,
   .review-drop-excluded, .build-row-open, .ov-panel, .ov-product-art, .ov-sentiment-no-data) { border-radius: var(--radius); }
 fieldset { min-width: 0; }
 
@@ -119,9 +127,25 @@ fieldset { min-width: 0; }
 .dataset, .dataset-picker { margin-left: auto; }
 .dataset { display: inline-flex; align-items: baseline; gap: 8px; font-family: var(--font-ui); font-size: .875rem; color: var(--fg-3); text-transform: uppercase; letter-spacing: .08em; overflow-wrap: anywhere; }
 .dataset strong { font-family: var(--font-ui); font-size: 1.125rem; font-weight: 700; color: var(--fg); letter-spacing: .04em; }
-.dataset-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; max-width: 100%; padding: 12px 0; }
-.dataset-picker label { font-size: .8125rem; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-3); }
-.dataset-picker select { width: 260px; max-width: 100%; min-height: 44px; padding: 8px 12px; font-family: var(--font-ui); font-weight: 500; }
+.dataset-picker { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; min-width: 0; max-width: 100%; padding: 12px 0; }
+.dataset-picker-label { font-family: var(--font-ui); font-weight: 500; font-size: .8125rem; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-3); }
+/* The picker is a filled control like the buttons; its list is a navy panel with ruled rows. */
+.dataset-picker-button { justify-content: space-between; gap: 12px; width: 300px; max-width: 100%; min-height: 44px; padding: 8px 12px 8px 14px; font-weight: 600; letter-spacing: 0; text-align: left; }
+.dataset-picker-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dataset-picker-chevron { flex: none; transition: transform var(--dur) var(--ease-out); }
+.dataset-picker-button[aria-expanded='true'] { background: var(--fg); border-color: var(--fg); color: var(--ground); }
+.dataset-picker-button[aria-expanded='true'] .dataset-picker-chevron { transform: rotate(180deg); }
+.dataset-picker-list {
+  position: absolute; top: calc(100% - 8px); right: 0; z-index: 15; width: max(100%, 420px); max-width: calc(100vw - 32px); max-height: min(60vh, 480px);
+  margin: 0; padding: 0; list-style: none; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--navy-3) var(--navy-2);
+  background: var(--navy-2); border: 2px solid var(--navy-3); border-radius: var(--radius);
+}
+.dataset-picker-list[hidden] { display: none; }
+.dataset-picker-list [role='option'] { position: relative; padding: 11px 16px 11px 18px; border-top: 2px solid var(--navy-3); font-family: var(--font-ui); font-weight: 500; line-height: 1.3; color: var(--fg-2); cursor: pointer; overflow-wrap: anywhere; }
+.dataset-picker-list [role='option']:first-child { border-top: 0; }
+.dataset-picker-list [role='option'][data-active] { background: var(--navy-3); color: var(--fg); }
+.dataset-picker-list [role='option'][aria-selected='true'] { color: var(--fg); font-weight: 700; }
+.dataset-picker-list [role='option'][aria-selected='true']::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--orange); }
 main { padding: clamp(20px, 3vw, 36px) 0 0; min-height: 60vh; }
 main:focus { outline: none; }
 
@@ -330,15 +354,13 @@ html.topics-view, html.topics-view body { height: 100%; overflow: hidden; }
 .ask-box ::selection { background: var(--navy); color: var(--cream); }
 .ask-box h2 { font-family: var(--font-display); font-weight: 800; text-transform: uppercase; font-size: clamp(2.5rem, 1.6rem + 3.4vw, 4.75rem); line-height: .88; margin-bottom: 24px; }
 .ask-box label { display: block; margin: 0 0 8px; font-size: .9375rem; font-weight: 600; }
-.answer-mode { display: flex; flex-wrap: wrap; gap: 0; border: 0; padding: 0; margin: 0 0 20px; }
-.answer-mode legend { margin-bottom: 8px; font-family: var(--font-ui); font-size: .8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-3); }
-.ask-box .answer-mode label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: 0 -2px 0 0; padding: 6px 16px; border: 2px solid var(--fg); cursor: pointer; }
-.ask-box .answer-mode label:has(input:checked) { background: var(--fg); color: var(--ground); }
-.ask-box .answer-mode input { accent-color: var(--signal-fill); }
+/* Example questions: filled chips above the field; a click asks one. */
+.ask-examples-label { margin-bottom: 8px; font-family: var(--font-ui); font-size: .8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: .1em; color: var(--fg-3); }
+.ask-examples { display: flex; flex-wrap: wrap; gap: 8px; max-width: 860px; margin: 0 0 24px; padding: 0; list-style: none; }
+.ask-examples button { min-height: 40px; padding: 6px 14px; font-size: .9375rem; font-weight: 600; letter-spacing: 0; }
 .ask-controls { display: flex; gap: 0; max-width: 860px; }
 .ask-controls input { flex: 1; min-width: 0; min-height: 60px; border-color: var(--fg); font-size: 1.125rem; }
 .ask-controls button { min-width: 120px; min-height: 60px; margin-left: -2px; }
-.lucky-dip { margin-top: 14px; }
 .ask-box [role='status'] { margin-top: 14px; font-family: var(--font-ui); color: var(--fg-2); }
 .ask-box [role='alert'] { margin-top: 14px; font-family: var(--font-ui); font-weight: 500; }
 .ask-answer { margin-top: 32px; }
@@ -481,6 +503,8 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .visual-stage:not(:has(.visual-legend)) .visual-box { width: min(100%, 100cqh * 1.2); }
 .card-visual, .card-canvas { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .card-canvas { display: block; }
+/* Shapes that fall in get a canvas reaching one box height above the drawing; the card clips it. */
+.card-canvas:is(.dot-disc, .ball-stack) { inset: auto 0 0; height: 200%; pointer-events: none; }
 .card-canvas.is-beating { transform-origin: 50% 55%; animation: beat 1000ms var(--ease-out) both; }
 .visual-legend { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 22px; font-family: var(--font-ui); font-size: .9375rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .visual-legend span::before { content: ''; display: inline-block; width: 13px; height: 13px; margin-right: 8px; vertical-align: -1px; background: var(--swatch); }
@@ -561,6 +585,34 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .build-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 16px; }
 .build-fields label { display: grid; gap: 6px; min-width: 0; font-family: var(--font-ui); font-size: .875rem; color: var(--fg-2); }
 .build-fields input { width: 100%; min-width: 0; font-variant-numeric: tabular-nums; }
+.build-field-wide { display: grid; gap: 6px; grid-column: 1 / -1; min-width: 0; }
+/* Advanced options: a disclosure under the main fields, its chevron turning as it opens. */
+.build-advanced { margin-top: 18px; }
+.build-advanced > summary { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; list-style: none; font-family: var(--font-ui); font-weight: 600; font-size: .9375rem; letter-spacing: .08em; text-transform: uppercase; color: var(--fg-2); cursor: pointer; }
+.build-advanced > summary::-webkit-details-marker { display: none; }
+.build-advanced > summary:hover { color: var(--fg); }
+.build-advanced > summary svg { transition: transform var(--dur) var(--ease-out); }
+.build-advanced[open] > summary svg { transform: rotate(90deg); }
+.build-advanced > .build-fields { margin-top: 10px; }
+/* The date range: one filled button that opens a month calendar under it. */
+.date-range { position: relative; min-width: 0; }
+.date-range-button { justify-content: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px; background: var(--navy-2); border-color: var(--navy-2); font-weight: 600; letter-spacing: 0; text-align: left; font-variant-numeric: tabular-nums; }
+.date-range-button[aria-expanded='true'] { border-color: var(--fg-2); }
+.date-range-days { margin-left: auto; font-weight: 500; color: var(--fg-3); }
+.date-range-button:hover:not(:disabled) .date-range-days { color: inherit; }
+.date-range-popover { position: absolute; top: calc(100% + 6px); left: 0; z-index: 15; width: min(340px, calc(100vw - 32px)); padding: 14px; background: var(--navy-2); border: 2px solid var(--navy-3); border-radius: var(--radius); }
+.date-range-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.date-range-head p { font-family: var(--font-ui); font-weight: 700; font-size: 1.0625rem; }
+.date-range-step { width: 36px; min-height: 36px; padding: 0; font-size: 1.375rem; line-height: 1; background: transparent; border-color: transparent; }
+.date-range-hint { margin: 4px 0 10px; font-family: var(--font-ui); font-size: .8125rem; color: var(--fg-3); }
+.date-range-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.date-range-weekday { padding-bottom: 4px; text-align: center; font-family: var(--font-ui); font-size: .75rem; font-weight: 600; letter-spacing: .06em; color: var(--fg-3); }
+.date-range-grid button { min-height: 38px; padding: 0; border: 0; background: transparent; font-weight: 500; font-size: .9375rem; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.date-range-grid button[data-between] { background: var(--navy-3); }
+.date-range-grid button[data-edge] { background: var(--signal-fill); color: var(--on-signal); font-weight: 700; }
+.date-range-grid button:disabled { opacity: .3; }
+.date-range-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--navy-3); }
+.date-range-presets button { min-height: 32px; padding: 4px 10px; font-size: .8125rem; font-weight: 600; background: var(--navy-3); border-color: var(--navy-3); }
 .build-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 24px; }
 #source-panel > .error { margin-top: 16px; }
 /* The dataset list: one row per dataset, each a name and a bar, like the picker's options laid out. */
@@ -568,11 +620,13 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 .build-list > li { border-bottom: 2px solid var(--rule); }
 .build-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(96px, 40%); align-items: center; gap: 12px 24px; width: 100%; min-height: 64px; padding: 10px 12px; }
 .build-row-title { font-family: var(--font-ui); font-size: 1.125rem; font-weight: 700; line-height: 1.15; text-align: left; overflow-wrap: anywhere; }
-/* A finished row is one button: the whole bar opens the dataset. */
-.build-row-open { justify-content: stretch; border: 0; letter-spacing: normal; }
-.build-row-open:hover:not(:disabled) { background: var(--panel); color: var(--fg); }
-.build-row-open:hover .build-bar > span { background: var(--fg); }
-.build-row-open:focus-visible { outline-offset: -3px; }
+/* A finished row: name and date range, then Rebuild and a chevron that opens the dataset. */
+.build-row-done { display: flex; align-items: center; gap: 12px; }
+.build-row-text { display: grid; gap: 4px; flex: 1 1 auto; min-width: 0; }
+.build-row-dates { font-family: var(--font-ui); font-size: .9375rem; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.build-row-rebuild { flex: none; }
+.build-row-open { flex: none; width: 44px; min-height: 44px; padding: 0; background: transparent; border-color: transparent; color: var(--fg-2); }
+.build-row-open:hover:not(:disabled) { background: var(--navy-3); border-color: var(--navy-3); color: var(--fg); }
 .build-progress { padding-bottom: 16px; }
 .build-progress > :not(.build-row) { padding-inline: 12px; }
 /* One bar for the whole build; the line under it names the step in progress. */
@@ -622,8 +676,9 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   .site-nav { order: 2; flex-basis: 100%; align-self: auto; margin: 0 -10px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
   .site-nav a { flex: none; min-height: 48px; padding: 0 10px; font-size: 1rem; white-space: nowrap; }
   .dataset-picker { order: 3; margin-left: 0; flex-basis: 100%; padding: 12px 0; border-top: 2px solid var(--rule); }
-  .dataset-picker label { flex-basis: 100%; }
-  .dataset-picker select { flex: 1 1 200px; width: auto; }
+  .dataset-picker-label { flex-basis: 100%; }
+  .dataset-picker-button { flex: 1 1 200px; width: auto; }
+  .dataset-picker-list { left: 0; right: auto; width: 100%; }
   .dataset { margin-left: auto; }
   .insight-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'heading' 'summary' 'note' 'aside' 'evidence' 'bottom'; grid-template-rows: none; }
   .card-aside { margin-top: 20px; }
@@ -644,10 +699,10 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
   .deck-number > .metric-unit { font-size: 1rem; }
   /* The deck's header stays short on phones: the picker keeps its name for screen readers only */
   .deck-view .dataset-picker { padding: 8px 0; flex-wrap: nowrap; }
-  .deck-view .dataset-picker select { min-width: 0; }
+  .deck-view .dataset-picker-button { min-width: 0; }
   .deck-view .unwrapped-card { padding-block: 16px; }
   .deck-view .deck-progress { padding-top: 6px; }
-  .deck-view .dataset-picker label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deck-view .dataset-picker-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ask-controls { flex-direction: column; }
   .ask-controls button { margin: -2px 0 0; }
 }
