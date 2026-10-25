@@ -717,6 +717,13 @@ total "heuristic trust (hand-set weights)".
     thread once `fragments.json` exists, beside the Unwrapped recap, with the same two-answer
     reservation against the cap. `POST /builds` takes `chunk_days` (default 30; 0 pulls the
     whole window) and `min_topics` (default 5).
+    **Concurrent Google Play pulls** (PLAN-020 I, user request 2026-10-24):
+    `pull_reviews.py` fetches the five star-rating feeds with at most five workers,
+    keeping continuation-token pagination sequential within each feed. It merges by review
+    ID, orders newest first and applies one global limit. Failed, empty or incorrectly
+    filtered feeds fall back to the original unfiltered fetch before any raw cache is
+    published. `--workers 1` and limits of at most 200 reviews use the original path.
+    The date bounds, locale, author hashing and strict/explicit-partial policy are retained.
 
 ### 2.6 Evaluation pass bars (E1–E9)
 

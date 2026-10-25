@@ -149,6 +149,70 @@ def test_pull_reviews_writes_stubbed_source(monkeypatch, caplog):
     assert "wrote 1 items" in caplog.text and "oldest=" in caplog.text and "newest=" in caplog.text
 
 
+def test_pull_reviews_defaults_to_concurrent_rating_feeds(monkeypatch):
+    module = pull_script("reviews", monkeypatch)
+    now = datetime.now().timestamp()
+    def reviews(app_id, **kwargs):
+        score = kwargs["filter_score_with"]
+        assert kwargs["lang"] == "fr" and kwargs["country"] == "ca"
+        return [{"reviewId": f"r{score}", "content": "Test customer review", "score": score,
+                 "at": datetime.fromtimestamp(now - score)},
+                {"reviewId": "old", "content": "old", "score": score,
+                 "at": datetime.fromtimestamp(now - 91 * 86400)}], _ContinuationToken(
+                     "next", "fr", "ca", Sort.NEWEST.value, 200, score, None)
+    def factory(**kwargs):
+        return GooglePlayAdapter(**kwargs, reviews_fn=reviews, sleep_fn=lambda _: None)
+    assert module.main(["--app-id", "com.example", "--days", "90", "--date", DAY,
+                        "--max-items", "300", "--lang", "fr", "--country", "ca"], factory) == 0
+    assert [r.external_id for r in read_jsonl(raw_path("app_store", DAY), RawItem)] == [
+        "r1", "r2", "r3", "r4", "r5"]
+
+
+def test_concurrent_and_unfiltered_failure_publish_no_raw_cache(monkeypatch):
+    module = pull_script("reviews", monkeypatch)
+    now = datetime.now()
+    def reviews(app_id, **kwargs):
+        if "filter_score_with" in kwargs:
+            raise OSError("test filtered feed failure")
+        if kwargs["continuation_token"] is None:
+            return [{"reviewId": "r1", "content": "Test customer review", "score": 4,
+                     "at": now}], _ContinuationToken("next", "en", "us", 2, 200, None, None)
+        return [], _ContinuationToken(None, "en", "us", 2, 200, None, None)
+    def factory(**kwargs):
+        return GooglePlayAdapter(**kwargs, reviews_fn=reviews, sleep_fn=lambda _: None)
+    with pytest.raises(RuntimeError, match="ended early"):
+        module.main(["--app-id", "com.example", "--date", DAY], factory)
+    path = raw_path("app_store", DAY)
+    assert not path.exists() and list(path.parent.iterdir()) == []
+
+
+def test_concurrent_extension_keeps_only_the_older_window(monkeypatch):
+    from unwrapathon.ingest.cache import read_coverage, write_coverage
+
+    module = pull_script("reviews", monkeypatch)
+    now = datetime.now().timestamp()
+    path = raw_path("app_store", DAY)
+    existing = item().model_copy(update={"source_timestamp": now - 5 * 86400})
+    write_raw_cache("app_store", [existing], DAY)
+    previous_since = now - 30 * 86400
+    write_coverage(path, previous_since, 30)
+    def reviews(app_id, **kwargs):
+        score = kwargs["filter_score_with"]
+        return [{"reviewId": rid, "content": "Test customer review", "score": score,
+                 "at": datetime.fromtimestamp(timestamp)} for rid, timestamp in (
+                     ("newer", now - score), (f"older{score}", now - 40 * 86400 - score),
+                     ("too-old", now - 100 * 86400))], _ContinuationToken(
+                         "next", "en", "us", 2, 200, score, None)
+    def factory(**kwargs):
+        return GooglePlayAdapter(**kwargs, reviews_fn=reviews, sleep_fn=lambda _: None)
+    assert module.main(["--app-id", "com.example", "--date", DAY,
+                        "--days", "90", "--extend"], factory) == 0
+    rows = read_jsonl(path, RawItem)
+    assert [r.external_id for r in rows] == ["1", "older1", "older2", "older3", "older4", "older5"]
+    assert all(r.source_timestamp < previous_since for r in rows[1:])
+    assert read_coverage(path)["days"] == 90
+
+
 @pytest.mark.parametrize("allow_partial", [False, True])
 def test_pull_reviews_mid_pull_failure_is_atomic_unless_partial(
     monkeypatch, caplog, allow_partial,
@@ -167,7 +231,7 @@ def test_pull_reviews_mid_pull_failure_is_atomic_unless_partial(
     def factory(**kwargs):
         assert kwargs["allow_partial"] is allow_partial
         return GooglePlayAdapter(**kwargs, reviews_fn=reviews, sleep_fn=sleeps.append)
-    argv = ["--app-id", "com.example", "--date", DAY]
+    argv = ["--app-id", "com.example", "--date", DAY, "--workers", "1"]
     if allow_partial:
         argv.append("--allow-partial")
         assert module.main(argv, factory) == 0
@@ -210,7 +274,7 @@ def test_pull_reviews_date_help_and_window(monkeypatch, capsys):
         def fetch(self, app_id, **kwargs):
             calls.append(kwargs)
             return iter([item()])
-    assert module.main(["--app-id", "app", "--days", "0", "--date", "2000-01-01"],
+    assert module.main(["--app-id", "app", "--days", "0", "--date", "2000-01-01", "--workers", "1"],
                        StubAdapter) == 0
     assert before <= calls[0]["since"] <= datetime.now(UTC).timestamp()
     assert raw_path("app_store", "2000-01-01").exists()
