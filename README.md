@@ -76,8 +76,10 @@ Commands below are for Git Bash on Windows, from the repository root.
    Without the file, drift is withheld with a FALLBACK. Existing
    similarity thresholds are retained and need a quality evaluation in the new vector space.
 
-5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. A fresh clone skips
-   tests that need local datasets, trained gate artifacts, Streamlit or `RUN_LIVE_TESTS=1`.
+5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. Pytest runs in
+   parallel (`-n auto --maxprocesses 8` via pytest-xdist); pass `-n0` to debug serially. A
+   fresh clone skips tests that need local datasets, trained gate artifacts, Streamlit or
+   `RUN_LIVE_TESTS=1`.
    `tests/test_knn.py` (chunk 37) and the panel pin in `tests/test_drift_rule.py` compare
    exact float32 values from the owner's CPU and can fail by about 1 ulp on other CPUs.
 

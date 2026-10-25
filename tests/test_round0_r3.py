@@ -1,13 +1,14 @@
 """R3 backend contracts, metadata, and inclusive final-theme collapse guard."""
 
 import builtins
+import importlib.util
 import json
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from test_measure_e9 import measure_e9
 from test_themes import records_for
 
 from unwrapathon.config import Settings
@@ -19,6 +20,12 @@ from unwrapathon.themes.round0 import (
     round0_labelprop,
 )
 from unwrapathon.themes.stage import run_stage
+
+SPEC = importlib.util.spec_from_file_location(
+    "measure_e9", Path(__file__).resolve().parents[1] / "scripts/measure_e9.py",
+)
+measure_e9 = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(measure_e9)
 
 
 def capped_fit(sizes, centers):
