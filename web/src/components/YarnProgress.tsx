@@ -48,7 +48,12 @@ export function YarnProgress({ titles, index, track, onJump }: {
     if (strand.current) strand.current.style.transform = `scaleX(${shape.length ? (laid / shape.length).toFixed(4) : 0})`
     // The bare line starts under the ball, so no grey shows between the tail and the ball.
     if (ahead.current) ahead.current.style.transform = `scaleX(${(1 - progress).toFixed(4)})`
-    if (tail.current) tail.current.style.strokeWidth = (LINE / size).toFixed(4)
+    if (tail.current) {
+      tail.current.style.strokeWidth = (LINE / size).toFixed(4)
+      // At the first point there is no strand behind the ball yet, so the tail would hang off
+      // the start of the line: it fades in over the first tail's length of travel.
+      tail.current.style.opacity = Math.min(1, (x - shape.first) / (TAIL_REACH * size)).toFixed(3)
+    }
   }, [shape, titles.length])
   useEffect(() => {
     const element = host.current

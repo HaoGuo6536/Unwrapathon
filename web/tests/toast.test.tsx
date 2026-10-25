@@ -40,7 +40,7 @@ it('a running build that fails pops up its error', async () => {
     raw: { cached_today: false, records: null }, summary: { records: null, themes: null, topics: null, verdicts: {} }, error: null, hint: null, log_tail: [] } as BuildJob
   const error = 'Could not fetch reviews: Steam is not responding or is refusing requests.'
   vi.stubGlobal('fetch', vi.fn(async () => json({ ...running, state: 'failed', error })))
-  render(<><Toasts /><BuildProgress initial={running} onResume={vi.fn()} busy={false} /></>)
+  render(<><Toasts /><BuildProgress initial={running} label="Steam: Thirty" onResume={vi.fn()} busy={false} /></>)
   expect(await screen.findByText('Build failed: Thirty')).toBeTruthy()
   expect(screen.getAllByText(error)).toHaveLength(2)  // the popup and the panel
 })
