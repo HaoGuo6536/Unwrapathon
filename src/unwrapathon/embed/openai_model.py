@@ -1,10 +1,11 @@
 """Bounded OpenAI embedding requests; fixed identity includes dimensions and truncation."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from unwrapathon.config import load_env
+from unwrapathon.config import MISSING_OPENAI_KEY, load_env
 from unwrapathon.log import get_logger, log_fallback
 
 MODEL = "text-embedding-3-small"
@@ -12,7 +13,7 @@ DIMENSIONS = 384
 MAX_INPUT_TOKENS = 8191
 MAX_BATCH_TOKENS = 64000  # Below the API's 300k aggregate limit.
 BATCH_SIZE = 256
-CONCURRENCY = 4
+CONCURRENCY = 16  # About 35 requests for a 9,000-text build: three rounds instead of nine.
 ENCODING_SCHEME = "openai_v1_d384_cl100k_truncate8191"
 
 
@@ -39,9 +40,11 @@ class OpenAIEncoder:
         if self.offline:
             return
         if self.client is None:
+            load_env()
+            if not os.environ.get("OPENAI_API_KEY"):
+                raise RuntimeError(MISSING_OPENAI_KEY)
             import openai
 
-            load_env()
             self.client = openai.OpenAI(timeout=60.0, max_retries=2)
 
     def _batches(self, texts):

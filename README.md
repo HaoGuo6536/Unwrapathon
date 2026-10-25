@@ -55,9 +55,12 @@ Commands below are for Git Bash on Windows, from the repository root.
 
 3. **Secrets.** Copy `.env.example` to `.env` (the dot matters: only `.env` is gitignored) and
    fill in `OPENAI_API_KEY` and `AUTHOR_HASH_SALT`. New builds use the OpenAI key for
-   embeddings. `GEMINI_API_KEY` remains an optional labelling provider.
+   embeddings. `GEMINI_API_KEY` remains an optional labelling provider. The OpenAI key is
+   required: `scripts/hub.py`, `scripts/serve.py` and `scripts/build_dataset.py` exit with an
+   error at start without it (`--offline` runs, which replay cached data, are exempt), and
+   embedding never falls back to a local model.
 4. **Embedding model.** New builds use OpenAI `text-embedding-3-small`, 384 dimensions,
-   with up to four requests of 256 texts in flight. Cached vectors replay locally;
+   with up to sixteen requests of 256 texts in flight. Cached vectors replay locally;
    `--offline` refuses uncached API embeddings. Model changes require rebuilding
    derived themes; old BGE snapshots keep using their recorded model for questions.
    To explicitly run the local encoder, pass `--embed-model BAAI/bge-small-en-v1.5`
@@ -65,8 +68,13 @@ Commands below are for Git Bash on Windows, from the repository root.
 
        .venv/Scripts/python -c "from huggingface_hub import snapshot_download; snapshot_download('BAAI/bge-small-en-v1.5')"
 
-   BGE-trained Shifting detection is withheld for OpenAI runs. Existing similarity
-   thresholds are retained and need a quality evaluation in the new vector space.
+   Shifting detection uses a detector trained for the run's embedding model (PLAN-022):
+   OpenAI runs need `data/cache/drift/openai_v1/vector_params.json` and BGE runs need
+   `data/cache/drift/v2/vector_params.json`. These two files are the only tracked files
+   under `data/cache/` (`.gitattributes` keeps their pinned bytes exact); the OpenAI one is
+   committed, while the BGE one still has to be added from the machine that trained it.
+   Without the file, drift is withheld with a FALLBACK. Existing
+   similarity thresholds are retained and need a quality evaluation in the new vector space.
 
 5. **Check.** `.venv/Scripts/python -m pytest` and `npm test --prefix web`. A fresh clone skips
    tests that need local datasets, trained gate artifacts, Streamlit or `RUN_LIVE_TESTS=1`.

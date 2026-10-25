@@ -37,7 +37,7 @@ it('a hub error other than 404 keeps the page frame and never falls back to sing
   fetchMock.mockImplementation(async (url) => String(url) === '/api/hub' ? json({ detail: 'Bad Gateway' }, 502) : json({ meta: run.meta, themes: [] }))
   render(<Shell />)
   expect((await screen.findByRole('alert')).textContent).toBeTruthy()
-  expect(screen.getByRole('banner').textContent).toContain('Unwrapathon')
+  expect(screen.getByRole('banner').textContent).toContain('Unspooled')
   expect(fetchMock.mock.calls.every(([url]) => url === '/api/hub')).toBe(true)
 })
 it('a listed hub with a missing default dataset asks for a choice, not for a build', async () => {

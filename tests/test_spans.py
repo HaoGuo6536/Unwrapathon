@@ -83,3 +83,48 @@ def test_adjacent_member_blocks_merge_and_non_members_break_the_run():
     assert spans("b0", "b1", "b2") == ["First\tblock.\r\n\r\nSecond block. Third block."]
     assert spans("b0", "b2") == ["First\tblock.", "Third block."]
     assert spans("b1") == ["Second block."]
+
+
+def _reference_raw_bounds(record, block):
+    """The pre-cache implementation, verbatim, as the oracle for the cached one."""
+    import unicodedata
+
+    def positions(text):
+        return [index for index, char in enumerate(text)
+                for part in unicodedata.normalize("NFD", char)
+                if not part.isspace() and part not in "\u200b\u200c\u200d\u2060\ufeff"]
+
+    start, end = block.char_start, block.char_end
+    if (block.record_id != record.record_id or not 0 <= start < end <= len(record.content)
+            or record.content[start:end] != block.text
+            or normalise(record.content_raw) != record.content):
+        return None
+    if record.content_raw == record.content:
+        return start, end
+    raw = positions(record.content_raw)
+    left, right = len(positions(record.content[:start])), len(positions(record.content[:end]))
+    if not 0 <= left < right <= len(raw):
+        return None
+    bounds = raw[left], raw[right - 1] + 1
+    return bounds if normalise(record.content_raw[bounds[0]:bounds[1]]) == block.text else None
+
+
+@pytest.mark.parametrize("raw", [
+    "First block. Second block.",
+    "  Cafe\u0301\t\tplays\u200b well.\r\n\r\nOther\u2060 text.  ",
+    "\u1100\u1161\u11a8  sounds\r\n\tclear. \uac01 again\ufeff!",
+    "a\u200b\u0301 and music. e\u0301\u0301 twice \u00e9.",
+    "Plain text that needs no mapping at all.",
+])
+def test_cached_offset_maps_match_the_reference_for_every_block(raw):
+    from unwrapathon.ingest.spans import _raw_bounds
+
+    record = record_with_blocks(raw, [])
+    content = record.content
+    for start in range(len(content)):
+        for end in range(start + 1, len(content) + 1):
+            block = Block(block_id="b", record_id=record.record_id, ordinal=0,
+                          char_start=start, char_end=end, text=content[start:end])
+            assert _raw_bounds(record, block) == _reference_raw_bounds(record, block), (start, end)
+    stale = Block(block_id="b", record_id=record.record_id, ordinal=0, char_start=0, char_end=3, text="zzz")
+    assert _raw_bounds(record, stale) is None and _reference_raw_bounds(record, stale) is None
