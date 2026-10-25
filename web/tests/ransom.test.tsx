@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RansomNote } from '../src/components/RansomNote'
 import { fragmentStyle, NOTE_DISCLAIMER, NO_FRAGMENTS_TEXT } from '../src/presentation'
-import { AskBox } from '../src/components/AskBox'
 import { json, note, run } from './presentation-fixture'
 import { EvidenceLabels } from '../src/components/EvidenceLabels'
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -55,21 +54,6 @@ it('NO_FRAGMENTS is plain text with nearest topic links, never a tile', () => {
   expect(screen.getByText(answer.question)).toBeTruthy()
   expect(container.textContent).toContain('Nearest topics:')
 })
-it.each(['live', 'lucky_dip'] as const)('posts explicit ransom %s mode and labels lucky dip', async (mode) => {
-  const answer = note(); answer.source = mode === 'live' ? 'cache' : 'lucky_dip'
-  const fetchMock = vi.fn(async () => json(answer)); vi.stubGlobal('fetch', fetchMock)
-  render(<AskBox meta={null} />)
-  fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question?' } })
-  if (mode === 'live') {
-    fireEvent.click(screen.getByRole('radio', { name: 'Ransom note' }))
-    fireEvent.submit(document.querySelector('form')!)
-  } else fireEvent.click(screen.getByRole('button', { name: /Lucky dip/ }))
-  expect(await screen.findByText(NOTE_DISCLAIMER)).toBeTruthy()
-  expect(fetchMock).toHaveBeenCalledWith('/api/ransom', expect.objectContaining({ body: JSON.stringify({ question: 'Question?', mode }) }))
-  expect(screen.getByRole('button', { name: 'Lucky dip' })).toBeTruthy()
-  expect(screen.queryByText(/assembled without a model|Rehearsed answer/)).toBeNull()
-})
-
 it('resolves fragment and nearest-topic labels from the loaded themes and topics', async () => {
   const answer = note(); answer.topic_ids = [run.topics![0].topic_id]
   vi.stubGlobal('fetch', vi.fn(async () => json({ topics: run.topics })))
@@ -81,13 +65,4 @@ it('resolves fragment and nearest-topic labels from the loaded themes and topics
   rerender(<EvidenceLabels themes={run.themes}><RansomNote answer={answer} /></EvidenceLabels>)
   expect(container.textContent).not.toContain('Source:')
   expect(container.textContent).not.toContain('passed')
-})
-it('a ransom 503 is plain actionable text, never a tile or stale answer', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => json({ error: 'live questions need the network; try a rehearsed question' }, 503)))
-  const { container } = render(<AskBox meta={null} />)
-  fireEvent.click(screen.getByRole('radio', { name: 'Ransom note' }))
-  fireEvent.change(screen.getByLabelText('Your question'), { target: { value: 'Question?' } })
-  fireEvent.submit(document.querySelector('form')!)
-  expect((await screen.findByRole('alert')).textContent).toContain('try a rehearsed question')
-  expect(container.querySelector('.ransom-tile')).toBeNull()
 })

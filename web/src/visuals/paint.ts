@@ -14,7 +14,6 @@ const HEX = Array.from({ length: 6 }, (_, i) => [Math.cos(Math.PI / 6 + i * Math
 const UP = [[-0.5, 0.2887], [0.5, 0.2887], [0, -0.5774]], DOWN = [[-0.5, -0.2887], [0.5, -0.2887], [0, 0.5774]]
 const corners = { hex: HEX, up: UP, down: DOWN }
 const TONE_VARS: Record<Tone, string> = { a: '--tile-a', base: '--tile-base', lit: '--tile-lit', ink: '--ink' }
-const DROP = 560
 const SLOW_FRAME = 50
 
 function trace(ctx: CanvasRenderingContext2D, mark: Mark, scale: number, lift: number) {
@@ -41,6 +40,8 @@ export class Painter {
   private layer: HTMLCanvasElement | null = null
   private colors: Record<Tone, string> | null = null
   private matrix: [number, number, number, number, number, number] = [1, 0, 0, 1, 0, 0]
+  // The canvas's top edge in drawing units: where dropped balls start.
+  private top = 0
   private state: 'idle' | 'running' | 'done'
   private start = -1
   private frame = 0
@@ -115,20 +116,23 @@ export class Painter {
   }
 
   private resize() {
+    // Dropping shapes get a canvas taller than their box (see styles.css), so they fall in
+    // from above the drawing instead of appearing cut off at its top edge.
     const box = this.canvas.parentElement
-    const width = box?.clientWidth ?? 0, height = box?.clientHeight ?? 0
+    const width = box?.clientWidth ?? 0, height = box?.clientHeight ?? 0, tall = Math.max(height, this.canvas.clientHeight)
     // Hidden or not laid out (a parked deck, a test DOM): nothing to draw yet.
     if (!width || !height) return
     const cap = (navigator.hardwareConcurrency ?? 8) <= 4 ? 1.5 : 2
     const ratio = Math.min(window.devicePixelRatio || 1, cap)
-    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio)
+    const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(tall * ratio)
     if (this.ctx && pixelWidth === this.canvas.width && pixelHeight === this.canvas.height) return
     this.canvas.width = pixelWidth
     this.canvas.height = pixelHeight
     this.ctx ??= this.canvas.getContext('2d')
     if (!this.ctx) return
-    const scale = Math.min(pixelWidth / W, pixelHeight / H)
-    this.matrix = [scale, 0, 0, scale, (pixelWidth - W * scale) / 2, (pixelHeight - H * scale) / 2]
+    const scale = Math.min(pixelWidth / W, height * ratio / H), dy = (tall - height) * ratio + (height * ratio - H * scale) / 2
+    this.matrix = [scale, 0, 0, scale, (pixelWidth - W * scale) / 2, dy]
+    this.top = -dy / scale
     if (!this.colors) {
       const style = getComputedStyle(this.canvas)
       this.colors = Object.fromEntries(Object.entries(TONE_VARS).map(([tone, name]) => [tone, style.getPropertyValue(name).trim() || '#000'])) as Record<Tone, string>
@@ -192,7 +196,7 @@ export class Painter {
         const progress = easeOut(Math.min(1, (time - mark.delay) / duration))
         if (progress <= 0) continue
         any = true
-        if (motion === 'drop') trace(ctx, mark, 1, DROP * (1 - progress))
+        if (motion === 'drop') trace(ctx, mark, 1, (mark.y - this.top + mark.size) * (1 - progress))
         else trace(ctx, mark, progress, 0)
       }
       if (!any) continue

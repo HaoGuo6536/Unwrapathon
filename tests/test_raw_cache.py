@@ -509,3 +509,22 @@ def test_pulled_days_is_the_shortest_windowed_coverage(tmp_path, monkeypatch):
     assert pulled_days([first, second], now) is None  # A whole-window pull has no record.
     write_coverage(second, now - 60 * 86400, 60)
     assert pulled_days([str(first), str(second)], now) == 30 and pulled_days([], now) is None
+
+
+def test_end_dated_pull_records_and_keeps_its_end(tmp_path, monkeypatch):
+    from datetime import date
+
+    from unwrapathon.ingest import pull_window
+    from unwrapathon.ingest.cache import pulled_days, read_coverage
+    monkeypatch.setenv("UNWRAPATHON_DATA_DIR", str(tmp_path))
+    end = pull_window.end_of(date(1970, 4, 9), 200 * 86400.0)
+    assert end == 99 * 86400 and pull_window.end_of(None, 5.0) == 5.0
+    assert pull_window.end_of(date(1970, 4, 9), 50.0) == 50.0  # Never later than now.
+    target = raw_path("steam", "1970-04-09", app="1")
+    target.parent.mkdir(parents=True)
+    assert pull_window.plan(target, 30, end, False, None) == (69 * 86400, end, None)
+    pull_window.publish("steam", [windowed_item(1, 90 * 86400)], "1970-04-09", "1", target, 69 * 86400, 30, None,
+                        until=end)
+    pull_window.publish("steam", [windowed_item(2, 50 * 86400)], "1970-04-09", "1", target, 39 * 86400, 60, None)
+    assert read_coverage(target) == {"since": 39 * 86400, "days": 60, "until": end}
+    assert pulled_days([target], 500 * 86400.0) == 60  # Counted from its end, not from now.
