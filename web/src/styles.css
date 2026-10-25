@@ -439,7 +439,9 @@ html.deck-view, html.deck-view body { height: 100%; overflow: hidden; }
 ::view-transition-old(site-header), ::view-transition-old(dataset-window) { display: none; }
 ::view-transition-new(site-header), ::view-transition-new(dataset-window) { animation: none; }
 ::view-transition-image-pair(root) { isolation: auto; }
-::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; animation-duration: 480ms; animation-timing-function: cubic-bezier(.45, 0, .2, 1); animation-fill-mode: both; }
+/* The deck's own page turn (the browser's smooth scroll), measured frame by frame and fitted:
+   720ms, a gentle start, then a long slow settle onto the new page. */
+::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; animation-duration: 720ms; animation-timing-function: cubic-bezier(.4, 0, 0, 1); animation-fill-mode: both; }
 ::view-transition-old(root) { animation-name: page-out; }
 ::view-transition-new(root) { animation-name: page-in; }
 @keyframes page-out { to { transform: translateX(-100%); } }
