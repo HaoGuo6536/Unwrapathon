@@ -7,7 +7,7 @@ import { configureDataset } from '../src/api/client'
 import type { BuildJob, BuildRequest } from '../src/api/types'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 const info = { builds_enabled: true, search_enabled: true, offline: false, call_cap: 321, default_dataset: 'steam_10' }
-const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 30 }
+const body: BuildRequest = { source: 'steam', app_id: '30', title: 'Thirty', days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', rebuild: false, offline: false, rehearse_c8: true, chunk_days: 0 }
 const makeJob = (patch: Partial<BuildJob> = {}): BuildJob => ({ job_id: 'job1', slug: 'steam_30', request: body, state: 'running', stage: 'embed', stages_done: ['pull', 'ingest'], started_at: 1, elapsed_s: 5, gemini_answers: 7, call_cap: 321, raw: { cached_today: false, records: 12 }, summary: { records: 12, themes: 3, topics: 2, verdicts: { VERIFIED: 1, PARTIAL: 1, REJECTED: 1 } }, error: null, hint: null, log_tail: Array.from({ length: 30 }, (_, i) => `line ${i}`), ...patch })
 const fetchMock = vi.fn<typeof fetch>()
 let postStatus: number
@@ -55,9 +55,9 @@ it('search only on submit, then build JSON includes chosen title, bounds and def
   fireEvent.submit(screen.getByLabelText('Search by name').closest('form')!)
   await screen.findByText('Thirty', { selector: 'strong' })
   expect(screen.getByLabelText('Days').getAttribute('min')).toBe('1')
-  expect(screen.getByLabelText('Days').getAttribute('max')).toBe('365')
-  expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('100')
-  expect(screen.getByLabelText('Review limit').getAttribute('max')).toBe('50000')
+  expect(screen.getByLabelText('Days').getAttribute('max')).toBeNull()
+  expect(screen.getByLabelText('Review limit').getAttribute('min')).toBe('1')
+  expect(screen.getByLabelText('Review limit').getAttribute('max')).toBeNull()
   // Secondary text is gone: no answer estimate, no offline explainer.
   expect(screen.queryByText(/model answers/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Build' }))
@@ -218,11 +218,11 @@ it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as con
   // Counts belong to a running build only.
   expect(screen.queryByText(/elapsed|Classification progress|Processing/)).toBeNull()
 })
-it('a finished build is one bar that opens the dataset, with no counts, log or extra buttons', () => {
+it('a finished build opens the dataset and allows extension without running counts or logs', () => {
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<BuildProgress initial={done} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
-  expect(screen.getAllByRole('button').map((button) => button.getAttribute('aria-label'))).toEqual(['Open Steam: Thirty'])
+  expect(screen.getByRole('button', { name: 'Add 30 days' })).toBeTruthy()
   expect(screen.queryByText(/records|elapsed|Classification progress|Build complete|Log/)).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Open Steam: Thirty' }))
@@ -343,6 +343,38 @@ it('Cancel stops the polling timer and aborts any older progress request', async
   const count = fetchMock.mock.calls.length
   await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
   expect(fetchMock).toHaveBeenCalledTimes(count)
+})
+
+it('submits values above the old caps without a hidden short window', async () => {
+  render(<Build info={info} />)
+  fireEvent.change(screen.getByLabelText('Search by name'), { target: { value: 'Thirty' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  await screen.findByText('Thirty', { selector: 'strong' })
+  fireEvent.change(screen.getByLabelText('Days'), { target: { value: '730' } })
+  fireEvent.change(screen.getByLabelText('Review limit'), { target: { value: '100000' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Build' }))
+  await screen.findByText('Embedding text…')
+  const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+  expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, days: 730, max_items: 100000, chunk_days: 0 })
+})
+it('reports source exhaustion and allows another window beyond 365 days', async () => {
+  current = makeJob({ state: 'succeeded', request: { ...body, days: 730 }, summary: {
+    records: 8, themes: 2, topics: 1, verdicts: {}, pulled_days: 730,
+    selected_reviews: 10, source_exhausted: true,
+  } })
+  const resume = vi.fn()
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={resume} busy={false} />)
+  expect(screen.getByText(/All 10 available reviews in the selected 730 days were used/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Add 30 days' }))
+  expect(resume).toHaveBeenCalledWith({ ...body, days: 760, rebuild: true, chunk_days: 0 })
+})
+
+it('shows fetching counters before the raw cache has been published', async () => {
+  current = makeJob({ stage: 'pull', raw: { cached_today: true, records: null, fetched_reviews: 12500, fetched_pages: 130 } })
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
+  expect(screen.getByText('Collected 12,500 reviews · 130 pages')).toBeTruthy()
+  expect(screen.getByText('Fetching reviews…')).toBeTruthy()
+  expect(screen.queryByText(/Processing .* records/)).toBeNull()
 })
 it('while a Google Play build runs, a second build cannot start and its row stays running', async () => {
   const original = fetchMock.getMockImplementation()!

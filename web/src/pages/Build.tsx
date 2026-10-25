@@ -26,7 +26,7 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
   const [query, setQuery] = useState('')
   const [rows, setRows] = useState<SearchResult[] | null>(null)
   const [selected, setSelected] = useState<SearchResult | null>(null)
-  const [options, setOptions] = useState({ days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 30 })
+  const [options, setOptions] = useState({ days: 30, max_items: 10000, language: 'english', lang: 'en', country: 'us', offline: info.offline, rehearse_c8: true, chunk_days: 0 })
   const [searching, setSearching] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -68,12 +68,16 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
   }
   async function start(body: BuildRequest) {
     if (busy || running) return
+    if (!Number.isSafeInteger(body.days) || body.days < 1 || !Number.isSafeInteger(body.max_items) || body.max_items < 1) {
+      setError('Days and review limit must be positive whole numbers.')
+      return
+    }
     pending.current?.abort()
     const controller = new AbortController()
     pending.current = controller
     setBusy(true); setSearching(false); setError(''); setExists(null)
     try {
-      const next = await submitBuild(body, controller.signal)
+      const next = await submitBuild({ ...body, chunk_days: 0 }, controller.signal)
       if (!controller.signal.aborted) setJobs((current) => mergeJobs(current, [next]))
     } catch (err) {
       if (controller.signal.aborted) return
@@ -95,7 +99,10 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
   // A pasted ID comes back titled with the ID itself; null keeps the title a build already stored.
   const body = selected ? { ...options, source: selected.source, app_id: selected.app_id,
     title: selected.title === selected.app_id ? null : selected.title, rebuild: false } : null
-  const update = (key: string, value: string | number | boolean) => setOptions((current) => ({ ...current, [key]: value }))
+  const update = (key: string, value: string | number | boolean) => {
+    setOptions((current) => ({ ...current, [key]: value }))
+    setExists(null); setError('')
+  }
   const disabled = busy || searching
   // One row per dataset, as in the picker. A dataset whose newest build has not succeeded shows that build;
   // builds with no dataset yet (new, failed or cancelled) come first, newest on top.
@@ -133,13 +140,14 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
     <form onSubmit={(event) => { event.preventDefault(); if (body) void start(body) }}>
       <fieldset className="build-options" disabled={busy}><legend className="sr-only">Build options</legend>
         <div className="build-fields">
-          <label>Days<input type="number" min={1} max={365} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
-          <label>Review limit<input type="number" min={100} max={50000} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
+          <label>Days<input type="number" min={1} step={1} required value={Number.isNaN(options.days) ? '' : options.days} onChange={(event) => update('days', event.target.valueAsNumber)} /></label>
+          <label>Review limit<input type="number" min={1} step={1} required value={Number.isNaN(options.max_items) ? '' : options.max_items} onChange={(event) => update('max_items', event.target.valueAsNumber)} /></label>
           {source === 'steam' ? <label>Language<input required minLength={2} maxLength={20} pattern="[a-z]{2,20}" value={options.language} onChange={(event) => update('language', event.target.value)} /></label> : <>
             <label>Language<input required pattern="[a-z]{2}(-[A-Z]{2})?" value={options.lang} onChange={(event) => update('lang', event.target.value)} /></label>
             <label>Country<input required pattern="[a-z]{2}" value={options.country} onChange={(event) => update('country', event.target.value)} /></label>
           </>}
         </div>
+        <p className="quiet build-hint">Use the newest reviews within the selected days, up to your review limit. Fewer may be available.</p>
       </fieldset>
       {!info.builds_enabled && <p className="quiet">Builds are off on this hub.</p>}
       <div className="build-actions">
@@ -156,7 +164,7 @@ export function Build({ info, datasets = [] }: { info: HubInfo; datasets?: Datas
       {unlisted.map((job) => <li key={job.slug}>{progress(job, jobLabel(job))}</li>)}
       {datasets.map((row) => {
         const job = latest.get(row.slug)
-        return <li key={row.slug}>{job && job.state !== 'succeeded' ? progress(job, datasetLabel(row)) : <DatasetBar label={datasetLabel(row)} slug={row.slug} />}</li>
+        return <li key={row.slug}>{job ? progress(job, datasetLabel(row)) : <DatasetBar label={datasetLabel(row)} slug={row.slug} />}</li>
       })}
     </ul>}
     </div>
