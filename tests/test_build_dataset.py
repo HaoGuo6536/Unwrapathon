@@ -177,13 +177,14 @@ def test_exact_pull_and_pipeline_commands(cli, capsys, source, option, app, lang
     pull, pipeline = [call[0] for call in cli.calls]
     day = datetime.now(UTC).date()
     script = "pull_steam.py" if source == "steam" else "pull_reviews.py"
-    windows = ["--sample", "--windows", "4"] if source == "steam" else []
     assert pull == [sys.executable, str(ROOT / "scripts" / script), "--app-id", app, "--per-app",
                     "--date", day.isoformat(), "--days", "14", "--max-items", "50",
-                    language, value, *extra, *windows]
+                    language, value, *extra, *(["--windows", "4"] if source == "steam" else [])]
     dataset = cli.dataset_name(source, [app])
     assert pipeline == [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", dataset,
-                        "--raw", str(raw_path(source, day, app=app)), "--no-split"]
+                        "--raw", str(raw_path(source, day, app=app)), "--no-split",
+                        "--replace-records", "--window-days", "14", "--selection-end",
+                        pipeline[pipeline.index("--selection-end") + 1], "--max-items", "50"]
     output = capsys.readouterr().out
     assert "Labelling and purity checks: LIVE" in output and f"{app}: pulled" in output
     assert output.index("Stages:") < output.index(f"{app}: pulled")
@@ -225,7 +226,9 @@ def test_multi_app_cached_and_pulled(cli, capsys):
     assert pull[pull.index("--app-id") + 1] == "2"
     assert pipeline == [sys.executable, str(ROOT / "scripts/run_pipeline.py"),
                         "--dataset", "steam_1_plus1", "--raw", str(first),
-                        "--raw", str(raw_path("steam", datetime.now(UTC).date(), app="2")), "--no-split"]
+                        "--raw", str(raw_path("steam", datetime.now(UTC).date(), app="2")), "--no-split",
+                        "--replace-records", "--window-days", "90", "--selection-end",
+                        pipeline[pipeline.index("--selection-end") + 1]]
     output = capsys.readouterr().out
     assert "1: cached" in output and "2: pulled" in output
 
@@ -251,7 +254,9 @@ def test_offline_uses_latest_per_app_cache_and_never_pulls(cli, capsys):
     assert len(cli.calls) == 1
     command, kwargs = cli.calls[0]
     assert command == [sys.executable, str(ROOT / "scripts/run_pipeline.py"), "--dataset", "steam_1091500",
-                       "--raw", str(latest), "--no-split", "--offline"]
+                       "--raw", str(latest), "--no-split", "--replace-records",
+                       "--window-days", "90", "--selection-end",
+                       command[command.index("--selection-end") + 1], "--offline"]
     assert kwargs["env"]["HF_HUB_OFFLINE"] == "1"
     assert kwargs["env"]["TRANSFORMERS_OFFLINE"] == "1"
     assert "offline; no live calls" in capsys.readouterr().out
@@ -737,9 +742,7 @@ def test_generated_command_with_real_pull_cli(cli, monkeypatch, source, option, 
     assert actual == expected
     item, = read_jsonl(actual, RawItem)
     assert item.external_id == "r1" and item.source_type.value == source
-    # Steam counts the window (1 review is not above --max-items 1, so no sampling), then
-    # fetches 4 date sub-windows at once, one request each.
-    assert len(calls) == (5 if source == "steam" else 1)
+    assert len(calls) == 1  # a one-review cap must never start an older Steam window
 
 
 def test_steam_sub_windows_scale_with_the_window(cli):

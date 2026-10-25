@@ -7,6 +7,10 @@ registered in [`../PLANNING/index.md`](../PLANNING/index.md) and managed by `/do
 |---|---|
 | `plans/` | Inbox for `gitnexus-plan` generated plans only (created on demand). Hand-written plans go in `../PLANNING/plans/`. |
 | [`records/`](records/) | Execution records and decisions — what happened, not what will happen. |
+| [`records/2026-10-24-steam-global-budget.md`](records/2026-10-24-steam-global-budget.md) | Shared review budget, newest-first capped pulls and skipping unneeded older windows. |
+| [`records/2026-10-24-steam-fetch-progress.md`](records/2026-10-24-steam-fetch-progress.md) | Parallel Steam fetching, visible counters and reusable completed-window checkpoints. |
+| [`records/2026-10-24-build-selection.md`](records/2026-10-24-build-selection.md) | Day/review selections, cached rebuilds and source-exhaustion behavior. |
+| [`records/2026-10-24-steam-count-discrepancy.md`](records/2026-10-24-steam-count-discrepancy.md) | Confirmed small Steam pagination count discrepancies, recorded quality metadata and strict failure checks. |
 | [`records/2026-10-24-faster-test-suite.md`](records/2026-10-24-faster-test-suite.md) | Closed-experiment test deletions and parallel pytest-xdist runs, with worker-count timings. |
 | [`records/2026-10-24-build-speed-optimization.md`](records/2026-10-24-build-speed-optimization.md) | Deferred SDK imports, batched topic vectors, bounded OpenAI output, compatibility checks and live timings. |
 | [`records/2026-10-24-google-play-search-fix.md`](records/2026-10-24-google-play-search-fix.md) | Google Play app-name lookup failure, response-layout repair and regression/live checks. |
