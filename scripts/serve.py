@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as exc:  # noqa: BLE001 -- missing keys must not prevent serving cards.
             logger.warning("Live questions unavailable (%s); rehearsed questions remain available",
                            type(exc).__name__)
-    app = create_app(target, client=client, settings=settings)
+    app = create_app(target, client=client, settings=settings, offline=args.offline)
     # Without a client only rehearsed answers work, so the question model is not needed.
     if client is not None and not args.no_ask_model:
         os.environ.setdefault("HF_HUB_OFFLINE", "1")
