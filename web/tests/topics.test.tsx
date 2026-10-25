@@ -25,7 +25,9 @@ describe('served topic list', () => {
     // The member count is said once, on the disclosure that opens the members.
     const summaries = container.querySelectorAll('.topic-card > .member-disclosure > summary')
     expect(summaries[0].textContent).toBe('2 member themes · open cards')
-    expect(summaries[1].textContent).toBe('1 member theme · open cards')
+    // A one-theme topic is that theme, so it offers no member disclosure.
+    expect(summaries).toHaveLength(topics.filter((value) => value.theme_ids.length > 1).length)
+    expect(screen.queryByText(/1 member theme/)).toBeNull()
     expect(container.querySelector('.topic-card > article .card-heading')?.textContent).not.toContain('member')
     expect(container.querySelector('.topic-members')).toBeNull()
     fireEvent.click(screen.getByText('2 member themes · open cards'))
@@ -41,8 +43,44 @@ describe('served topic list', () => {
     const { container } = render(<TopicList topics={topics} themes={run.themes} meta={run.meta} />)
     const others = container.querySelector('details.other-topics') as HTMLElement
     expect(within(others).getByText('Other topics (1)')).toBeTruthy()
-    expect(within(others).getByText(topics[1].label!.label)).toBeTruthy()
-    expect(container.querySelectorAll(':scope > .card-list > .topic-card').length).toBe(1)
+    expect(within(others).getByRole('heading', { name: topics[1].label!.label })).toBeTruthy()
+    // One page per shown topic, then one page for the set-aside topics.
+    expect(container.querySelectorAll('.topics-track > .topic-slide > .topic-card').length).toBe(1)
+    expect(container.querySelectorAll('.topics-track > .topic-slide').length).toBe(2)
+  })
+  it('opens review summaries in a popup on the paged view, keeping the charts', () => {
+    const value = { ...topic(), state: run.themes[0].state }
+    const { container } = render(<TopicCard topic={value} themes={[]} meta={run.meta} paged />)
+    const open = screen.getByRole('button', { name: 'Show review summaries' })
+    expect(open.getAttribute('aria-haspopup')).toBe('dialog')
+    expect(container.querySelector('.quote')).toBeNull()
+    fireEvent.click(open)
+    const dialog = container.querySelector('dialog.summaries-dialog') as HTMLDialogElement
+    expect(dialog).toBeTruthy()
+    expect(within(dialog).getByRole('heading', { name: value.label!.label })).toBeTruthy()
+    expect(dialog.querySelectorAll('.quote').length).toBe(value.label!.citations.length + value.verification!.failures.length)
+    expect(container.querySelector('.topic-charts')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(container.querySelector('dialog')).toBeNull()
+  })
+  it('picks day, week or month in each chart title', () => {
+    const state = { ...structuredClone(run.themes[0].state!), origin: 1791936000, bucket_seconds: 86400, n: [2, 10, 21, 13, 17, 11, 6, 7, 9], x: [.1, .1, .3, .2, .2, .2, .1, .1, .2] }
+    const { container } = render(<TopicCard topic={{ ...topic(), state }} themes={[]} meta={run.meta} paged />)
+    const [reviews, share] = screen.getAllByRole('radiogroup')
+    expect(within(reviews).getByRole('radio', { name: 'day' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(within(reviews).getByRole('radio', { name: 'week' }))
+    expect(within(reviews).getByRole('radio', { name: 'week' }).getAttribute('aria-checked')).toBe('true')
+    // Oct 14-22 2026 starts on a Wednesday: weeks from Oct 12 and Oct 19. The other chart keeps its own pick.
+    expect(screen.getByRole('img', { name: /^Reviews per week over 2 weeks/ })).toBeTruthy()
+    expect(container.querySelectorAll('.tc-bar')).toHaveLength(2)
+    expect(within(share).getByRole('radio', { name: 'day' }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.keyDown(within(share).getByRole('radio', { name: 'day' }), { key: 'ArrowLeft' })
+    expect(screen.getByRole('img', { name: /^Share of each month's reviews over 1 month/ })).toBeTruthy()
+  })
+  it('shows quotes without a popup button off the paged view', () => {
+    const { container } = render(<TopicCard topic={topic()} themes={[]} meta={run.meta} />)
+    expect(screen.queryByRole('button', { name: 'Show review summaries' })).toBeNull()
+    expect(container.querySelector('.quote')).toBeTruthy()
   })
   it('shows the exact empty state', () => {
     render(<TopicList topics={[]} themes={run.themes} meta={run.meta} />)
@@ -93,7 +131,9 @@ describe('combined topic history', () => {
   })
   it('prefers the state share chart when a topic has state', () => {
     render(<TopicCard topic={{ ...stateless(), state: run.themes[0].state }} themes={[]} meta={run.meta} />)
-    expect(screen.getByRole('img', { name: /^Share of reviews per day over 2 buckets: bars are the daily share/ })).toBeTruthy()
+    // Daily counts give the topic its chart panels in place of the sparkline.
+    expect(screen.getByRole('img', { name: /^Reviews per day over 2 days Bars are the reviews each day/ })).toBeTruthy()
+    expect(screen.getByRole('img', { name: /^Share of each day's reviews over 2 days/ })).toBeTruthy()
     expect(screen.queryByText(countsLabel)).toBeNull()
   })
   it('does not add a counts history to a theme without state', () => {
