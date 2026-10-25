@@ -71,9 +71,6 @@ export function BuildProgress({ initial, label, onResume, busy, onUpdate }: {
     {job.summary.source_exhausted && <p className="build-note">
       All {job.summary.selected_reviews?.toLocaleString('en-US')} available reviews in the selected {job.request.days} days were used. The source returned no more reviews in that window.
     </p>}
-    {job.summary.pulled_days != null && <button disabled={busy}
-      onClick={() => onResume({ ...job.request, rebuild: true, chunk_days: 0,
-        days: Math.max(job.request.days, job.summary.pulled_days ?? 0) + 30 })}>Add 30 days</button>}
   </div>
   // One bar: the share of this build's stages that are done. Rehearsal counts only when requested.
   const planned = stages.filter(([key]) => key !== 'rehearse' || (!job.request.offline && job.request.rehearse_c8))
