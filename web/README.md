@@ -31,7 +31,7 @@ checks /api/hub: only a 404 selects the unchanged single-dataset mode. In hub mo
 native picker lists titles, source and record counts. The page query `?dataset=<slug>` selects
 the dataset; without it the UI uses a still-listed last-used selection (storage may be blocked),
 then the hub's default_dataset. Unknown selections show a message and picker, not another dataset.
-Switching or opening a build uses a full page navigation to `?dataset=<slug>#/unwrapped`, so
+Switching or opening a build uses a full page navigation to `?dataset=<slug>#/overview`, so
 records, answers and deck positions cannot cross datasets. Dataset calls use /api/d/<slug>/…;
 /hub, /datasets, /search and /builds are never prefixed.
 
@@ -164,7 +164,7 @@ trees are stopped and both ports checked closed. No browser or npm dependency is
 - Plain CSS (semantic tokens as custom properties at the top of src/styles.css) supports
   360px through desktop in one committed world: an Unwrap-navy shell, drenched story
   cards and a cream question box. It does not follow the system colour scheme. Square
-  corners throughout, and no blur or shadow anywhere (performance brief); reduced
+  corners throughout, no shadows, and blur only on the rebuild confirmation backdrop; reduced
   motion is honoured. Type is geometric sans throughout: Futura for the big titles where
   the system has it (macOS), else Jost, the open Futura revival (@fontsource-variable),
   which also sets UI and reading text. Deck
