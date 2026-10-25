@@ -84,9 +84,13 @@ fieldset { min-width: 0; }
 
 /* Shell */
 .app-shell { max-width: 1280px; margin: 0 auto; padding: 0 clamp(16px, 4vw, 48px); }
+.app-shell-overview { max-width: none; padding-inline: clamp(16px, 2vw, 24px); }
 .skip-link { position: absolute; top: -100px; left: 16px; padding: 10px 16px; background: var(--cream); color: var(--navy); font-family: var(--font-ui); font-weight: 600; z-index: 10; }
 .skip-link:focus { top: 8px; }
-.site-header { display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
+.site-header { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 0 clamp(16px, 3vw, 40px); border-bottom: 2px solid var(--rule); }
+.site-header::before, .site-header::after { content: ''; position: absolute; bottom: -2px; width: max(0px, (100vw - 100%) / 2); height: 2px; background: var(--rule); pointer-events: none; }
+.site-header::before { right: 100%; }
+.site-header::after { left: 100%; }
 .brand { display: inline-flex; align-items: center; gap: 10px; min-height: 64px; color: var(--fg); text-decoration: none; font-family: var(--font-display); font-weight: 800; font-size: 1.625rem; letter-spacing: .05em; text-transform: uppercase; line-height: 1; }
 .brand-mark { flex: none; color: var(--orange); }
 .site-nav { display: flex; align-self: stretch; }

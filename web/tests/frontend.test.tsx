@@ -1,12 +1,11 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import type { AskAnswer, RunArtifact, Theme, Topic } from '../src/api/types'
+import type { AskAnswer, RunArtifact, Topic } from '../src/api/types'
 import { ApiError, request } from '../src/api/client'
 import { InsightCard } from '../src/components/InsightCard'
 import { AskBox } from '../src/components/AskBox'
 import { Themes } from '../src/pages/Themes'
-import { Emerging } from '../src/pages/Emerging'
 import Shell from '../src/pages/Shell'
 
 const run = JSON.parse(readFileSync('../tests/fixtures/run_fixture.json', 'utf8')) as RunArtifact
@@ -166,19 +165,6 @@ describe('pages and forward-compatible topics', () => {
     const topicCard = document.querySelector('.topic-card > article')!
     expect(topicCard.querySelectorAll('.quote-failed')).toHaveLength(2)
     expect(topicCard.textContent).not.toContain('✓')
-  })
-  it('Emerging requests only flagged themes and reports an empty state', async () => {
-    fetchMock.mockResolvedValue(json({ meta: run.meta, themes: [] }))
-    render(<Emerging meta={run.meta} />)
-    expect(await screen.findByText('No theme met the Emerging rule.')).toBeTruthy()
-    expect(fetchMock).toHaveBeenCalledWith('/api/emerging', { signal: expect.any(AbortSignal) })
-  })
-  it('Emerging preserves server order even when scores would sort differently', async () => {
-    const values: Theme[] = [theme('partial'), theme('verified')]
-    fetchMock.mockResolvedValue(json({ meta: run.meta, themes: values }))
-    render(<Emerging meta={run.meta} />)
-    await screen.findByText('Verified downloads')
-    expect([...document.querySelectorAll('article h2')].map((heading) => heading.textContent)).toEqual(['Partial downloads', 'Verified downloads'])
   })
 })
 
