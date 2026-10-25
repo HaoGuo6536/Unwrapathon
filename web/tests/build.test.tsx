@@ -231,11 +231,11 @@ it.each(['failed', 'quota_stopped', 'capped', 'cancelled', 'interrupted'] as con
   // Counts belong to a running build only.
   expect(screen.queryByText(/elapsed|Classification progress|Processing/)).toBeNull()
 })
-it('a finished build opens the dataset and allows extension without running counts or logs', () => {
+it('a finished build opens the dataset without extension controls, running counts or logs', () => {
   const done = makeJob({ state: 'succeeded', summary: { ...makeJob().summary, pulled_days: 30 } })
   const open = vi.spyOn(hub, 'openDataset').mockImplementation(() => {})
   render(<BuildProgress initial={done} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
-  expect(screen.getByRole('button', { name: 'Add 30 days' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Add 30 days' })).toBeNull()
   expect(screen.queryByText(/records|elapsed|Classification progress|Build complete|Log/)).toBeNull()
   expect(screen.queryByRole('progressbar')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Open Steam: Thirty' }))
@@ -370,16 +370,14 @@ it('submits values above the old caps without a hidden short window', async () =
   const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
   expect(JSON.parse(String(post[1]?.body))).toEqual({ ...body, days: 730, max_items: 100000, chunk_days: 0 })
 })
-it('reports source exhaustion and allows another window beyond 365 days', async () => {
+it('reports source exhaustion beyond 365 days without an extension button', async () => {
   current = makeJob({ state: 'succeeded', request: { ...body, days: 730 }, summary: {
     records: 8, themes: 2, topics: 1, verdicts: {}, pulled_days: 730,
     selected_reviews: 10, source_exhausted: true,
   } })
-  const resume = vi.fn()
-  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={resume} busy={false} />)
+  render(<BuildProgress initial={current} label="Steam: Thirty" onResume={vi.fn()} busy={false} />)
   expect(screen.getByText(/All 10 available reviews in the selected 730 days were used/)).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Add 30 days' }))
-  expect(resume).toHaveBeenCalledWith({ ...body, days: 760, rebuild: true, chunk_days: 0 })
+  expect(screen.queryByRole('button', { name: 'Add 30 days' })).toBeNull()
 })
 
 it('shows fetching counters before the raw cache has been published', async () => {
